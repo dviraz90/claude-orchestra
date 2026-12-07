@@ -1,0 +1,15 @@
+{
+  "name": "orchestra",
+  "owner": {
+    "name": "dviraz90"
+  },
+  "plugins": [
+    {
+      "name": "orchestra",
+      "source": "./",
+      "description": "Conductor operation schema: conductor skill, 11 specialist agents and the guard hook.",
+      "version": "1.0.0"
+    }
+  ],
+  "description": "Conductor operation schema for Claude Code"
+}

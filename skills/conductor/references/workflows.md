@@ -1,0 +1,149 @@
+# Workflows
+
+`A ⇄ B` is a loop between two roles until B accepts. **[gate]** stops for the
+user's word. Every specialist hands back a report that ends with a deciding
+check; the conductor re-runs it before the next step.
+
+## plan
+
+```
+scout (sibling check) → planner ⇄ reviewer (plan review loop)
+  → conductor verifies in the code → [gate] you approve the plan
+```
+
+1. **scout — sibling check.** Find existing code that already does part of the
+   ticket, similar features to copy the shape of, and every file the ticket
+   touches. Answers with file:line.
+2. **planner ⇄ reviewer.** The planner writes `.claude/plans/feature_<ticket>.md`
+   (template below) from the ticket and the scout's map. The reviewer reviews
+   the plan against the ticket/spec and `CLAUDE.md`. Loop until the reviewer has
+   no blockers; max 3 rounds, then stop and report.
+3. **Conductor verifies in the code.** Spot-check every file:line the plan
+   relies on, and that each task's files exist (or are new by design).
+4. **[gate]** Show the task table, test-first tasks, risks and open questions.
+   The user approves or edits.
+
+### Plan template (`.claude/plans/feature_<ticket>.md`)
+
+```markdown
+# <ticket>: <title>
+Spec: <link or summary> · Status: draft | approved (<date>)
+
+## Acceptance criteria
+- AC1 ...
+
+## Tasks
+| ID | Task | Files | Test-first | Depends on | Batch |
+|----|------|-------|-----------|------------|-------|
+| T1 | ...  | path/a.py, path/b.py | yes: tests/test_x.py::test_y | — | A |
+
+## Acceptance tests
+- AT1: steps, expected result, auto (script path) or manual
+
+## Risks / open questions
+```
+
+## deliver (team mode)
+
+The red test is always seen failing before the code exists.
+
+```
+conductor: owners file from the plan
+  ├─ test-author (if ≥2 test-first tasks) → tester confirms red → hands red to builder
+  └─ builders start on their tasks that have no test
+builder ⇄ tester (green) → reviewer ⇄ builder (fix loop)
+  → data-finder + tester (auto ATs) → docs-keeper → scribe (commit message)
+  → [gate] commit OK → conductor commits
+```
+
+1. Check the plan is approved. Write `.claude/orchestra-owners` from the task
+   table: batches with no shared files go to different builders (one owner
+   label each, opus; sonnet for glue tasks). 3 to 5 teammates at a time.
+2. **Red first.** `test-author` joins when the plan has **2 or more** test-first
+   tasks: it writes all their tests under `tests/`, then the `tester` runs each
+   one and confirms it fails for the expected reason (not an import/syntax
+   error). The tester hands the confirmed red list to the owning builder.
+   With fewer than 2, the builder writes its own test and the tester still
+   confirms it red before the builder writes the code.
+3. **Build.** Each builder starts on its tasks that have no test while the red
+   tests are written, and implements a test-first task only after it holds the
+   confirmed red for it. Builder ⇄ tester until green. Builders never run tests.
+4. **Review.** `reviewer` reviews the full diff against the plan, the spec and
+   `CLAUDE.md`. Findings go to the owning builder; max 2 fix rounds, then a
+   design problem.
+5. **Acceptance.** If the plan has auto ATs: `data-finder` finds existing local
+   records for each AT step; `tester` runs the auto ATs one at a time.
+6. **Docs.** `docs-keeper` updates the docs the diff affects.
+7. **Commit message.** `scribe` drafts it from the diff and the plan.
+8. **[gate] commit OK.** Show the diff stat, the tests run and the message. On
+   OK, the conductor stages exactly the files in the diff and commits.
+
+## deliver (lite mode)
+
+The conductor implements and runs the tests itself (red first, then green),
+then `reviewer` reviews the diff, then **[gate] commit OK**, then the conductor
+commits. No other subagent.
+
+## bugfix
+
+```
+debugger-1..n (one per candidate cause) → [gate] you pick the fix
+  → builder ⇄ tester → reviewer → scribe → docs-keeper → [gate] commit OK
+```
+
+1. Reproduce first: one `debugger` reproduces the bug as a failing script or
+   test in `test_files/`. Then list the candidate causes and give each one its
+   own debugger to **confirm or kill** (none if the reproduction already
+   proves the cause).
+2. **[gate]** Present the confirmed cause(s) with evidence and fix options; the
+   user picks.
+3. A regression test is seen red (tester), then `builder ⇄ tester` to green.
+   Small fixes may run in lite mode (the conductor fixes, reviewer reviews).
+4. `reviewer`, then `scribe` (commit message) and `docs-keeper` (if behaviour
+   documented anywhere changed).
+5. **[gate] commit OK**, conductor commits.
+
+## ready
+
+```
+auditor ┐
+reviewer├ in parallel, read-only → conductor: one verdict with numbered blockers
+scout   ┘
+```
+
+- `auditor`: status (branch, uncommitted work, plan checkboxes, tests last run)
+  and scope (every changed file maps to a plan task; nothing missing, nothing extra).
+- `reviewer`: the branch diff against the plan, spec and `CLAUDE.md`.
+- `scout`: callers and siblings the diff may have missed.
+
+Verdict: **READY** or **NOT READY**, then numbered blockers (each with file:line
+and the fix), then non-blocking notes. Nobody writes anything.
+
+## close
+
+```
+auditor (status, then scope) → scribe (commit message) → [gate] commit OK
+  → scribe (Redmine summary)
+```
+
+1. `auditor`: status, then scope. Blockers stop the close.
+2. `scribe` drafts the final commit message (if anything is uncommitted).
+3. **[gate] commit OK**, conductor commits.
+4. `scribe` drafts the Redmine summary (what changed, how it was tested,
+   commits, follow-ups). The conductor hands it to the user to post; nobody
+   posts it.
+5. End the run (delete `run.json`).
+
+## feedback
+
+```
+scout (if the question is wide) → conductor judges the feedback → [gate] you approve
+  → planner updates the plan → scribe drafts the reply
+```
+
+1. `scout` only if answering needs a wide look at the code.
+2. The conductor judges each feedback point: accept, accept with change, or
+   push back, each with the evidence.
+3. **[gate]** the user approves the judgement.
+4. `planner` updates the plan for accepted points.
+5. `scribe` drafts the reply to the reviewer / ticket. The user sends it.

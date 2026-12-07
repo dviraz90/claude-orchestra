@@ -1,0 +1,601 @@
+#!/usr/bin/env python3
+"""Orchestra guard hook.
+
+Enforces the conductor operation schema:
+
+- No agent runs `git push`, `git merge` or `git pull`.
+- Only the conductor stages and commits, and only on the user's OK (asks).
+- Only `tester` and the conductor run tests, one at a time (lock file).
+- Nobody edits a real `vendor/` directory.
+- Only the conductor edits `CLAUDE.md`.
+- Migrations, composer changes and destructive suites stop for approval (asks).
+- Every write outside a role's scope is denied.
+- Every specialist report ends with a deciding check (SubagentStop).
+
+Role rules apply whenever an orchestra specialist runs. Conductor rules (main
+session) apply only while `.claude/orchestra/run.json` exists, so the plugin
+does nothing in sessions that are not running the conductor.
+
+Bash checks are heuristics on the command text: they catch the normal ways of
+writing (redirects, tee, cp/mv/rm/touch/mkdir, sed -i) and running things, not
+every possible one. Edit/Write/MultiEdit/NotebookEdit checks are exact.
+
+Project overrides: `.claude/orchestra.json` (see README).
+Reads the hook JSON on stdin; writes a decision JSON on stdout; exit 0.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import sys
+import time
+from pathlib import Path
+from typing import Any, Iterable
+
+ROLES = {
+    "scout", "planner", "test-author", "builder", "tester", "reviewer",
+    "auditor", "debugger", "docs-keeper", "data-finder", "scribe",
+}
+READ_ONLY = {"scout", "reviewer", "auditor", "data-finder", "scribe"}
+
+DEFAULT_SCOPES: dict[str, list[str]] = {
+    "planner": [".claude/plans/feature_*.md"],
+    "test-author": ["tests/**", "**/tests/**"],
+    "tester": ["test_files/**"],
+    "debugger": ["test_files/**"],
+    "docs-keeper": ["docs/**/*.md"],
+    # builder: paths from .claude/orchestra-owners
+}
+
+DEFAULT_TEST_PATTERNS = [
+    r"^(\S*/)?pytest\b", r"^python[0-9.]*\s+-m\s+(pytest|unittest)\b",
+    r"^(uv|poetry|pipenv|hatch|pdm)\s+run\s+(python[0-9.]*\s+-m\s+)?pytest\b",
+    r"^(tox|nox)\b",
+    r"^(\S*/)?(phpunit|pest|paratest|codecept|behat)\b", r"^php\s+artisan\s+(test|dusk)\b",
+    r"^composer\s+(run(-script)?\s+)?test\b",
+    r"^(npm|pnpm|yarn|bun)\s+(run\s+)?(test|e2e|test:\S+)\b",
+    r"^npx\s+(jest|vitest|mocha|cypress\s+run|playwright\s+test)\b",
+    r"^(\S*/)?(jest|vitest|mocha)\b", r"^(\S*/)?playwright\s+test\b",
+    r"^go\s+test\b", r"^cargo\s+(test|nextest)\b",
+    r"^(bundle\s+exec\s+)?(rspec|rails\s+test|rake\s+(test|spec))\b",
+    r"^dotnet\s+test\b", r"^(mvn|\S*mvnw)\b.*\b(test|verify)\b",
+    r"^(gradle|\S*gradlew)\b.*\btest\b",
+    r"^make\s+(\S+\s+)*(test|tests|check-tests|e2e|at|acceptance)\S*\b",
+]
+DEFAULT_MIGRATION_COMMANDS = [
+    r"\balembic\s+(upgrade|downgrade|stamp)\b", r"\bartisan\s+migrate\b",
+    r"\bmanage\.py\s+migrate\b", r"\bdoctrine:migrations:(migrate|execute)\b",
+    r"\bprisma\s+(migrate|db\s+push)\b", r"\b(rails|rake)\s+db:(migrate|rollback|schema:load)\b",
+    r"\bknex\s+migrate\b", r"\bsequelize\s+db:migrate\b", r"\bflyway\s+migrate\b",
+    r"\bmake\s+(\S+\s+)*migrate\S*\b", r"\byii\s+migrate\b",
+]
+DEFAULT_MIGRATION_PATHS = [
+    "**/migrations/**", "**/alembic/versions/**", "database/migrations/**",
+    "db/migrate/**",
+]
+DEFAULT_APPROVAL_PATHS = ["composer.json", "composer.lock", "**/composer.json", "**/composer.lock"]
+DEFAULT_COMPOSER_COMMANDS = [
+    r"^composer\s+(require|update|upgrade|remove|install|bump|config|dump-autoload\s+--)\b",
+]
+DEFAULT_DESTRUCTIVE = [
+    r"\bmigrate:(fresh|refresh|reset|rollback)\b", r"\bdb:(wipe|drop|reset|seed)\b",
+    r"\balembic\s+downgrade\b", r"\bdropdb\b", r"\bdrop\s+(database|schema|table)\b",
+    r"\btruncate\s+table\b", r"\bdocker(-compose|\s+compose)\s+down\b.*\s-v\b",
+    r"\bflushall\b", r"\bflushdb\b",
+]
+DB_CLIENT = re.compile(r"\b(psql|mysql|mariadb|sqlite3|pgcli|mycli|clickhouse-client|mongosh|redis-cli)\b")
+SQL_WRITE = re.compile(
+    r"\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|replace|merge|copy|"
+    r"vacuum|call|do|set\s+role|reindex|cluster|comment\s+on|lock|upsert)\b",
+    re.IGNORECASE,
+)
+DENY_GIT_ALL = {"push", "merge", "pull"}
+GIT_MUTATING = {
+    "add", "stage", "commit", "rm", "mv", "reset", "checkout", "restore", "switch",
+    "stash", "rebase", "cherry-pick", "revert", "tag", "clean", "am", "apply",
+    "worktree", "update-index", "update-ref", "notes", "submodule", "fetch", "gc",
+    "prune", "filter-branch", "replace", "init", "clone", "config",
+}
+GIT_COMMIT = {"add", "stage", "commit"}
+WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "ionice", "command", "builtin", "exec"}
+WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown",
+              "truncate", "dd", "install", "patch", "rsync", "unlink", "shred"}
+LOCK_STALE_SECONDS = 30 * 60
+
+# ---------------------------------------------------------------- helpers
+
+
+def project_root(data: dict[str, Any]) -> Path:
+    return Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()).resolve()
+
+
+def role_of(data: dict[str, Any]) -> str | None:
+    """Orchestra role of the caller, or None for the main session / other agents."""
+    raw = data.get("agent_type") or os.environ.get("ORCHESTRA_ROLE") or ""
+    raw = str(raw)
+    if not raw:
+        return None
+    if ":" in raw:
+        prefix, name = raw.split(":", 1)
+        return name if prefix == "orchestra" and name in ROLES else "other"
+    return raw if raw in ROLES else "other"
+
+
+def load_config(root: Path) -> dict[str, Any]:
+    p = root / ".claude" / "orchestra.json"
+    try:
+        cfg = json.loads(p.read_text())
+        return cfg if isinstance(cfg, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def cfg_list(cfg: dict[str, Any], key: str, default: list[str]) -> list[str]:
+    """`key` replaces the default; `extra_<key>` extends it."""
+    base = cfg.get(key, default)
+    extra = cfg.get("extra_" + key, [])
+    return [str(x) for x in list(base) + list(extra)]
+
+
+def glob_to_regex(glob: str) -> re.Pattern[str]:
+    i, out = 0, []
+    while i < len(glob):
+        if glob.startswith("**/", i):
+            out.append(r"(?:.*/)?")
+            i += 3
+        elif glob.startswith("**", i):
+            out.append(r".*")
+            i += 2
+        elif glob[i] == "*":
+            out.append(r"[^/]*")
+            i += 1
+        elif glob[i] == "?":
+            out.append(r"[^/]")
+            i += 1
+        else:
+            out.append(re.escape(glob[i]))
+            i += 1
+    return re.compile("^" + "".join(out) + "$")
+
+
+def matches(rel: str, globs: Iterable[str]) -> bool:
+    for g in globs:
+        g = g.strip()
+        if g.startswith("./"):
+            g = g[2:]
+        if not g:
+            continue
+        if g.endswith("/"):
+            g += "**"
+        if glob_to_regex(g).match(rel):
+            return True
+    return False
+
+
+def rel_path(root: Path, path: str, cwd: Path) -> str | None:
+    """Project-relative POSIX path, or None if outside the project."""
+    p = Path(os.path.expanduser(path))
+    if not p.is_absolute():
+        p = cwd / p
+    p = Path(os.path.normpath(str(p)))
+    try:
+        return p.relative_to(root).as_posix()
+    except ValueError:
+        try:
+            return p.resolve().relative_to(root).as_posix()
+        except (ValueError, OSError):
+            return None
+
+
+def owners(root: Path) -> list[tuple[str, str]]:
+    p = root / ".claude" / "orchestra-owners"
+    out: list[tuple[str, str]] = []
+    try:
+        for line in p.read_text().splitlines():
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            parts = line.split()
+            out.append((parts[0], parts[1] if len(parts) > 1 else ""))
+    except OSError:
+        pass
+    return out
+
+
+def scope_for(role: str, root: Path, cfg: dict[str, Any]) -> list[str]:
+    scopes = dict(DEFAULT_SCOPES)
+    scopes.update({k: list(v) for k, v in (cfg.get("scopes") or {}).items()})
+    if role == "builder":
+        return [g for g, _ in owners(root)] + list(scopes.get("builder", []))
+    return list(scopes.get(role, []))
+
+
+def is_real_vendor(root: Path, rel: str) -> bool:
+    parts = rel.split("/")
+    for i, part in enumerate(parts[:-1]):
+        if part == "vendor":
+            d = root.joinpath(*parts[: i + 1])
+            return not d.is_symlink()
+    return False
+
+
+def is_claude_md(rel: str) -> bool:
+    return rel.split("/")[-1] in {"CLAUDE.md", "CLAUDE.local.md"}
+
+
+def run_active(root: Path) -> bool:
+    return (root / ".claude" / "orchestra" / "run.json").is_file()
+
+
+# ---------------------------------------------------------------- decisions
+
+Decision = tuple[str, str]  # ("allow"|"ask"|"deny", reason)
+
+
+def combine(decisions: list[Decision]) -> Decision:
+    for want in ("deny", "ask"):
+        reasons = [r for d, r in decisions if d == want]
+        if reasons:
+            return want, " ".join(dict.fromkeys(reasons))
+    return "allow", ""
+
+
+def check_path_write(role: str | None, root: Path, rel: str | None, cfg: dict[str, Any],
+                     shown: str) -> Decision:
+    """Decision for writing one path. role None = conductor."""
+    who = role or "conductor"
+    if rel is None:
+        if role is None:
+            return "allow", ""
+        return "deny", f"orchestra guard: {who} may not write outside the project ({shown})."
+    if is_real_vendor(root, rel):
+        return "deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."
+    if role is not None and is_claude_md(rel):
+        return "deny", f"orchestra guard: only the conductor edits CLAUDE.md ({rel})."
+    if role is not None:
+        if role in READ_ONLY:
+            return "deny", f"orchestra guard: {role} is read-only and may write nothing ({rel})."
+        scope = scope_for(role, root, cfg)
+        if not matches(rel, scope):
+            where = ", ".join(scope) if scope else "nothing (no paths assigned)"
+            return "deny", (f"orchestra guard: {rel} is outside {role}'s write scope ({where}). "
+                            "Report it to the conductor as blocked.")
+    if matches(rel, cfg_list(cfg, "approval_paths", DEFAULT_APPROVAL_PATHS)):
+        return "ask", f"orchestra guard: composer/dependency change ({rel}) needs the user's approval."
+    if matches(rel, cfg_list(cfg, "migration_paths", DEFAULT_MIGRATION_PATHS)):
+        return "ask", f"orchestra guard: migration change ({rel}) needs the user's approval."
+    return "allow", ""
+
+
+# ---------------------------------------------------------------- bash parsing
+
+SEPARATORS = {";", "&&", "||", "|", "&", "|&", "\n", "(", ")"}
+REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<", "<<", "<<<", "<>"}
+
+
+def tokenize(cmd: str) -> list[str]:
+    lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=";&|<>()")
+    lex.whitespace_split = True
+    lex.commenters = ""
+    return list(lex)
+
+
+def segments(cmd: str) -> list[list[str]] | None:
+    try:
+        toks = tokenize(cmd)
+    except ValueError:
+        return None
+    segs: list[list[str]] = [[]]
+    for t in toks:
+        if t in SEPARATORS:
+            segs.append([])
+        else:
+            segs[-1].append(t)
+    return [s for s in segs if s]
+
+
+def split_redirects(seg: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
+    words: list[str] = []
+    redirs: list[tuple[str, str]] = []
+    i = 0
+    while i < len(seg):
+        t = seg[i]
+        if t in REDIRECTS or re.fullmatch(r"[<>&|]+", t):
+            target = seg[i + 1] if i + 1 < len(seg) else ""
+            # "2>&1" tokenises as "2", ">&", "1"
+            if words and re.fullmatch(r"\d", words[-1]) and t.startswith(">"):
+                words.pop()
+            redirs.append((t, target))
+            i += 2
+            continue
+        words.append(t)
+        i += 1
+    return words, redirs
+
+
+def strip_wrappers(words: list[str]) -> list[str]:
+    w = list(words)
+    while w:
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w[0]):
+            w.pop(0)
+        elif os.path.basename(w[0]) in WRAPPERS:
+            w.pop(0)
+            while w and w[0].startswith("-"):
+                w.pop(0)
+        elif w[0] == "timeout":
+            w.pop(0)
+            while w and (w[0].startswith("-") or re.fullmatch(r"[\d.]+[smhd]?", w[0])):
+                w.pop(0)
+        else:
+            break
+    return w
+
+
+def git_sub(words: list[str]) -> str | None:
+    i = 1
+    while i < len(words):
+        t = words[i]
+        if t in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+            i += 2
+            continue
+        if t.startswith("-"):
+            i += 1
+            continue
+        return t
+    return None
+
+
+def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
+    targets = [tgt for op, tgt in redirs
+               if op.startswith(">") or op in ("&>", "&>>", "<>")]
+    targets = [t for t in targets if t and not re.fullmatch(r"&?\d|-|/dev/(null|stdout|stderr|tty)", t)]
+    if not words:
+        return targets
+    name = os.path.basename(words[0])
+    args = [a for a in words[1:] if not a.startswith("-")]
+    if name == "tee":
+        targets += args
+    elif name in {"cp", "mv", "install", "ln", "rsync"} and args:
+        targets.append(args[-1])
+        if name == "mv":
+            targets += args[:-1]
+    elif name in WRITE_CMDS:
+        if name in {"chmod", "chown"}:
+            args = args[1:]
+        targets += args
+    elif name in {"sed", "perl"} and any(a == "-i" or a.startswith("-i") or a == "--in-place"
+                                          for a in words[1:]):
+        targets += args[1:] if name == "sed" else args[1:]
+    return targets
+
+
+# ---------------------------------------------------------------- test lock
+
+
+def lock_path(root: Path) -> Path:
+    return root / ".claude" / "orchestra" / "test.lock"
+
+
+def holder_id(data: dict[str, Any]) -> str:
+    return str(data.get("agent_id") or f"main:{data.get('session_id', '')}")
+
+
+def acquire_lock(root: Path, data: dict[str, Any], cmd: str) -> Decision:
+    lp = lock_path(root)
+    me = holder_id(data)
+    try:
+        cur = json.loads(lp.read_text())
+        if cur.get("holder") != me and time.time() - float(cur.get("at", 0)) < LOCK_STALE_SECONDS:
+            return "deny", ("orchestra guard: tests run one at a time; another run holds the lock "
+                            f"({cur.get('role', '?')}: {str(cur.get('cmd', ''))[:80]}). Wait and retry.")
+    except (OSError, ValueError):
+        pass
+    try:
+        lp.parent.mkdir(parents=True, exist_ok=True)
+        lp.write_text(json.dumps({"holder": me, "role": role_of(data) or "conductor",
+                                  "cmd": cmd[:200], "at": time.time()}))
+    except OSError:
+        pass
+    return "allow", ""
+
+
+def release_lock(root: Path, data: dict[str, Any]) -> None:
+    lp = lock_path(root)
+    try:
+        cur = json.loads(lp.read_text())
+        if cur.get("holder") == holder_id(data):
+            lp.unlink()
+    except (OSError, ValueError):
+        pass
+
+
+# ---------------------------------------------------------------- bash check
+
+
+def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str, Any]) -> Decision:
+    cmd = str((data.get("tool_input") or {}).get("command", ""))
+    cwd = Path(data.get("cwd") or root)
+    active = run_active(root)
+    segs = segments(cmd)
+    if segs is None:
+        if role is not None and role != "other":
+            return "deny", "orchestra guard: could not parse this command; split it into simpler commands."
+        segs = [cmd.split()]
+
+    test_res = [re.compile(p) for p in cfg_list(cfg, "test_patterns", DEFAULT_TEST_PATTERNS)]
+    mig_res = [re.compile(p, re.I) for p in cfg_list(cfg, "migration_commands", DEFAULT_MIGRATION_COMMANDS)]
+    comp_res = [re.compile(p) for p in cfg_list(cfg, "composer_commands", DEFAULT_COMPOSER_COMMANDS)]
+    dest_res = [re.compile(p, re.I) for p in cfg_list(cfg, "destructive_patterns", DEFAULT_DESTRUCTIVE)]
+
+    decisions: list[Decision] = []
+    is_test = False
+    for seg in segs:
+        words, redirs = split_redirects(seg)
+        words = strip_wrappers(words)
+        if not words:
+            continue
+        name = os.path.basename(words[0])
+        line = " ".join(words)
+
+        # git
+        if name == "git":
+            sub = git_sub(words)
+            if sub in DENY_GIT_ALL:
+                decisions.append(("deny", f"orchestra guard: no agent runs git {sub}; the user does that."))
+            elif role == "other" and sub in GIT_COMMIT:
+                decisions.append(("deny", f"orchestra guard: only the conductor stages and commits (git {sub})."))
+            elif role is not None and role != "other" and sub in GIT_MUTATING:
+                decisions.append(("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
+            elif role is None and sub in GIT_COMMIT:
+                decisions.append(("ask", f"orchestra guard: git {sub} needs the user's commit OK."))
+        if name == "gh" and len(words) > 2 and words[1] == "pr" and words[2] == "merge":
+            decisions.append(("deny", "orchestra guard: no agent merges."))
+
+        # tests
+        if any(r.search(line) for r in test_res):
+            is_test = True
+            if role is not None and role != "tester":
+                decisions.append(("deny", f"orchestra guard: only tester and the conductor run tests "
+                                          f"({role} asked to run: {line[:80]}). Hand over to the tester."))
+
+        # approval gates
+        if any(r.search(line) for r in mig_res):
+            if role is not None and role != "tester":
+                decisions.append(("deny", f"orchestra guard: {role} may not run migrations."))
+            else:
+                decisions.append(("ask", "orchestra guard: running a migration needs the user's approval."))
+        if any(r.search(line) for r in comp_res):
+            decisions.append(("ask", "orchestra guard: composer changes need the user's approval."))
+        if any(r.search(line) for r in dest_res):
+            decisions.append(("ask", "orchestra guard: destructive command or suite needs the user's approval."))
+
+        if role is None or role == "other":
+            # conductor / non-orchestra: only vendor and CLAUDE.md-free rules below
+            for t in write_targets(words, redirs):
+                rel = rel_path(root, t, cwd)
+                if rel is not None and is_real_vendor(root, rel):
+                    decisions.append(("deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."))
+            continue
+
+        # read-only roles: no writing commands at all, SELECT-only SQL
+        if role in READ_ONLY:
+            if DB_CLIENT.search(line):
+                if SQL_WRITE.search(cmd):
+                    decisions.append(("deny", f"orchestra guard: {role} may run SELECT queries only."))
+                if re.search(r"(^|\s)(-f|--file)(\s|=|$)", line) or any(op == "<" for op, _ in redirs):
+                    decisions.append(("deny", "orchestra guard: put the SELECT inline (-c / -e) so it can be checked."))
+            if name in WRITE_CMDS or (name in {"sed", "perl"} and re.search(r"\s(-i\S*|--in-place)\b", line)):
+                decisions.append(("deny", f"orchestra guard: {role} is read-only ({name})."))
+            elif write_targets(words, redirs):
+                decisions.append(("deny", f"orchestra guard: {role} is read-only (writes a file)."))
+            continue
+
+        # scoped roles: each written path must be in scope
+        for t in write_targets(words, redirs):
+            decisions.append(check_path_write(role, root, rel_path(root, t, cwd), cfg, t))
+
+    if not active and role in (None, "other"):
+        return "allow", ""  # no run: the plugin stays out of the way
+    result = combine(decisions)
+    if result[0] != "deny" and is_test and role in (None, "tester"):
+        lock = acquire_lock(root, data, cmd)
+        if lock[0] == "deny":
+            return lock
+    return result
+
+
+# ---------------------------------------------------------------- events
+
+
+def pre_tool_use(data: dict[str, Any]) -> Decision:
+    root = project_root(data)
+    role = role_of(data)
+    if role == "other":
+        role_for_rules: str | None = "other"
+    else:
+        role_for_rules = role
+    if role in (None, "other") and not run_active(root):
+        return "allow", ""  # outside a run only orchestra specialists are guarded
+    cfg = load_config(root)
+    tool = str(data.get("tool_name", ""))
+    ti = data.get("tool_input") or {}
+    cwd = Path(data.get("cwd") or root)
+
+    if tool == "Bash":
+        return check_bash(role_for_rules, root, data, cfg)
+    if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        path = ti.get("file_path") or ti.get("notebook_path") or ""
+        if not path:
+            return "allow", ""
+        if role == "other":
+            rel = rel_path(root, path, cwd)
+            if rel is not None and is_real_vendor(root, rel):
+                return "deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."
+            return "allow", ""
+        return check_path_write(role, root, rel_path(root, path, cwd), cfg, path)
+    return "allow", ""
+
+
+DECIDING = re.compile(r"^\W*deciding\s+check\W*:", re.IGNORECASE | re.MULTILINE)
+
+
+def subagent_stop(data: dict[str, Any]) -> dict[str, Any] | None:
+    role = role_of(data)
+    if role is None or role == "other" or data.get("stop_hook_active"):
+        return None
+    msg = data.get("last_assistant_message")
+    if not isinstance(msg, str):
+        return None  # field not provided by this Claude Code version
+    if DECIDING.search(msg):
+        return None
+    return {"decision": "block", "reason": (
+        "orchestra guard: end your report with the deciding check the conductor will re-run, "
+        "as the last line: 'Deciding check: <one command> → <expected result>'.")}
+
+
+def main() -> int:
+    try:
+        data = json.loads(sys.stdin.read() or "{}")
+    except ValueError:
+        return 0
+    event = data.get("hook_event_name", "")
+    log = os.environ.get("ORCHESTRA_GUARD_LOG")
+    if log:  # opt-in debug trace: identifiers only, never tool content
+        try:
+            with open(log, "a") as fh:
+                fh.write(json.dumps({k: data.get(k) for k in
+                                     ("hook_event_name", "tool_name", "agent_type", "agent_id")}) + "\n")
+        except OSError:
+            pass
+    try:
+        if event == "PreToolUse":
+            decision, reason = pre_tool_use(data)
+            if decision != "allow":
+                print(json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": decision,
+                    "permissionDecisionReason": reason,
+                }}))
+        elif event == "PostToolUse":
+            if data.get("tool_name") == "Bash":
+                release_lock(project_root(data), data)
+        elif event in ("SubagentStop",):
+            out = subagent_stop(data)
+            if out:
+                print(json.dumps(out))
+    except Exception as exc:  # fail closed for orchestra specialists, open otherwise
+        role = role_of(data)
+        if event == "PreToolUse" and role not in (None, "other"):
+            print(json.dumps({"hookSpecificOutput": {
+                "hookEventName": "PreToolUse", "permissionDecision": "deny",
+                "permissionDecisionReason": f"orchestra guard error ({type(exc).__name__}); denied to be safe.",
+            }}))
+        else:
+            print(f"orchestra guard error: {exc}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,7 @@
+{
+  "name": "orchestra",
+  "version": "1.0.0",
+  "description": "Conductor + specialist team: plan, deliver, bugfix, ready, close and feedback workflows, with a guard hook that enforces each role's write scope and the user's approval gates.",
+  "author": { "name": "dviraz90" },
+  "keywords": ["conductor", "orchestration", "agents", "workflow", "guard"]
+}

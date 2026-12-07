@@ -1,0 +1,87 @@
+# orchestra: conductor plugin for Claude Code
+
+This plugin implements the *Conductor operation schema*. The main session acts as the
+**conductor**. It plans, briefs the specialists, checks their work by re-running each
+report's deciding check, and is the only one that talks to you. Specialists message each
+other directly (agent teams) so the work does not wait on the conductor.
+
+## Install (once per machine, then it works in every project)
+
+```bash
+claude plugin marketplace add dviraz90/claude-orchestra   # or a local path to this folder
+claude plugin install orchestra@orchestra --scope user
+```
+
+Optional: turn on agent teams so specialists can message each other directly. In
+`~/.claude/settings.json`:
+
+```json
+{ "env": { "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1" } }
+```
+
+Without teams, the conductor uses ordinary subagents and passes the handovers along itself.
+
+## Use
+
+```
+/orchestra:conductor plan 1234
+/orchestra:conductor deliver 1234          # mode picked automatically: lite or team
+/orchestra:conductor bugfix 1240 --lite
+/orchestra:conductor ready 1234
+/orchestra:conductor close 1234
+/orchestra:conductor feedback 1234
+```
+
+The plan lives in `.claude/plans/feature_<ticket>.md`. File ownership for builders is in
+`.claude/orchestra-owners`. Run state is in `.claude/orchestra/` (the conductor excludes this
+folder from git locally).
+
+## What's inside
+
+| Path | What |
+|---|---|
+| `skills/conductor/` | The conductor: modes, gates, roster, workflows, brief/report formats |
+| `agents/*.md` | 11 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe |
+| `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, SubagentStop) |
+| `tests/test_guard.py` | Tests for the guard: `python3 -m unittest discover -s tests` |
+
+## Guard rules
+
+| Rule | How it is enforced |
+|---|---|
+| No agent runs `git push` / `git merge` (or `git pull`) | denied |
+| Only the conductor stages and commits, only on your OK | denied for specialists; `git add`/`git commit` by the conductor **asks you** |
+| Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
+| Nobody edits a real `vendor/` directory | denied (a symlinked `vendor` is not a real one) |
+| Only the conductor edits `CLAUDE.md` | denied for specialists |
+| Migrations, composer changes, destructive suites stop for approval | **asks you** |
+| Writes outside a role's scope | denied |
+| Every report ends with a deciding check | SubagentStop sends the report back once if `Deciding check:` is missing |
+
+**When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
+Conductor rules, and rules for other subagents, apply only while
+`.claude/orchestra/run.json` exists. The conductor creates that file when a run starts and
+deletes it when the run ends. In any other session the plugin does nothing.
+
+**Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
+by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir` and
+`sed -i`. It does not catch a script that writes files itself, such as `python -c "open(...)"`.
+Background test commands release the lock as soon as they start. When agent teams are on, a
+teammate is recognised by its `agent_type`. You can also name the role with the
+`ORCHESTRA_ROLE` environment variable.
+
+## Per-project overrides: `.claude/orchestra.json`
+
+Each list key replaces the default. An `extra_<key>` key adds to the default instead.
+
+```json
+{
+  "scopes": { "test-author": ["tests/**", "server/tests/**"], "builder": [] },
+  "extra_test_patterns": ["^\\./bin/run-at\\b"],
+  "extra_migration_paths": ["server/app/db/migrations/**"],
+  "extra_approval_paths": ["package.json"],
+  "extra_destructive_patterns": ["\\bmake\\s+reset-db\\b"],
+  "migration_commands": ["\\balembic\\s+upgrade\\b"],
+  "composer_commands": ["^composer\\s+(require|update|remove)\\b"]
+}
+```
