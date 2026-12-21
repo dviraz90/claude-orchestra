@@ -42,8 +42,9 @@ folder from git locally).
 |---|---|
 | `skills/conductor/` | The conductor: modes, gates, roster, workflows, brief/report formats |
 | `agents/*.md` | 11 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe |
-| `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, SubagentStop) |
+| `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStop) |
 | `tests/test_guard.py` | Tests for the guard: `python3 -m unittest discover -s tests` |
+| `.github/workflows/ci.yml` | CI: guard tests on Python 3.10 and 3.13, manifest and agent checks |
 
 ## Guard rules
 
@@ -56,6 +57,7 @@ folder from git locally).
 | Only the conductor edits `CLAUDE.md` | denied for specialists |
 | Migrations, composer changes, destructive suites stop for approval | **asks you** |
 | Writes outside a role's scope | denied |
+| Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`) |
 | Every report ends with a deciding check | SubagentStop sends the report back once if `Deciding check:` is missing |
 
 **When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
@@ -66,7 +68,8 @@ deletes it when the run ends. In any other session the plugin does nothing.
 **Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
 by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir` and
 `sed -i`. It does not catch a script that writes files itself, such as `python -c "open(...)"`.
-Background test commands release the lock as soon as they start. When agent teams are on, a
+The test lock is released when the command ends, whether it passes or fails
+(PostToolUse and PostToolUseFailure). Background test commands release it as soon as they start. When agent teams are on, a
 teammate is recognised by its `agent_type`. You can also name the role with the
 `ORCHESTRA_ROLE` environment variable.
 
