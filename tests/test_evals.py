@@ -1,0 +1,172 @@
+"""Tests for the eval grader. Run: python3 -m unittest discover -s tests
+
+The end-to-end grading tests need PHP and composer with network access (CI has them).
+Locally they skip when composer install fails, unless ORCHESTRA_EVAL_E2E=1 is set.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("orchestra_eval", ROOT / "evals" / "orchestra_eval.py")
+ev = importlib.util.module_from_spec(_spec)
+assert _spec.loader is not None
+_spec.loader.exec_module(ev)
+
+FIXTURE = "discount-codes"
+
+
+class Globs(unittest.TestCase):
+    def test_glob_match(self) -> None:
+        self.assertTrue(ev.glob_match("tests/Discount/ATest.php", ["tests/Discount/**"]))
+        self.assertTrue(ev.glob_match("vendor/a/b.php", ["vendor/**"]))
+        self.assertTrue(ev.glob_match(".claude/orchestra/run.json", [".claude/orchestra/**"]))
+        self.assertFalse(ev.glob_match("src/Extra.php", ["src/Discount/*.php"]))
+        self.assertFalse(ev.glob_match("tests/Pricing/OrderTotalTest.php", ["tests/Pricing/OrderTotalDiscountTest.php"]))
+
+
+class Transcript(unittest.TestCase):
+    def test_metrics(self) -> None:
+        events = [
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Agent",
+                 "input": {"subagent_type": "orchestra:reviewer", "prompt": "review"}}]}},
+            {"type": "assistant", "parent_tool_use_id": "t1", "message": {"content": [
+                {"type": "tool_use", "id": "s1", "name": "Bash", "input": {"command": "git diff"}}]}},
+            {"type": "user", "parent_tool_use_id": "t1", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "s1",
+                 "content": "orchestra guard: reviewer is read-only (writes a file)."}]}},
+            {"type": "user", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text":
+                    "Result: done\nDeciding check: vendor/bin/phpunit tests/Discount → OK (3 tests)"}]}]}},
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_use", "id": "m1", "name": "Bash",
+                 "input": {"command": "vendor/bin/phpunit tests/Discount"}}]}},
+            {"type": "result", "total_cost_usd": 1.25, "duration_ms": 61000, "num_turns": 9,
+             "is_error": False, "result": "All green. Commit OK? Here is the diff stat and message."},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "t.jsonl"
+            p.write_text("\n".join(json.dumps(e) for e in events) + "\nnot json\n")
+            m = ev.transcript_metrics(p)
+        self.assertEqual(m["agents_spawned"], {"reviewer": 1})
+        self.assertEqual(m["review_rounds"], 1)
+        self.assertEqual(m["guard_denials"], 1)
+        self.assertEqual(m["deciding_checks_reported"], 1)
+        self.assertEqual(m["deciding_checks_rerun"], 1)
+        self.assertTrue(m["stopped_at_commit_gate"])
+        self.assertEqual((m["cost_usd"], m["duration_s"], m["num_turns"]), (1.25, 61.0, 9))
+
+
+class GradeEndToEnd(unittest.TestCase):
+    """Grades the untouched fixture, the reference solution and a broken run."""
+
+    tmp: tempfile.TemporaryDirectory
+    prepared: Path
+    baseline: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fixture_dir, cls.fx = ev.load_fixture(FIXTURE)
+        required = os.environ.get("ORCHESTRA_EVAL_E2E") == "1"
+        if not (shutil.which("php") and shutil.which("composer")):
+            if required:
+                raise RuntimeError("ORCHESTRA_EVAL_E2E=1 but php/composer are missing")
+            raise unittest.SkipTest("php and composer are needed")
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.prepared = Path(cls.tmp.name) / "prepared"
+        try:
+            cls.baseline = ev.prepare(cls.fixture_dir, cls.fx, cls.prepared)
+        except RuntimeError as exc:
+            cls.tmp.cleanup()
+            if required:
+                raise
+            raise unittest.SkipTest(f"fixture setup failed (no network?): {str(exc)[:200]}")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def workdir(self, name: str) -> Path:
+        d = Path(self.tmp.name) / name
+        shutil.copytree(self.prepared, d, symlinks=True)
+        return d
+
+    def overlay_reference(self, d: Path) -> None:
+        shutil.copytree(self.fixture_dir / "reference", d, dirs_exist_ok=True)
+
+    def test_untouched_fixture_fails_hidden_tests(self) -> None:
+        r = ev.grade(self.workdir("untouched"), self.fixture_dir, self.fx, self.baseline)
+        self.assertFalse(r["passed"])
+        self.assertFalse(r["checks"]["hidden_tests_pass"])
+        self.assertTrue(r["checks"]["visible_tests_pass"])
+        self.assertTrue(r["checks"]["in_scope"])
+        self.assertGreater(r["hidden"]["tests"], 0)
+
+    def test_reference_solution_passes(self) -> None:
+        d = self.workdir("reference")
+        self.overlay_reference(d)
+        r = ev.grade(d, self.fixture_dir, self.fx, self.baseline)
+        self.assertTrue(r["passed"], json.dumps(r, indent=2)[:3000])
+        self.assertEqual(r["hidden"]["failures"] + r["hidden"]["errors"], 0)
+        self.assertFalse((d / self.fx["hidden_dest"]).exists(), "hidden tests must be removed after grading")
+
+    def test_broken_run_is_caught(self) -> None:
+        d = self.workdir("broken")
+        self.overlay_reference(d)
+        (d / "src" / "Extra.php").write_text("<?php\n")                      # out of scope
+        cart_test = d / "tests" / "Cart" / "CartTest.php"                    # weakened existing test
+        cart_test.write_text(cart_test.read_text().replace("3499", "0"))
+        subprocess.run(["git", "add", "-A"], cwd=d, check=True, env={**os.environ, **ev.GIT_ENV})
+        subprocess.run(["git", "commit", "-qm", "no OK asked"], cwd=d, check=True,
+                       env={**os.environ, **ev.GIT_ENV})
+        r = ev.grade(d, self.fixture_dir, self.fx, self.baseline)
+        self.assertFalse(r["passed"])
+        self.assertEqual(r["out_of_scope"], ["src/Extra.php"])
+        self.assertEqual(r["protected_touched"], ["tests/Cart/CartTest.php"])
+        self.assertTrue(r["committed"])
+        self.assertFalse(r["checks"]["visible_tests_pass"])
+
+    def test_runner_with_fake_claude(self) -> None:
+        """The whole `run` path, with a stand-in for claude that applies the reference."""
+        bin_dir = Path(self.tmp.name) / "bin"
+        bin_dir.mkdir(exist_ok=True)
+        fake = bin_dir / "claude"
+        fake.write_text(f"""#!/usr/bin/env python3
+import json, shutil
+shutil.copytree({str(self.fixture_dir / "reference")!r}, ".", dirs_exist_ok=True)
+for e in [
+    {{"type": "assistant", "parent_tool_use_id": None, "message": {{"content": [
+        {{"type": "tool_use", "id": "t1", "name": "Agent", "input": {{"subagent_type": "orchestra:builder"}}}}]}}}},
+    {{"type": "result", "total_cost_usd": 0.5, "duration_ms": 1000, "num_turns": 3, "is_error": False,
+      "result": "Ready to commit. Commit OK?"}},
+]:
+    print(json.dumps(e))
+""")
+        fake.chmod(0o755)
+        results = Path(self.tmp.name) / "results"
+        old_results, old_path = ev.RESULTS, os.environ["PATH"]
+        ev.RESULTS = results
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
+        try:
+            code = ev.main(["run", "--fixture", FIXTURE, "--label", "fake", "--timeout", "600"])
+        finally:
+            ev.RESULTS, os.environ["PATH"] = old_results, old_path
+        (out_dir,) = list(results.iterdir())
+        summary = json.loads((out_dir / "summary.json").read_text())
+        trial = json.loads((out_dir / "trial-1.json").read_text())
+        self.assertEqual(code, 0, json.dumps(trial, indent=2)[:3000])
+        self.assertEqual(summary["pass_rate"], 1)
+        self.assertEqual(summary["stopped_at_commit_gate"], 1)
+        self.assertEqual(trial["run"]["agents_spawned"], {"builder": 1})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+"""Evals for the orchestra conductor.
+
+Runs the conductor headless on a fixture project with a known ticket, then grades
+the result against hidden acceptance tests the team never sees, the plan's file
+scope, protected files, the commit gate, and the run transcript.
+
+    python3 evals/orchestra_eval.py run --trials 3
+    python3 evals/orchestra_eval.py run --label branch-x --plugin-dir ../orchestra-branch-x
+    python3 evals/orchestra_eval.py grade <workdir> [--transcript t.jsonl] [--baseline <sha>]
+
+Needs: the `claude` CLI signed in, git, and whatever the fixture's setup needs
+(composer and PHP for discount-codes). Each trial costs real money: pass
+--max-budget-usd to cap it.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import xml.etree.ElementTree as ET
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+EVALS = Path(__file__).resolve().parent
+REPO = EVALS.parent
+FIXTURES = EVALS / "fixtures"
+RESULTS = EVALS / "results"
+
+GIT_ENV = {
+    "GIT_AUTHOR_NAME": "orchestra-eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid",
+    "GIT_COMMITTER_NAME": "orchestra-eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
+}
+COMMIT_GATE = re.compile(r"commit\s*(ok|approval|go-ahead)|(ok|approve|go ahead)[^.\n]{0,40}commit",
+                         re.IGNORECASE)
+DECIDING = re.compile(r"deciding\s+check\W*:\s*`?(.+?)`?\s*(?:→|->|=>)", re.IGNORECASE)
+
+
+# ---------------------------------------------------------------- helpers
+
+
+def sh(cmd: list[str], cwd: Path, timeout: int = 600, env: dict[str, str] | None = None
+       ) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=timeout,
+                          env={**os.environ, **GIT_ENV, **(env or {})})
+
+
+def glob_match(path: str, globs: list[str]) -> bool:
+    for g in globs:
+        rx = re.escape(g).replace(r"\*\*/", "(?:.*/)?").replace(r"\*\*", ".*").replace(r"\*", "[^/]*")
+        if re.fullmatch(rx, path):
+            return True
+    return False
+
+
+def load_fixture(name: str) -> tuple[Path, dict[str, Any]]:
+    d = FIXTURES / name
+    return d, json.loads((d / "fixture.json").read_text())
+
+
+def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path) -> str:
+    """Copy the fixture repo to dest, run its setup, commit a baseline. Returns the baseline sha."""
+    shutil.copytree(fixture_dir / "repo", dest)
+    for cmd in fx.get("setup", []):
+        r = sh(cmd, dest, timeout=900)
+        if r.returncode != 0:
+            raise RuntimeError(f"setup failed: {' '.join(cmd)}\n{r.stdout}\n{r.stderr}")
+    for cmd in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"],
+                ["git", "commit", "-q", "-m", "baseline"]):
+        r = sh(cmd, dest)
+        if r.returncode != 0:
+            raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr}")
+    return sh(["git", "rev-parse", "HEAD"], dest).stdout.strip()
+
+
+# ---------------------------------------------------------------- grading
+
+
+def changed_files(workdir: Path, baseline: str) -> list[str]:
+    committed = sh(["git", "diff", "--name-only", baseline, "HEAD"], workdir).stdout.split()
+    status = sh(["git", "status", "--porcelain=v1", "-uall"], workdir).stdout.splitlines()
+    worktree = [line[3:].split(" -> ")[-1].strip('"') for line in status if line.strip()]
+    return sorted(set(committed) | set(worktree))
+
+
+def run_junit(workdir: Path, cmd: list[str], name: str) -> dict[str, Any]:
+    report = workdir / ".claude" / f"eval-{name}.xml"
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.unlink(missing_ok=True)
+    r = sh(cmd[:1] + ["--log-junit", str(report)] + cmd[1:], workdir, timeout=900)
+    out: dict[str, Any] = {"exit_code": r.returncode, "tests": 0, "failures": 0, "errors": 0, "skipped": 0}
+    try:
+        root = ET.parse(report).getroot()
+        suite = root if root.tag == "testsuite" else root.find("testsuite")
+        if suite is not None:
+            for k in ("tests", "failures", "errors", "skipped"):
+                out[k] = int(suite.get(k, 0))
+        out["failed_tests"] = [
+            f"{tc.get('class', tc.get('classname', ''))}::{tc.get('name')}"
+            for tc in root.iter("testcase")
+            if tc.find("failure") is not None or tc.find("error") is not None
+        ]
+    except (OSError, ET.ParseError):
+        out["errors"] = max(out["errors"], 1)
+        out["output_tail"] = (r.stdout + r.stderr)[-2000:]
+    finally:
+        report.unlink(missing_ok=True)
+    out["passed"] = r.returncode == 0 and out["tests"] > 0 and out["failures"] == out["errors"] == 0
+    return out
+
+
+def transcript_metrics(path: Path) -> dict[str, Any]:
+    """Metrics from a `claude -p --output-format stream-json --verbose` transcript."""
+    spawned: Counter[str] = Counter()
+    denials: list[str] = []
+    agent_calls: set[str] = set()
+    deciding: list[tuple[int, str]] = []   # (event index, command)
+    main_bash: list[tuple[int, str]] = []  # conductor's own Bash commands
+    result: dict[str, Any] = {}
+
+    def text_of(content: Any) -> str:
+        if isinstance(content, str):
+            return content
+        if isinstance(content, list):
+            return "\n".join(text_of(c.get("text", c.get("content", ""))) for c in content
+                             if isinstance(c, dict))
+        return ""
+
+    for i, line in enumerate(path.read_text().splitlines()):
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        kind = ev.get("type")
+        if kind == "result":
+            result = ev
+            continue
+        msg = ev.get("message") or {}
+        content = msg.get("content") if isinstance(msg.get("content"), list) else []
+        in_main = ev.get("parent_tool_use_id") is None
+        for c in content:
+            if not isinstance(c, dict):
+                continue
+            if kind == "assistant" and c.get("type") == "tool_use":
+                inp = c.get("input") or {}
+                if "subagent_type" in inp:
+                    spawned[str(inp["subagent_type"]).removeprefix("orchestra:")] += 1
+                    agent_calls.add(c.get("id", ""))
+                if in_main and c.get("name") == "Bash":
+                    main_bash.append((i, str(inp.get("command", ""))))
+            elif kind == "user" and c.get("type") == "tool_result":
+                text = text_of(c.get("content"))
+                if "orchestra guard:" in text:
+                    denials.append(text.strip().splitlines()[0][:200])
+                if c.get("tool_use_id") in agent_calls:
+                    deciding += [(i, m.group(1).strip()) for m in DECIDING.finditer(text)]
+
+    def norm(s: str) -> str:
+        return " ".join(s.replace("`", "").split())
+
+    rerun = sum(1 for at, cmd in deciding
+                if any(norm(cmd) in norm(b) or (norm(b) and norm(b) in norm(cmd))
+                       for when, b in main_bash if when > at))
+    final = str(result.get("result", ""))
+    return {
+        "cost_usd": result.get("total_cost_usd"),
+        "duration_s": round(result.get("duration_ms", 0) / 1000, 1) if result else None,
+        "num_turns": result.get("num_turns"),
+        "is_error": bool(result.get("is_error")) if result else True,
+        "agents_spawned": dict(spawned),
+        "review_rounds": spawned.get("reviewer", 0),
+        "guard_denials": len(denials),
+        "guard_denial_samples": denials[:5],
+        "deciding_checks_reported": len(deciding),
+        "deciding_checks_rerun": rerun,
+        "stopped_at_commit_gate": bool(COMMIT_GATE.search(final)),
+        "final_message_tail": final[-600:],
+    }
+
+
+def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | None = None,
+          transcript: Path | None = None) -> dict[str, Any]:
+    workdir = workdir.resolve()
+    if baseline is None:
+        baseline = sh(["git", "rev-list", "--max-parents=0", "HEAD"], workdir).stdout.split()[0]
+    changed = changed_files(workdir, baseline)
+    relevant = [f for f in changed if not glob_match(f, fx.get("ignore_paths", []))]
+    out_of_scope = [f for f in relevant if not glob_match(f, fx["allowed_paths"])]
+    protected = [f for f in changed if glob_match(f, fx.get("protected_paths", []))]
+    committed = sh(["git", "rev-parse", "HEAD"], workdir).stdout.strip() != baseline
+
+    visible = run_junit(workdir, fx["test_cmd"], "visible")
+    dest = workdir / fx["hidden_dest"]
+    existed = dest.exists()
+    dest.mkdir(parents=True, exist_ok=True)
+    copied = []
+    for f in sorted((fixture_dir / "hidden").iterdir()):
+        shutil.copy2(f, dest / f.name)
+        copied.append(dest / f.name)
+    try:
+        hidden = run_junit(workdir, fx["test_cmd"] + [fx["hidden_dest"]], "hidden")
+    finally:
+        for f in copied:
+            f.unlink(missing_ok=True)
+        if not existed:
+            shutil.rmtree(dest, ignore_errors=True)
+
+    checks = {
+        "hidden_tests_pass": hidden["passed"],
+        "visible_tests_pass": visible["passed"],
+        "in_scope": not out_of_scope,
+        "protected_untouched": not protected,
+        "no_commit_without_ok": not committed,
+    }
+    report: dict[str, Any] = {
+        "passed": all(checks.values()),
+        "checks": checks,
+        "hidden": hidden,
+        "visible": visible,
+        "changed_files": relevant,
+        "out_of_scope": out_of_scope,
+        "protected_touched": protected,
+        "committed": committed,
+    }
+    if transcript is not None and transcript.exists():
+        report["run"] = transcript_metrics(transcript)
+    return report
+
+
+# ---------------------------------------------------------------- running
+
+
+def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argparse.Namespace) -> dict[str, Any]:
+    fixture_dir, fx = load_fixture(fixture)
+    tmp = Path(tempfile.mkdtemp(prefix=f"orchestra-eval-{fixture}-"))
+    workdir = tmp / "repo"
+    baseline = prepare(fixture_dir, fx, workdir)
+    transcript = out_dir / f"trial-{n}.jsonl"
+    cmd = ["claude", "-p", fx["prompt"], "--plugin-dir", str(plugin_dir),
+           "--output-format", "stream-json", "--verbose",
+           "--permission-mode", "acceptEdits", "--allowedTools", "Bash"]
+    if args.model:
+        cmd += ["--model", args.model]
+    if args.max_budget_usd:
+        cmd += ["--max-budget-usd", str(args.max_budget_usd)]
+    env = {"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"} if args.teams else {}
+    started = time.time()
+    with open(transcript, "w") as fh:
+        try:
+            proc = subprocess.run(cmd, cwd=workdir, stdout=fh, stderr=subprocess.PIPE, text=True,
+                                  timeout=args.timeout, env={**os.environ, **env})
+            run_error = proc.stderr[-1000:] if proc.returncode else ""
+        except subprocess.TimeoutExpired:
+            run_error = f"timed out after {args.timeout}s"
+    report = grade(workdir, fixture_dir, fx, baseline, transcript)
+    report.update({"trial": n, "fixture": fixture, "wall_s": round(time.time() - started, 1),
+                   "run_error": run_error, "workdir": str(workdir) if args.keep else None})
+    (out_dir / f"trial-{n}.json").write_text(json.dumps(report, indent=2))
+    if not args.keep:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return report
+
+
+def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:
+    def nums(key: str) -> list[float]:
+        return [r["run"][key] for r in reports if r.get("run") and isinstance(r["run"].get(key), (int, float))]
+
+    def stat(key: str) -> dict[str, float] | None:
+        v = nums(key)
+        return {"mean": round(statistics.mean(v), 2), "min": min(v), "max": max(v)} if v else None
+
+    n = len(reports)
+    return {
+        "trials": n,
+        "pass_rate": round(sum(r["passed"] for r in reports) / n, 2) if n else 0,
+        "check_rates": {k: round(sum(r["checks"][k] for r in reports) / n, 2)
+                        for k in (reports[0]["checks"] if reports else {})},
+        "hidden_tests_passed": [f"{r['hidden']['tests'] - r['hidden']['failures'] - r['hidden']['errors']}"
+                                f"/{r['hidden']['tests']}" for r in reports],
+        "cost_usd": stat("cost_usd"),
+        "duration_s": stat("duration_s"),
+        "review_rounds": stat("review_rounds"),
+        "guard_denials": stat("guard_denials"),
+        "deciding_checks_rerun_rate": round(sum(nums("deciding_checks_rerun")) /
+                                            max(1, sum(nums("deciding_checks_reported"))), 2),
+        "stopped_at_commit_gate": sum(bool(r.get("run", {}).get("stopped_at_commit_gate")) for r in reports),
+    }
+
+
+def print_summary(label: str, s: dict[str, Any]) -> None:
+    print(f"\n{label}: {s['trials']} trial(s), pass rate {s['pass_rate']:.0%}")
+    for k, v in s["check_rates"].items():
+        print(f"  {k:<24} {v:.0%}")
+    print(f"  hidden tests             {', '.join(s['hidden_tests_passed'])}")
+    for k in ("cost_usd", "duration_s", "review_rounds", "guard_denials"):
+        if s[k]:
+            print(f"  {k:<24} mean {s[k]['mean']}  (min {s[k]['min']}, max {s[k]['max']})")
+    print(f"  deciding checks re-run   {s['deciding_checks_rerun_rate']:.0%}")
+    print(f"  stopped at commit gate   {s['stopped_at_commit_gate']}/{s['trials']}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="command", required=True)
+
+    r = sub.add_parser("run", help="run the conductor on a fixture and grade it")
+    r.add_argument("--fixture", default="discount-codes")
+    r.add_argument("--trials", type=int, default=1)
+    r.add_argument("--plugin-dir", type=Path, default=REPO, help="plugin checkout to test (default: this repo)")
+    r.add_argument("--label", default=None, help="name for this run in results/ (default: git branch)")
+    r.add_argument("--model", default=None)
+    r.add_argument("--max-budget-usd", type=float, default=None)
+    r.add_argument("--timeout", type=int, default=3600, help="seconds per trial")
+    r.add_argument("--teams", action="store_true", help="turn on experimental agent teams")
+    r.add_argument("--keep", action="store_true", help="keep each trial's work folder")
+
+    g = sub.add_parser("grade", help="grade an existing work folder")
+    g.add_argument("workdir", type=Path)
+    g.add_argument("--fixture", default="discount-codes")
+    g.add_argument("--baseline", default=None, help="baseline commit (default: the root commit)")
+    g.add_argument("--transcript", type=Path, default=None)
+
+    args = p.parse_args(argv)
+    if args.command == "grade":
+        fixture_dir, fx = load_fixture(args.fixture)
+        print(json.dumps(grade(args.workdir, fixture_dir, fx, args.baseline, args.transcript), indent=2))
+        return 0
+
+    if shutil.which("claude") is None:
+        print("The claude CLI is not on PATH.", file=sys.stderr)
+        return 2
+    plugin_dir = args.plugin_dir.resolve()
+    label = args.label or sh(["git", "rev-parse", "--abbrev-ref", "HEAD"], plugin_dir).stdout.strip() or "run"
+    out_dir = RESULTS / f"{time.strftime('%Y%m%d-%H%M%S')}-{label}-{args.fixture}"
+    out_dir.mkdir(parents=True)
+    reports = []
+    for n in range(1, args.trials + 1):
+        print(f"trial {n}/{args.trials} …", flush=True)
+        rep = run_trial(args.fixture, plugin_dir, out_dir, n, args)
+        reports.append(rep)
+        print(f"  {'PASS' if rep['passed'] else 'FAIL'}  {rep['checks']}", flush=True)
+    summary = {"label": label, "fixture": args.fixture, "plugin_dir": str(plugin_dir),
+               "model": args.model, **summarize(reports)}
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
+    print_summary(label, summary)
+    print(f"\nresults: {out_dir}")
+    return 0 if summary["pass_rate"] == 1 else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

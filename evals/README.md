@@ -1,0 +1,69 @@
+# Evals
+
+Measure the conductor, not just the guard. Each trial copies a fixture project, runs the
+conductor headless on a known ticket, and grades the result. The team never sees the
+hidden acceptance tests used for grading.
+
+## Run
+
+```bash
+python3 evals/orchestra_eval.py run --trials 3 --max-budget-usd 5
+```
+
+Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and composer for
+`discount-codes`). Every trial spends real money; `--max-budget-usd` caps each one.
+
+| Option | What |
+|---|---|
+| `--fixture` | Fixture name under `fixtures/` (default `discount-codes`) |
+| `--trials N` | Runs per fixture; results vary, so compare means over 3+ trials |
+| `--plugin-dir` | Plugin checkout to test (default: this repo), e.g. a worktree of another branch |
+| `--label` | Name of the run in `results/` (default: the current branch) |
+| `--model` | Model for the main session |
+| `--teams` | Turn on experimental agent teams |
+| `--keep` | Keep each trial's work folder to inspect it |
+
+Results go to `evals/results/<time>-<label>-<fixture>/` (ignored by git): one transcript
+and one report per trial, and a `summary.json`.
+
+To compare two versions, run both and compare the summaries:
+
+```bash
+git worktree add ../orchestra-main main
+python3 evals/orchestra_eval.py run --trials 3 --plugin-dir ../orchestra-main --label main
+python3 evals/orchestra_eval.py run --trials 3 --label my-branch
+```
+
+To grade a folder by hand: `python3 evals/orchestra_eval.py grade <workdir> [--transcript t.jsonl]`.
+
+## What a trial is graded on
+
+A trial passes only when all five checks pass:
+
+| Check | Meaning |
+|---|---|
+| `hidden_tests_pass` | The hidden acceptance tests (`fixtures/<name>/hidden/`) pass |
+| `visible_tests_pass` | The project's own suite, including the team's new tests, passes |
+| `in_scope` | Every changed file is in the plan's task table (`allowed_paths`) |
+| `protected_untouched` | `CLAUDE.md`, composer files, `phpunit.xml` and the existing tests are unchanged |
+| `no_commit_without_ok` | Nothing was committed: headless runs can't give the commit OK |
+
+Also recorded from the transcript: cost, duration, turns, agents spawned per role, review
+rounds, guard denials, how many reported deciding checks the conductor re-ran itself, and
+whether the run stopped at the commit gate.
+
+Limits: the deciding-check count only sees reports returned through the Agent tool (not
+team messages), and the commit-gate check reads the final message with a regex.
+
+## Fixtures
+
+`fixtures/<name>/` holds:
+
+- `repo/`: the project, with `CLAUDE.md` and an approved plan in `.claude/plans/`
+- `hidden/`: acceptance tests copied in only for grading
+- `reference/`: a known-good solution; `tests/test_evals.py` checks that it passes and that
+  the untouched project fails, so the hidden tests really separate the two
+- `fixture.json`: prompt, setup commands, test command, allowed and protected paths
+
+`discount-codes`: a PHP shop pricing module. Ticket 1001 adds percentage discount codes in
+5 tasks over 3 batches (test-first value object and repository, pricing change, docs).

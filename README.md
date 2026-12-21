@@ -44,7 +44,8 @@ folder from git locally).
 | `agents/*.md` | 11 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe |
 | `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStop) |
 | `tests/test_guard.py` | Tests for the guard: `python3 -m unittest discover -s tests` |
-| `.github/workflows/ci.yml` | CI: guard tests on Python 3.10 and 3.13, manifest and agent checks |
+| `.github/workflows/ci.yml` | CI: guard tests on Python 3.10 and 3.13, manifest and agent checks, eval grader tests |
+| `evals/` | Evals for the conductor: fixture projects with hidden acceptance tests, a runner and a grader (see `evals/README.md`) |
 
 ## Guard rules
 
