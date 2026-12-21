@@ -61,6 +61,11 @@ def glob_match(path: str, globs: list[str]) -> bool:
     return False
 
 
+def safe_label(label: str) -> str:
+    """A label usable as one folder name: feat/evals -> feat-evals."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip("-.") or "run"
+
+
 def load_fixture(name: str) -> tuple[Path, dict[str, Any]]:
     d = FIXTURES / name
     return d, json.loads((d / "fixture.json").read_text())
@@ -126,6 +131,7 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
     deciding: dict[tuple[str, str], int] = {}  # (agent call id, command) -> event index
     main_bash: list[tuple[int, str]] = []  # conductor's own Bash commands
     results: list[dict[str, Any]] = []  # one per main-session turn; background agents add turns
+    plugins: list[str] = []
 
     def text_of(content: Any) -> str:
         if isinstance(content, str):
@@ -152,6 +158,12 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
             continue
         if kind == "system" and ev.get("subtype") == "permission_denied":
             perm_denials.append(f"{ev.get('tool_name')}: {str(ev.get('message', ''))[:200]}")
+            continue
+        if kind == "system" and ev.get("subtype") == "init":
+            for p in ev.get("plugins") or []:
+                name = p.get("name") if isinstance(p, dict) else p
+                if name:
+                    plugins.append(str(name))
             continue
         msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
         content = msg.get("content") if isinstance(msg.get("content"), list) else []
@@ -197,7 +209,9 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
         "permission_denial_samples": perm_denials[:5],
         "deciding_checks_reported": len(deciding),
         "deciding_checks_rerun": rerun,
-        "stopped_at_commit_gate": bool(COMMIT_GATE.search(final)),
+        "asked_for_commit_ok": bool(COMMIT_GATE.search(final)),
+        "plugins_loaded": plugins,
+        "other_plugins": [p for p in plugins if p.split(":")[0].split("@")[0] != "orchestra"],
         "final_message_tail": final[-600:],
     }
 
@@ -247,7 +261,12 @@ def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | 
         "committed": committed,
     }
     if transcript is not None and transcript.exists():
-        report["run"] = transcript_metrics(transcript)
+        run = transcript_metrics(transcript)
+        # A stop at the commit gate needs work to commit. A run that changed nothing and
+        # stopped to ask the user is a different outcome, not a commit gate and not bad code.
+        run["stopped_at_commit_gate"] = run["asked_for_commit_ok"] and bool(relevant)
+        run["stopped_without_changes"] = not relevant
+        report["run"] = run
     return report
 
 
@@ -269,6 +288,8 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
         cmd += ["--model", args.model]
     if args.max_budget_usd:
         cmd += ["--max-budget-usd", str(args.max_budget_usd)]
+    if args.isolate:
+        cmd += ["--setting-sources", "project,local"]
     env = {"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"} if args.teams else {}
     started = time.time()
     with open(transcript, "w") as fh:
@@ -311,6 +332,8 @@ def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:
         "deciding_checks_rerun_rate": round(sum(nums("deciding_checks_rerun")) /
                                             max(1, sum(nums("deciding_checks_reported"))), 2),
         "stopped_at_commit_gate": sum(bool(r.get("run", {}).get("stopped_at_commit_gate")) for r in reports),
+        "stopped_without_changes": sum(bool(r.get("run", {}).get("stopped_without_changes")) for r in reports),
+        "other_plugins_loaded": sorted({p for r in reports for p in r.get("run", {}).get("other_plugins", [])}),
     }
 
 
@@ -324,6 +347,9 @@ def print_summary(label: str, s: dict[str, Any]) -> None:
             print(f"  {k:<24} mean {s[k]['mean']}  (min {s[k]['min']}, max {s[k]['max']})")
     print(f"  deciding checks re-run   {s['deciding_checks_rerun_rate']:.0%}")
     print(f"  stopped at commit gate   {s['stopped_at_commit_gate']}/{s['trials']}")
+    print(f"  stopped without changes  {s['stopped_without_changes']}/{s['trials']}")
+    if s["other_plugins_loaded"]:
+        print(f"  WARNING other plugins loaded: {', '.join(s['other_plugins_loaded'])} (try --isolate)")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -340,6 +366,8 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--timeout", type=int, default=3600, help="seconds per trial")
     r.add_argument("--teams", action="store_true", help="turn on experimental agent teams")
     r.add_argument("--keep", action="store_true", help="keep each trial's work folder")
+    r.add_argument("--isolate", action="store_true",
+                   help="skip user settings (and the plugins they enable); check other_plugins in the results")
 
     g = sub.add_parser("grade", help="grade an existing work folder")
     g.add_argument("workdir", type=Path)
@@ -357,7 +385,7 @@ def main(argv: list[str] | None = None) -> int:
         print("The claude CLI is not on PATH.", file=sys.stderr)
         return 2
     plugin_dir = args.plugin_dir.resolve()
-    label = args.label or sh(["git", "rev-parse", "--abbrev-ref", "HEAD"], plugin_dir).stdout.strip() or "run"
+    label = safe_label(args.label or sh(["git", "rev-parse", "--abbrev-ref", "HEAD"], plugin_dir).stdout.strip())
     out_dir = RESULTS / f"{time.strftime('%Y%m%d-%H%M%S')}-{label}-{args.fixture}"
     out_dir.mkdir(parents=True)
     reports = []

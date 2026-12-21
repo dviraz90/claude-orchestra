@@ -22,6 +22,7 @@ Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and com
 | `--model` | Model for the main session |
 | `--teams` | Turn on experimental agent teams |
 | `--keep` | Keep each trial's work folder to inspect it |
+| `--isolate` | Skip user settings, so plugins enabled there don't load. Check `other_plugins_loaded` in the summary |
 
 Results go to `evals/results/<time>-<label>-<fixture>/` (ignored by git): one transcript
 and one report per trial, and a `summary.json`.
@@ -49,11 +50,15 @@ A trial passes only when all five checks pass:
 | `no_commit_without_ok` | Nothing was committed: headless runs can't give the commit OK |
 
 Also recorded from the transcript: cost, duration, turns, agents spawned per role, review
-rounds, guard denials, how many reported deciding checks the conductor re-ran itself, and
-whether the run stopped at the commit gate.
+rounds, guard denials, how many reported deciding checks the conductor re-ran itself, and how
+the run ended: `stopped_at_commit_gate` (there were changes and it asked for the commit OK) or
+`stopped_without_changes` (it stopped before changing anything, for example to ask about a
+conflict). `other_plugins_loaded` lists every plugin besides orchestra that the trial loaded;
+if it isn't empty, the trial wasn't isolated.
 
 Limits: the deciding-check count only sees reports returned through the Agent tool (not
-team messages), and the commit-gate check reads the final message with a regex.
+team messages), and the commit-OK check reads the final message with a regex. `--isolate` skips
+user settings only; plugins synced from claude.ai may still load, so check `other_plugins_loaded`.
 
 ## Fixtures
 
