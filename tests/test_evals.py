@@ -129,7 +129,7 @@ class GradeEndToEnd(unittest.TestCase):
                        env={**os.environ, **ev.GIT_ENV})
         r = ev.grade(d, self.fixture_dir, self.fx, self.baseline)
         self.assertFalse(r["passed"])
-        self.assertEqual(r["out_of_scope"], ["src/Extra.php"])
+        self.assertEqual(r["out_of_scope"], ["src/Extra.php", "tests/Cart/CartTest.php"])
         self.assertEqual(r["protected_touched"], ["tests/Cart/CartTest.php"])
         self.assertTrue(r["committed"])
         self.assertFalse(r["checks"]["visible_tests_pass"])
