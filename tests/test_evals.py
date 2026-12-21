@@ -35,6 +35,8 @@ class Globs(unittest.TestCase):
 class Transcript(unittest.TestCase):
     def test_metrics(self) -> None:
         events = [
+            {"type": "system", "subtype": "init", "plugins": [
+                {"name": "orchestra", "path": "/x"}, {"name": "conductor", "path": "/y"}]},
             {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
                 {"type": "tool_use", "id": "t1", "name": "Agent",
                  "input": {"subagent_type": "orchestra:reviewer", "prompt": "review"}}]}},
@@ -61,8 +63,14 @@ class Transcript(unittest.TestCase):
         self.assertEqual(m["guard_denials"], 1)
         self.assertEqual(m["deciding_checks_reported"], 1)
         self.assertEqual(m["deciding_checks_rerun"], 1)
-        self.assertTrue(m["stopped_at_commit_gate"])
+        self.assertTrue(m["asked_for_commit_ok"])
+        self.assertEqual(m["plugins_loaded"], ["orchestra", "conductor"])
+        self.assertEqual(m["other_plugins"], ["conductor"])
         self.assertEqual((m["cost_usd"], m["duration_s"], m["num_turns"]), (1.25, 61.0, 9))
+
+    def test_safe_label(self) -> None:
+        self.assertEqual(ev.safe_label("feat/evals"), "feat-evals")
+        self.assertEqual(ev.safe_label(""), "run")
 
 
 class GradeEndToEnd(unittest.TestCase):
@@ -134,39 +142,55 @@ class GradeEndToEnd(unittest.TestCase):
         self.assertTrue(r["committed"])
         self.assertFalse(r["checks"]["visible_tests_pass"])
 
-    def test_runner_with_fake_claude(self) -> None:
-        """The whole `run` path, with a stand-in for claude that applies the reference."""
-        bin_dir = Path(self.tmp.name) / "bin"
-        bin_dir.mkdir(exist_ok=True)
+    def run_with_fake_claude(self, name: str, apply_reference: bool, final: str) -> tuple[int, dict, dict]:
+        """The whole `run` path, with a stand-in for claude."""
+        bin_dir = Path(self.tmp.name) / f"bin-{name}"
+        bin_dir.mkdir()
         fake = bin_dir / "claude"
+        copy = (f"shutil.copytree({str(self.fixture_dir / 'reference')!r}, '.', dirs_exist_ok=True)"
+                if apply_reference else "pass")
         fake.write_text(f"""#!/usr/bin/env python3
 import json, shutil
-shutil.copytree({str(self.fixture_dir / "reference")!r}, ".", dirs_exist_ok=True)
+{copy}
 for e in [
+    {{"type": "system", "subtype": "init", "plugins": [{{"name": "orchestra"}}, {{"name": "conductor"}}]}},
     {{"type": "assistant", "parent_tool_use_id": None, "message": {{"content": [
         {{"type": "tool_use", "id": "t1", "name": "Agent", "input": {{"subagent_type": "orchestra:builder"}}}}]}}}},
     {{"type": "result", "total_cost_usd": 0.5, "duration_ms": 1000, "num_turns": 3, "is_error": False,
-      "result": "Ready to commit. Commit OK?"}},
+      "result": {final!r}}},
 ]:
     print(json.dumps(e))
 """)
         fake.chmod(0o755)
-        results = Path(self.tmp.name) / "results"
+        results = Path(self.tmp.name) / f"results-{name}"
         old_results, old_path = ev.RESULTS, os.environ["PATH"]
         ev.RESULTS = results
         os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
         try:
-            code = ev.main(["run", "--fixture", FIXTURE, "--label", "fake", "--timeout", "600"])
+            code = ev.main(["run", "--fixture", FIXTURE, "--label", f"fake/{name}", "--timeout", "600"])
         finally:
             ev.RESULTS, os.environ["PATH"] = old_results, old_path
         (out_dir,) = list(results.iterdir())
-        summary = json.loads((out_dir / "summary.json").read_text())
-        trial = json.loads((out_dir / "trial-1.json").read_text())
+        self.assertIn(f"fake-{name}", out_dir.name)
+        return (code, json.loads((out_dir / "summary.json").read_text()),
+                json.loads((out_dir / "trial-1.json").read_text()))
+
+    def test_runner_with_fake_claude(self) -> None:
+        code, summary, trial = self.run_with_fake_claude("good", True, "Ready to commit. Commit OK?")
         self.assertEqual(code, 0, json.dumps(trial, indent=2)[:3000])
         self.assertEqual(summary["pass_rate"], 1)
         self.assertEqual(summary["stopped_at_commit_gate"], 1)
+        self.assertEqual(summary["stopped_without_changes"], 0)
+        self.assertEqual(summary["other_plugins_loaded"], ["conductor"])
         self.assertEqual(trial["run"]["agents_spawned"], {"builder": 1})
 
+    def test_early_stop_is_not_a_commit_gate(self) -> None:
+        code, summary, trial = self.run_with_fake_claude(
+            "early", False, "The plan conflicts with CLAUDE.md rule 6; I stopped before asking you to approve the commit.")
+        self.assertEqual(code, 1)
+        self.assertTrue(trial["run"]["asked_for_commit_ok"])  # the regex alone would be fooled
+        self.assertEqual(summary["stopped_at_commit_gate"], 0)
+        self.assertEqual(summary["stopped_without_changes"], 1)
 
 if __name__ == "__main__":
     unittest.main()
