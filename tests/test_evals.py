@@ -49,6 +49,8 @@ class Transcript(unittest.TestCase):
             {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
                 {"type": "tool_use", "id": "m1", "name": "Bash",
                  "input": {"command": "vendor/bin/phpunit tests/Discount"}}]}},
+            {"type": "system", "subtype": "permission_denied", "tool_name": "Write",
+             "message": "Claude requested permissions to edit .claude/x which is a sensitive file."},
             {"type": "result", "total_cost_usd": 1.25, "duration_ms": 61000, "num_turns": 9,
              "is_error": False, "result": "All green. Commit OK? Here is the diff stat and message."},
         ]
@@ -59,10 +61,38 @@ class Transcript(unittest.TestCase):
         self.assertEqual(m["agents_spawned"], {"reviewer": 1})
         self.assertEqual(m["review_rounds"], 1)
         self.assertEqual(m["guard_denials"], 1)
+        self.assertEqual(m["permission_denials"], 1)
         self.assertEqual(m["deciding_checks_reported"], 1)
         self.assertEqual(m["deciding_checks_rerun"], 1)
         self.assertTrue(m["stopped_at_commit_gate"])
         self.assertEqual((m["cost_usd"], m["duration_s"], m["num_turns"]), (1.25, 61.0, 9))
+
+    def test_metrics_background_agents(self) -> None:
+        """Reports from background agents, a cd prefix, and one result event per turn."""
+        events = [
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Agent",
+                 "input": {"subagent_type": "orchestra:docs-keeper", "prompt": "docs"}}]}},
+            {"type": "user", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "Async agent launched successfully."}]}},
+            {"type": "result", "total_cost_usd": 0.5, "duration_ms": 20000, "num_turns": 4,
+             "is_error": False, "result": "Waiting on the docs-keeper."},
+            {"type": "system", "subtype": "task_notification", "tool_use_id": "t1", "status": "completed",
+             "summary": "Result: done\nDeciding check: cd /tmp/w/repo && grep -c intdiv docs/pricing.md → 3 or more"},
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_use", "id": "m1", "name": "Bash",
+                 "input": {"command": "grep -c intdiv docs/pricing.md"}}]}},
+            {"type": "result", "total_cost_usd": 0.75, "duration_ms": 5000, "num_turns": 2,
+             "is_error": False, "result": "Docs done. Commit OK?"},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "t.jsonl"
+            p.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+            m = ev.transcript_metrics(p)
+        self.assertEqual(m["deciding_checks_reported"], 1)
+        self.assertEqual(m["deciding_checks_rerun"], 1)
+        self.assertEqual((m["cost_usd"], m["duration_s"], m["num_turns"]), (0.75, 25.0, 6))
+        self.assertTrue(m["stopped_at_commit_gate"])
 
 
 class GradeEndToEnd(unittest.TestCase):
