@@ -70,12 +70,15 @@ builder ⇄ tester (green) → reviewer ⇄ builder (fix loop)
    confirmed red for it. Builder ⇄ tester until green. Builders never run tests.
 4. **Review.** `reviewer` reviews the full diff against the plan, the spec and
    `CLAUDE.md`. Findings go to the owning builder; max 2 fix rounds, then a
-   design problem.
+   design problem. Fixes stay inside the files in the plan's task table; a fix
+   that needs another file is a plan change (see "Stay inside the plan's files"
+   in `SKILL.md`). Non-blocking notes go to the final message, not into fixes.
 5. **Acceptance.** If the plan has auto ATs: `data-finder` finds existing local
    records for each AT step; `tester` runs the auto ATs one at a time.
 6. **Docs.** `docs-keeper` updates the docs the diff affects.
 7. **Commit message.** `scribe` drafts it from the diff and the plan.
-8. **[gate] commit OK.** Show the diff stat, the tests run and the message. On
+8. **[gate] commit OK.** First check that every changed file is in the task
+   table; if not, stop and report instead. Show the diff stat, the tests run and the message. On
    OK, the conductor stages exactly the files in the diff and commits.
 
 ## deliver (lite mode)
