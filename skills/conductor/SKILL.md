@@ -50,9 +50,11 @@ An OK covers exactly what was shown (that diff, that commit message).
    mkdir -p .claude/orchestra .claude/plans
    printf '{"workflow":"%s","ticket":"%s","mode":"%s","started":"%s"}\n' \
      <workflow> <ticket> <mode> "$(date -u +%FT%TZ)" > .claude/orchestra/run.json
+   rm -f .claude/orchestra/claims.json
    grep -qx '.claude/orchestra/' .git/info/exclude 2>/dev/null || echo '.claude/orchestra/' >> .git/info/exclude
    ```
    `.claude/orchestra/` holds run state only; it is excluded locally, never committed.
+   Removing `claims.json` clears the previous run's builder claims.
 3. Pick the mode (for `deliver` and `bugfix`; the other workflows are fixed in
    `references/workflows.md`):
 
@@ -107,8 +109,13 @@ mobile/src/screens/Goals*.tsx        builder-2   T4
 ```
 
 Before writing it, check that no file matches two lines. Tell each builder its
-owner label in the brief. The guard lets a builder write only paths listed
-here; the label keeps builders from colliding on the same file.
+owner label in the brief.
+
+The guard enforces the labels. The first builder that writes a path of a label
+claims that label, and from then on only that builder may write the label's
+paths; each builder holds one label. Claims are in `.claude/orchestra/claims.json`
+(`{"builder-1": "<agent_id>"}`). If you replace a builder mid-run, delete its
+label from that file before the new builder starts.
 
 ## Rules the guard hook enforces
 
@@ -124,6 +131,7 @@ apply to orchestra agents; conductor rules apply while
 - Only the conductor edits `CLAUDE.md`.
 - Migrations, composer changes and destructive suites stop for the user's approval.
 - Every write outside a role's scope in the table above is denied.
+- Each builder writes only the paths of the owner label it holds.
 - Every specialist report ends with a deciding check that you re-run
   (the hook sends a report back if the line is missing).
 
@@ -153,7 +161,8 @@ workarounds until the user decides.
 ## Ending a run
 
 When the workflow is done (or the user stops it): shut down the teammates,
-release the test lock if you hold it, delete `.claude/orchestra/run.json`, and
+release the test lock if you hold it, delete `.claude/orchestra/run.json` and
+`.claude/orchestra/claims.json`, and
 leave `state.md` with the final status. Final message: what was done, the
 deciding checks you re-ran with their results, open items, the next gate.
 
