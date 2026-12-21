@@ -56,7 +56,10 @@ builder ⇄ tester (green) → reviewer ⇄ builder (fix loop)
   → [gate] commit OK → conductor commits
 ```
 
-1. Check the plan is approved. Write `.claude/orchestra-owners` from the task
+1. Check the plan is approved. Its explicit choices stand over style and
+   convention rules; stop only for the conflicts listed in SKILL.md
+   (*Conflicts with an approved plan*), and do that check before the run
+   starts. Write `.claude/orchestra-owners` from the task
    table: batches with no shared files go to different builders (one owner
    label each, opus; sonnet for glue tasks). 3 to 5 teammates at a time.
 2. **Red first.** `test-author` joins when the plan has **2 or more** test-first

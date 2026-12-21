@@ -48,6 +48,14 @@ class Manifests(unittest.TestCase):
                     self.assertIn("${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py", h["command"])
 
 
+class ConductorSkill(unittest.TestCase):
+    def test_workflows_point_at_existing_sections(self) -> None:
+        skill = (ROOT / "skills" / "conductor" / "SKILL.md").read_text()
+        workflows = (ROOT / "skills" / "conductor" / "references" / "workflows.md").read_text()
+        for ref in re.findall(r"\(\*([^*]+)\*\)", workflows):
+            self.assertIn(f"## {ref}", skill, f"workflows.md refers to a missing SKILL.md section: {ref}")
+
+
 class Agents(unittest.TestCase):
     def test_roster_matches_guard(self) -> None:
         names = {frontmatter(p).get("name") for p in AGENTS}
