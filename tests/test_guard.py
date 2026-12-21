@@ -161,6 +161,12 @@ class TestRules(GuardCase):
         self.run_guard("PostToolUse", "tester", tool_name="Bash", tool_input={"command": "pytest -q"})
         self.assertEqual(self.bash(None, "make test"), "allow")
 
+    def test_failed_test_run_releases_lock(self) -> None:
+        self.start_run()
+        self.assertEqual(self.bash("tester", "pytest -q"), "allow")  # a red check: exits non-zero
+        self.run_guard("PostToolUseFailure", "tester", tool_name="Bash", tool_input={"command": "pytest -q"})
+        self.assertEqual(self.bash(None, "make test"), "allow")
+
     def test_gates(self) -> None:
         self.start_run()
         self.assertEqual(self.bash(None, "alembic upgrade head"), "ask")

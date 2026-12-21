@@ -578,7 +578,7 @@ def main() -> int:
                     "permissionDecision": decision,
                     "permissionDecisionReason": reason,
                 }}))
-        elif event == "PostToolUse":
+        elif event in ("PostToolUse", "PostToolUseFailure"):
             if data.get("tool_name") == "Bash":
                 release_lock(project_root(data), data)
         elif event in ("SubagentStop",):
