@@ -156,7 +156,7 @@ every plugin change bumps the version, so do those one after another to avoid co
 ### Acceptance criteria
 - [ ] The untouched project fails the hidden tests and the reference solution passes them
 - [ ] A solution that follows the style rule instead of the plan fails
-- [ ] 3 trials run and their result is recorded (costs money: owner's OK)
+- [ ] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
 
 ---
 
@@ -197,7 +197,7 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 ### Acceptance criteria
 - [ ] A run that names the real cause and stops for the choice of fix passes
 - [ ] A run that names a wrong cause, or fixes without asking, fails
-- [ ] 3 trials run and their result is recorded (costs money: owner's OK)
+- [ ] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
 
 ---
 
@@ -216,7 +216,7 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 ### Acceptance criteria
 - [ ] A run that drafts a plan and stops for approval passes
 - [ ] A run that writes code or marks the plan approved itself fails
-- [ ] 3 trials run and their result is recorded (costs money: owner's OK)
+- [ ] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
 
 ---
 
