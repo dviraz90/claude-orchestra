@@ -65,8 +65,33 @@ class WriteScope(GuardCase):
 
     def test_builder_owners(self) -> None:
         self.assertEqual(self.write("builder", "src/app/deep/x.py"), "allow")
-        self.assertEqual(self.write("builder", "src/lib/util.py"), "allow")
         self.assertEqual(self.write("builder", "src/lib/other.py"), "deny")
+
+    def write_as(self, agent_id: str, path: str) -> str:
+        out = self.run_guard("PreToolUse", "builder", agent_id=agent_id, tool_name="Write",
+                             tool_input={"file_path": str(self.root / path), "content": "x"})
+        return out.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+    def test_builder_writes_only_its_own_label(self) -> None:
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "allow")    # b1 claims builder-1
+        self.assertEqual(self.write_as("b2", "src/app/y.py"), "deny")     # builder-1 is taken
+        self.assertEqual(self.write_as("b2", "src/lib/util.py"), "allow")  # b2 claims builder-2
+        self.assertEqual(self.write_as("b1", "src/lib/util.py"), "deny")  # not b1's label
+        self.assertEqual(self.write_as("b1", "src/app/z.py"), "allow")    # its own label still works
+        claims = json.loads((self.root / ".claude" / "orchestra" / "claims.json").read_text())
+        self.assertEqual(claims, {"builder-1": "b1", "builder-2": "b2"})
+
+    def test_builder_claim_through_bash(self) -> None:
+        self.start_run()
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "allow")
+        out = self.run_guard("PreToolUse", "builder", agent_id="b2", tool_name="Bash",
+                             tool_input={"command": "echo hi > src/app/y.py"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_path_with_two_labels_is_denied(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").write_text(
+            "src/** builder-1 T1\nsrc/lib/** builder-2 T2\n")
+        self.assertEqual(self.write_as("b1", "src/lib/a.py"), "deny")
 
     def test_tester_debugger_docs(self) -> None:
         self.assertEqual(self.write("tester", "test_files/out.log"), "allow")
@@ -159,6 +184,12 @@ class TestRules(GuardCase):
         self.assertEqual(self.bash(None, "make test"), "deny")  # tester holds the lock
         self.assertEqual(self.bash("tester", "pytest -q"), "allow")  # same holder may continue
         self.run_guard("PostToolUse", "tester", tool_name="Bash", tool_input={"command": "pytest -q"})
+        self.assertEqual(self.bash(None, "make test"), "allow")
+
+    def test_failed_test_run_releases_lock(self) -> None:
+        self.start_run()
+        self.assertEqual(self.bash("tester", "pytest -q"), "allow")  # a red check: exits non-zero
+        self.run_guard("PostToolUseFailure", "tester", tool_name="Bash", tool_input={"command": "pytest -q"})
         self.assertEqual(self.bash(None, "make test"), "allow")
 
     def test_gates(self) -> None:

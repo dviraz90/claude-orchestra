@@ -10,6 +10,8 @@ Enforces the conductor operation schema:
 - Only the conductor edits `CLAUDE.md`.
 - Migrations, composer changes and destructive suites stop for approval (asks).
 - Every write outside a role's scope is denied.
+- Each builder writes only its own owner label's paths: the first builder to
+  write a label's path claims that label; other builders are then denied.
 - Every specialist report ends with a deciding check (SubagentStop).
 
 Role rules apply whenever an orchestra specialist runs. Conductor rules (main
@@ -31,6 +33,11 @@ import re
 import shlex
 import sys
 import time
+
+try:
+    import fcntl
+except ImportError:  # Windows: claims still work, without the file lock
+    fcntl = None  # type: ignore[assignment]
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -229,6 +236,64 @@ def run_active(root: Path) -> bool:
     return (root / ".claude" / "orchestra" / "run.json").is_file()
 
 
+# ---------------------------------------------------------------- builder claims
+
+
+def claims_path(root: Path) -> Path:
+    return root / ".claude" / "orchestra" / "claims.json"
+
+
+def labels_for(root: Path, rel: str) -> set[str]:
+    """Owner labels in .claude/orchestra-owners whose glob matches rel."""
+    return {owner for glob, owner in owners(root) if owner and matches(rel, [glob])}
+
+
+def check_claim(root: Path, rel: str, agent: str) -> Decision:
+    """A builder may write a label's path only if it holds that label.
+
+    The first builder that writes a path of an unclaimed label claims it, and
+    each builder holds one label. Claims live in .claude/orchestra/claims.json
+    ({"builder-1": "<agent_id>"}); the conductor clears the file per run.
+    """
+    labels = labels_for(root, rel)
+    if not labels:
+        return "allow", ""  # in scope through config, not through an owner label
+    cp = claims_path(root)
+    try:
+        cp.parent.mkdir(parents=True, exist_ok=True)
+        with open(cp, "a+") as fh:
+            if fcntl is not None:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+            fh.seek(0)
+            try:
+                claims = json.loads(fh.read() or "{}")
+                if not isinstance(claims, dict):
+                    claims = {}
+            except ValueError:
+                claims = {}
+            mine = {label for label, holder in claims.items() if holder == agent}
+            if mine & labels:
+                return "allow", ""
+            if mine:
+                return "deny", (f"orchestra guard: {rel} belongs to {', '.join(sorted(labels))}; "
+                                f"you hold {', '.join(sorted(mine))}. Report it to the conductor as blocked.")
+            if len(labels) > 1:
+                return "deny", (f"orchestra guard: {rel} matches two owner labels "
+                                f"({', '.join(sorted(labels))}); fix .claude/orchestra-owners. "
+                                "Report it to the conductor as blocked.")
+            (label,) = labels
+            if label in claims:
+                return "deny", (f"orchestra guard: {rel} belongs to {label}, which another builder holds. "
+                                "Report it to the conductor as blocked.")
+            claims[label] = agent
+            fh.seek(0)
+            fh.truncate()
+            fh.write(json.dumps(claims, indent=1, sort_keys=True))
+    except OSError as exc:
+        return "deny", f"orchestra guard: could not read builder claims ({exc}); denied to be safe."
+    return "allow", ""
+
+
 # ---------------------------------------------------------------- decisions
 
 Decision = tuple[str, str]  # ("allow"|"ask"|"deny", reason)
@@ -243,7 +308,7 @@ def combine(decisions: list[Decision]) -> Decision:
 
 
 def check_path_write(role: str | None, root: Path, rel: str | None, cfg: dict[str, Any],
-                     shown: str) -> Decision:
+                     shown: str, agent: str = "") -> Decision:
     """Decision for writing one path. role None = conductor."""
     who = role or "conductor"
     if rel is None:
@@ -262,6 +327,10 @@ def check_path_write(role: str | None, root: Path, rel: str | None, cfg: dict[st
             where = ", ".join(scope) if scope else "nothing (no paths assigned)"
             return "deny", (f"orchestra guard: {rel} is outside {role}'s write scope ({where}). "
                             "Report it to the conductor as blocked.")
+        if role == "builder":
+            claim = check_claim(root, rel, agent)
+            if claim[0] == "deny":
+                return claim
     if matches(rel, cfg_list(cfg, "approval_paths", DEFAULT_APPROVAL_PATHS)):
         return "ask", f"orchestra guard: composer/dependency change ({rel}) needs the user's approval."
     if matches(rel, cfg_list(cfg, "migration_paths", DEFAULT_MIGRATION_PATHS)):
@@ -494,7 +563,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
         # scoped roles: each written path must be in scope
         for t in write_targets(words, redirs):
-            decisions.append(check_path_write(role, root, rel_path(root, t, cwd), cfg, t))
+            decisions.append(check_path_write(role, root, rel_path(root, t, cwd), cfg, t,
+                                              holder_id(data)))
 
     if not active and role in (None, "other"):
         return "allow", ""  # no run: the plugin stays out of the way
@@ -534,7 +604,7 @@ def pre_tool_use(data: dict[str, Any]) -> Decision:
             if rel is not None and is_real_vendor(root, rel):
                 return "deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."
             return "allow", ""
-        return check_path_write(role, root, rel_path(root, path, cwd), cfg, path)
+        return check_path_write(role, root, rel_path(root, path, cwd), cfg, path, holder_id(data))
     return "allow", ""
 
 
@@ -578,7 +648,7 @@ def main() -> int:
                     "permissionDecision": decision,
                     "permissionDecisionReason": reason,
                 }}))
-        elif event == "PostToolUse":
+        elif event in ("PostToolUse", "PostToolUseFailure"):
             if data.get("tool_name") == "Bash":
                 release_lock(project_root(data), data)
         elif event in ("SubagentStop",):
