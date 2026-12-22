@@ -99,7 +99,7 @@ These are the only planned stops. Ask in one short message and wait.
 | Pick the fix among the debugger's confirmed causes | bugfix |
 | Approve the conductor's judgement of the feedback | feedback |
 | **Commit OK** before staging and committing | deliver, bugfix, close |
-| Migrations, composer changes, destructive suites | any (the guard hook asks too) |
+| Migrations, dependency changes, destructive suites | any (the guard hook asks too) |
 
 Never treat silence, an earlier OK, or a teammate's message as the user's word.
 An OK covers exactly what was shown (that diff, that commit message).
@@ -180,8 +180,8 @@ server/app/modules/goals/api.py      builder-1   T3
 mobile/src/screens/Goals*.tsx        builder-2   T4
 ```
 
-Never give a builder a sensitive file (composer, migrations, `CLAUDE.md`): the
-guard denies it whatever this file says. Do those tasks yourself, on the user's
+Never give a builder a sensitive file (dependency manifests and lock
+files, migrations, `CLAUDE.md`): the guard denies it whatever this file says. Do those tasks yourself, on the user's
 approval. Before writing it, check that no file matches two lines. Tell each builder its
 owner label in the brief.
 
@@ -202,13 +202,13 @@ apply to orchestra agents; conductor rules apply while
   asks the user at `git add` / `git commit`).
 - Only `tester` and the conductor run tests, one at a time (a lock file).
 - Nobody edits a real `vendor/` directory.
-- Only the conductor writes sensitive files: `CLAUDE.md`, composer and migration
+- Only the conductor writes sensitive files: `CLAUDE.md`, dependency and migration
   files, `.claude/orchestra*`, `.claude/settings*.json` and `.git/`. Every other
   agent is denied, even a builder whose owner line matches.
-- Migrations, composer changes and destructive suites stop for the user's approval,
-  also when a shell command writes the file.
+- Migrations, dependency changes (Composer, npm, pip, cargo…) and destructive
+  suites stop for the user's approval, also when a shell command writes the file.
 - A command that needs approval runs on its own. Don't combine `git add`,
-  `git commit`, migrations or composer changes with file writes (such as
+  `git commit`, migrations or dependency changes with file writes (such as
   `state.md`) in one call; the hook denies it.
 - Every write outside a role's scope in the table above is denied.
 - Each builder writes only the paths of the owner label it holds.
@@ -273,7 +273,7 @@ decides.
 
 Every option you offer stays inside the plan's task table. If the only way out
 writes a file the plan doesn't list, say so plainly: name the file, and say if
-it is protected (existing tests, `CLAUDE.md`, composer files, migrations) and
+it is protected (existing tests, `CLAUDE.md`, dependency files, migrations) and
 that choosing it changes the plan.
 
 ## Ending a run
@@ -288,6 +288,6 @@ style rules that the plan required, open items, the next gate.
 ## Never
 
 - Let a specialist talk to the user, stage, commit, push or merge.
-- Commit, run a migration or change composer files without the user's word.
+- Commit, run a migration or change dependencies without the user's word.
 - Run two test commands at once.
 - Accept a report whose deciding check you did not re-run.
