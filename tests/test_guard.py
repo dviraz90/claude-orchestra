@@ -351,6 +351,35 @@ class ShellParsing(GuardCase):
         self.start_run()
         self.check(None, "ask", 'git commit -m "$(cat <<\'EOF\'\nDon\'t `git push` -> now\nEOF\n)"')
 
+    def test_quoted_scripts_are_checked(self) -> None:
+        for sub in ("tests", "src"):
+            (self.root / sub).mkdir()
+        self.check("test-author", "deny",
+                   "bash -c 'git push'", 'sh -c "git push"', "bash -lc 'ls && git push'", "/bin/bash -c 'git push'",
+                   "bash -euo pipefail -c 'git push'", "bash -c -e 'git push'", "bash --norc -c 'git push'",
+                   "sudo -u root bash -c 'git push'", "env A=1 timeout 5 sh -c 'git push'",
+                   "eval 'git push'", "eval git push", "bash <<< 'git push'", "ls | xargs -I{} sh -c 'rm src/{}'",
+                   "find . -name x -exec sh -c 'git push' \\;", "if true; then bash -c 'git push'; fi",
+                   'bash -c "bash -c \'git push\'"', 'echo "$(bash -c \'git push\')"',
+                   "bash -c '# a note\ngit push'", "bash -c 'ls\nrm -rf src'", "c='git push'; bash -c \"$c\"",
+                   "bash -c 'echo x > src/a.txt'", "bash -c 'cd src && echo x > a.txt'",
+                   "cd src && bash -c 'echo x > a.txt'", "bash -c 'vendor/bin/phpunit'", 'bash -c "it\'s"')
+        self.check("test-author", "allow",
+                   "echo 'git push'", "echo bash -c 'git push'", "grep -r 'bash -c \"git push\"' src",
+                   "bash -c 'ls | wc -l'", "bash -c 'echo x > tests/a.txt'", "bash -c 'cd tests && echo x > a.txt'",
+                   "bash -c 'echo \"git push\"'", "bash -n tests/a.sh")
+        self.check("reviewer", "deny", "bash -c 'rm -rf src'", "bash -c 'echo x > notes.md'")
+        self.start_run()
+        self.check(None, "deny", "bash -c 'git push'", "bash -c 'cd vendor && rm pkg/a.php'",
+                   "git push; bash -c \"it's\"", "bash -c 'git commit -m x; echo x > .claude/x'")
+        self.check(None, "ask", "bash -c 'git commit -m x'", "bash -c \"sed -i 's/a/b/' composer.json\"",
+                   "sh -c 'composer require a/b'", "bash -c 'cd database/migrations && rm x.php'")
+        self.check(None, "allow", "bash -c 'ls'", "bash -c 'echo x > src/a.txt'")
+
+    def test_continued_lines_are_one_command(self) -> None:
+        self.check("test-author", "deny", "git \\\n  push", "bash -c 'git \\\n  push'")
+        self.check("test-author", "allow", "echo a \\\n  git push")
+
     def test_known_variables_are_checked_by_value(self) -> None:
         self.check("test-author", "allow", "for f in tests/a tests/b; do sed -i s/x/y/ $f; done",
                    'f=tests/a; echo x > "$f"', "for f in a b; do echo x > tests/${f}.txt; done")

@@ -120,6 +120,7 @@ IN_PLACE = {"sed": re.compile(r"-[nErsuz]*i|--in-place"), "perl": re.compile(r"-
 # Heredoc text given to one of these is only copied, never run.
 HEREDOC_COPIERS = {"cat", "tee", "git commit"}
 SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh", "parallel"}
+SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 # Shell words that come before a command without being one.
 BLOCK_OPEN = {"if", "while", "until", "for", "case", "select", "{"}
 BLOCK_CLOSE = {"fi", "done", "esac", "}"}
@@ -423,8 +424,14 @@ REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<", "<<", "<<<", "<>"}
 PUNCT = re.compile(r"&&|\|\||\|&|&>>|&>|>>|>\||>&|<<<|<<|<>|<&|[;&|()<>]")
 
 
+QUOTED_OR_NEWLINE = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|\n", re.S)
+
+
 def tokenize(cmd: str) -> list[str]:
-    lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=";&|<>()")
+    def newline(m: re.Match[str]) -> str:
+        # A newline ends a command, but not in quotes, and "\\" before it continues the line.
+        return {"\n": " ; ", "\\\n": ""}.get(m.group(0), m.group(0))
+    lex = shlex.shlex(QUOTED_OR_NEWLINE.sub(newline, cmd), posix=True, punctuation_chars=";&|<>()")
     lex.whitespace_split = True
     lex.commenters = ""
     out: list[str] = []
@@ -627,11 +634,42 @@ def heredocs_only_copied(segs: list[Segment]) -> bool:
     return True
 
 
-def segments(cmd: str, runs: bool = False, depth: int = 0) -> list[list[Segment]] | None:
+def shell_script(seg: list[str]) -> str | None:
+    """The script that `bash -c '...'`, `bash <<< '...'` or `eval '...'` in this segment runs, or None."""
+    words, redirs = split_redirects(seg)
+    stripped = strip_wrappers(words)
+    if not stripped:
+        return None
+    if stripped[0] == "eval":
+        return " ".join(w for w in stripped[1:] if w != "--")
+    starts = [0]
+    if os.path.basename(stripped[0]) in {"xargs", "find"} or WRAPPERS & {os.path.basename(w) for w in words}:
+        starts = list(range(len(stripped)))  # the shell comes after options: sudo -u x bash -c
+    for start in starts:
+        if os.path.basename(stripped[start]) not in SHELLS:
+            continue
+        rest, is_script = stripped[start + 1:], False
+        while rest and rest[0][:1] in ("-", "+") and len(rest[0]) > 1:
+            opt = rest.pop(0)
+            if opt == "--":
+                break
+            if not opt.startswith("--"):
+                is_script = is_script or (opt[0] == "-" and "c" in opt)
+            if opt in ("--rcfile", "--init-file") or (not opt.startswith("--") and re.search("[oO]", opt)):
+                rest = rest[1:]  # this option takes a value
+        if is_script and rest:
+            return rest[0]
+        if not rest:
+            return next((text for op, text in redirs if op == "<<<"), None)
+    return None
+
+
+def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True) -> list[list[Segment]] | None:
     """The command's segments, then those of each command nested in quotes, backticks or a heredoc.
 
+    Scripts given to a shell as an argument (`bash -c '...'`) count as nested commands too.
     `runs`: the output of this command is itself run, so heredoc text is code, not data.
-    None when a part cannot be parsed.
+    None when a part cannot be parsed. Not `strict`: only when the outer command cannot.
     """
     if depth > MAX_NESTING:
         return None
@@ -651,10 +689,14 @@ def segments(cmd: str, runs: bool = False, depth: int = 0) -> list[list[Segment]
         segs.insert(0, ("", ["{"], ""))  # as in an open block: no cd here is certain
     runs = runs or not heredocs_only_copied(segs)
     out = [segs]
-    for sub in found.commands + (found.heredocs if runs else []):
-        parts = segments(sub, runs, depth + 1)
+    variables = Variables()
+    for _, seg, _ in segs:
+        variables.learn(seg)
+    scripts = [s for _, seg, _ in segs if (script := shell_script(seg)) for s in variables.expand(script)]
+    for sub in found.commands + scripts + (found.heredocs if runs else []):
+        parts = segments(sub, runs, depth + 1, strict)
         if parts is None:
-            if sure:
+            if sure and strict:
                 return None
             parts = [[("", sub.split(), "")]]
         out += parts
@@ -902,7 +944,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     if parts is None:
         if role is not None and role != "other":
             return "deny", "orchestra guard: could not parse this command; split it into simpler commands."
-        parts = [[("", cmd.split(), "")]]
+        parts = segments(cmd, strict=False) or [[("", cmd.split(), "")]]
         beside = ["has a part that could not be parsed"]
     else:
         beside = []  # what else the command does that may write a file
@@ -917,15 +959,17 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     for segs in parts:
         for _, seg, _ in segs:
             variables.learn(seg)
+    inner, inner_part = where, 0
     for part, (before, seg, after) in ((n, seg) for n, segs in enumerate(parts) for seg in segs):
         words, redirs = split_redirects(seg)
         words = strip_wrappers(words)
-        if part == 0:
-            where.enter(before, seg, words)
-            dirs = list(where.dirs)
-            where.leave(before, words, after)
-        else:
-            dirs = where.seen  # a nested command may run from any folder used so far
+        if part != inner_part:  # a nested command may run from any folder used so far
+            seen = list(dict.fromkeys(where.seen + inner.seen))
+            inner, inner_part = Cwd(cwd), part
+            inner.dirs, inner.seen = list(seen), seen
+        inner.enter(before, seg, words)
+        dirs = list(inner.dirs)
+        inner.leave(before, words, after)
         if not words and not redirs:
             continue
         if not words:
@@ -983,6 +1027,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 beside += [f"writes {t}" for t in rest]
             elif role == "other":
                 beside.append(f"writes {targets[0]}")
+        elif (script := shell_script(seg)) is not None and "$" not in script:
+            pass  # its script is checked as commands of its own
         elif not any(d[0] == "ask" for d in decisions[earlier:]):
             harmless = git_sub(words) in BESIDE_ASK_GIT if name == "git" else name in BESIDE_ASK
             if not harmless or any(w.startswith("--output") for w in words):
