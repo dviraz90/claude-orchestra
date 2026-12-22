@@ -188,8 +188,9 @@ owner label in the brief.
 The guard enforces the labels. The first builder that writes a path of a label
 claims that label, and from then on only that builder may write the label's
 paths; each builder holds one label. Claims are in `.claude/orchestra/claims.json`
-(`{"builder-1": "<agent_id>"}`). If you replace a builder mid-run, delete its
-label from that file before the new builder starts.
+(`{"builder-1": "<agent_id>"}`). To replace a builder mid-run, stop it first: the
+new builder then takes over its label with its first write. If the guard still
+denies that write, delete the label from the file.
 
 ## Rules the guard hook enforces
 
