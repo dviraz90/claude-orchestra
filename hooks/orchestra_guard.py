@@ -112,6 +112,12 @@ WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown
 # Heredoc text given to one of these is only copied, never run.
 HEREDOC_COPIERS = {"cat", "tee"}
 SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh", "parallel"}
+# Shell words that come before a command without being one.
+BLOCK_OPEN = {"if", "while", "until", "for", "case", "select", "{"}
+BLOCK_CLOSE = {"fi", "done", "esac", "}"}
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "{", "!", "coproc"}
+SUBST = "$SUBST"  # stands for a command substitution whose command is checked on its own
+MAX_NESTING = 5
 LOCK_STALE_SECONDS = 30 * 60
 
 # ---------------------------------------------------------------- helpers
@@ -375,74 +381,151 @@ def tokenize(cmd: str) -> list[str]:
     return out
 
 
-def strip_heredoc_bodies(cmd: str) -> str | None:
-    """`cmd` without its heredoc bodies, or None when unsure where a body starts or ends.
+class Unsure(Exception):
+    """The scanner does not follow this shell syntax; the caller must not trust it."""
 
-    None is the safe answer: the caller then checks the bodies as commands.
+
+class Found:
+    """What a scan sets aside: substituted commands and heredoc texts."""
+
+    def __init__(self) -> None:
+        self.commands: list[str] = []
+        self.heredocs: list[str] = []
+
+
+# $(( 1 + (2) )): no command inside. "$((a) b)" is a subshell in a substitution instead.
+ARITHMETIC = re.compile(r"\$\(\((?:(?!\$\()[^()`\n;]|\((?:(?!\$\()[^()`\n;])*\))*\)\)")
+HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?[A-Za-z_][\w.-]*|'[\w.-]+'|\"[\w.-]+\")(?=[\s;&|<>()]|$)")
+
+
+def scan_backticks(cmd: str, i: int, found: Found) -> int:
+    """`i` is at a backtick: collect the command and return the index after it."""
+    m = re.compile(r"`((?:[^`\\]|\\.)*)`", re.S).match(cmd, i)
+    if not m:
+        raise Unsure
+    found.commands.append(re.sub(r"\\([`$\\])", r"\1", m.group(1)))
+    return m.end()
+
+
+def scan_expanded(cmd: str, i: int, end: str, found: Found, depth: int) -> tuple[str, int]:
+    """Scan text the shell expands (double quotes, an unquoted heredoc) up to `end` ("" = all)."""
+    out: list[str] = []
+    while i < len(cmd):
+        c = cmd[i]
+        if c == end:
+            return "".join(out), i + 1
+        if c == "\\":
+            out.append(cmd[i:i + 2])
+            i += 2
+        elif c == "`":
+            i = scan_backticks(cmd, i, found)
+            out.append(SUBST)
+        elif re.compile(r"\$\{[^}]*[\"'`$]").match(cmd, i):
+            raise Unsure
+        elif ARITHMETIC.match(cmd, i):
+            out.append(SUBST)
+            i = ARITHMETIC.match(cmd, i).end()  # type: ignore[union-attr]
+        elif cmd.startswith("$(", i):
+            _, after = scan(cmd, i + 2, True, Found(), depth + 1)
+            found.commands.append(cmd[i + 2:after - 1])
+            out.append(SUBST)
+            i = after
+        else:
+            out.append(c)
+            i += 1
+    if end:
+        raise Unsure
+    return "".join(out), i
+
+
+def scan(cmd: str, i: int, nested: bool, found: Found, depth: int = 0) -> tuple[str, int]:
+    """Scan shell code, setting aside heredoc texts and substituted commands in `found`.
+
+    Returns the code and the index after it. `nested`: stop after the `)` that closes it.
+    An unquoted $( ) stays in place, because its parentheses already split the command.
     """
+    if depth > MAX_NESTING:
+        raise Unsure
     out: list[str] = []
     pending: list[tuple[str, bool, bool]] = []  # (delimiter, quoted, "<<-")
-    i, n, found = 0, len(cmd), False
+    n, parens, maybe_arithmetic = len(cmd), 0, False
     while i < n:
         c = cmd[i]
         if c == "\\":
             out.append(cmd[i:i + 2])
             i += 2
-        elif cmd.startswith(("$'", "${", "$[", "((", "$((", "`"), i):
-            return None  # quoting or arithmetic this scanner does not follow
+        elif ARITHMETIC.match(cmd, i):
+            out.append(SUBST)
+            i = ARITHMETIC.match(cmd, i).end()  # type: ignore[union-attr]
+        elif cmd.startswith(("((", "$(("), i):  # nested subshells, or arithmetic with a command in it
+            maybe_arithmetic = True
+            parens += 2
+            out.append(cmd[i:cmd.index("((", i) + 2])
+            i = cmd.index("((", i) + 2
+        elif cmd.startswith(("$'", "${", "$["), i):
+            raise Unsure  # quoting or arithmetic this scanner does not follow
+        elif c == "`":
+            i = scan_backticks(cmd, i, found)
+            out.append(SUBST)
         elif c == "'":
             end = cmd.find("'", i + 1)
             if end < 0:
-                return None
+                raise Unsure
             out.append(cmd[i:end + 1])
             i = end + 1
         elif c == '"':
-            m = re.compile(r'"((?:[^"\\]|\\.)*)"', re.S).match(cmd, i)
-            if not m or "$(" in m.group(1) or "`" in m.group(1):
-                return None  # a nested command may hold quotes of its own
-            out.append(m.group(0))
-            i = m.end()
+            text, i = scan_expanded(cmd, i + 1, '"', found, depth)
+            out.append(f'"{text}"')
         elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
             end = cmd.find("\n", i)
             end = n if end < 0 else end
             out.append(cmd[i:end])
             i = end
+        elif c in "()":
+            i += 1
+            if c == ")" and nested and parens == 0:
+                if pending:
+                    raise Unsure
+                return "".join(out), i
+            parens += 1 if c == "(" else -1
+            out.append(c)
         elif c == "<":
             run = len(cmd[i:]) - len(cmd[i:].lstrip("<"))
             if run != 2:
                 out.append("<" * run)
                 i += run
                 continue
-            m = re.compile(r"<<(-?)[ \t]*(\\?[A-Za-z_][\w.-]*|'[\w.-]+'|\"[\w.-]+\")(?=[\s;&|<>()]|$)").match(cmd, i)
-            if not m:
-                return None
+            m = HEREDOC.match(cmd, i)
+            if not m or maybe_arithmetic:  # "<<" may be a shift
+                raise Unsure
             word = m.group(2)
             pending.append((word.strip("'\"\\"), word[0] in "'\"\\", bool(m.group(1))))
             out.append(m.group(0))
             i = m.end()
-            found = True
         elif c == "\n" and pending:
             i += 1
             for delim, quoted, dash in pending:
                 body: list[str] = []
                 while True:
                     if i >= n:
-                        return None  # no closing delimiter
+                        raise Unsure  # no closing delimiter
                     end = cmd.find("\n", i)
                     end = n if end < 0 else end
                     line, i = cmd[i:end], end + 1
                     if (line.lstrip("\t") if dash else line) == delim:
                         break
                     body.append(line)
-                text = "\n".join(body)
-                if not quoted and ("$(" in text or "`" in text):
-                    return None  # the shell runs these while it expands the body
+                found.heredocs.append("\n".join(body))
+                if not quoted:  # the shell runs substitutions while it expands the body
+                    scan_expanded("\n".join(body), 0, "", found, depth)
             pending = []
             out.append("\n")
         else:
             out.append(c)
             i += 1
-    return "".join(out) if found and not pending else None
+    if nested or pending:
+        raise Unsure
+    return "".join(out), i
 
 
 Segment = tuple[str, list[str], str]  # (separator before, tokens, separator after)
@@ -490,19 +573,69 @@ def heredocs_only_copied(segs: list[Segment]) -> bool:
     return True
 
 
-def segments(cmd: str) -> list[Segment] | None:
-    stripped = strip_heredoc_bodies(cmd)
-    if stripped is not None:
-        try:
-            segs = split_segments(tokenize(stripped))
-            if heredocs_only_copied(segs):
-                return segs
-        except ValueError:
-            pass
+def segments(cmd: str, runs: bool = False, depth: int = 0) -> list[list[Segment]] | None:
+    """The command's segments, then those of each command nested in quotes, backticks or a heredoc.
+
+    `runs`: the output of this command is itself run, so heredoc text is code, not data.
+    None when a part cannot be parsed.
+    """
+    if depth > MAX_NESTING:
+        return None
+    found = Found()
     try:
-        return split_segments(tokenize(cmd))
+        code, _ = scan(cmd, 0, False, found)
+        sure = True
+    except Unsure:
+        code, sure = cmd, False  # heredoc text stays in and is checked as commands
+        found = Found()  # best effort: innermost substitutions, wherever they are
+        found.commands = [a or b for a, b in re.findall(r"`([^`]*)`|\$\(([^()]*)\)", cmd)]
+    try:
+        segs = split_segments(tokenize(code))
     except ValueError:
         return None
+    if not sure:
+        segs.insert(0, ("", ["{"], ""))  # as in an open block: no cd here is certain
+    runs = runs or not heredocs_only_copied(segs)
+    out = [segs]
+    for sub in found.commands + (found.heredocs if runs else []):
+        parts = segments(sub, runs, depth + 1)
+        if parts is None:
+            if sure:
+                return None
+            parts = [[("", sub.split(), "")]]
+        out += parts
+    return out
+
+
+class Variables:
+    """Literal values of shell variables, so `for f in a b; do rm $f; done` is checked as a and b."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, list[str]] = {}
+
+    def learn(self, seg: list[str]) -> None:
+        while seg and seg[0] in KEYWORDS | {"export", "local", "declare", "readonly", "typeset"}:
+            seg = seg[1:]
+        if len(seg) > 2 and seg[0] == "for" and seg[2] == "in":
+            self.values.setdefault(seg[1], []).extend(seg[3:])
+        if seg and seg[0] in {"read", "mapfile", "readarray", "printf", "select", "getopts"}:
+            for name in seg[1:]:  # set to something unknown
+                self.values.setdefault(name, []).append("$")
+        for t in seg:
+            m = re.fullmatch(r"([A-Za-z_]\w*)(\+?)=(.*)", t, re.S)
+            if m:
+                self.values.setdefault(m.group(1), []).append("$" if m.group(2) else m.group(3))
+            elif not t.startswith("-"):
+                break
+
+    def expand(self, target: str) -> list[str]:
+        """Every path `target` may stand for; unknown variables stay as they are."""
+        out = [target]
+        for m in re.finditer(r"\$(?:(\w+)|\{(\w+)\})", target):
+            values = self.values.get(m.group(1) or m.group(2), [])
+            if values and len(out) * len(values) <= 200 and not any(re.search(r"[$`]", v) for v in values):
+                out = [o.replace(m.group(0), v) for o in out for v in values]
+        return out
 
 
 class Cwd:
@@ -518,9 +651,18 @@ class Cwd:
         self.made: set[Path] = set()
         self.certain = True  # nothing before in this && chain is likely to fail
         self.fallback: list[Path] = []  # folders to add back when the && chain ends
+        self.blocks = 0  # open if/loop/{ } blocks: a cd in one may not happen
+        self.seen = [start]
 
-    def enter(self, before: str, words: list[str]) -> None:
-        """Call before looking at a command."""
+    def enter(self, before: str, seg: list[str], words: list[str]) -> None:
+        """Call before looking at a command. `seg` is `words` with keywords still in front."""
+        for t in seg:
+            if t in BLOCK_OPEN:
+                self.blocks += 1
+            elif t in BLOCK_CLOSE:
+                self.blocks -= 1
+            elif t not in KEYWORDS:
+                break
         if words == ["("]:
             self.stack.append((list(self.dirs), list(self.fallback)))
         elif words == [")"]:
@@ -531,7 +673,7 @@ class Cwd:
             if not leaving:  # after "cd x || exit", only x is left
                 self.dirs = list(dict.fromkeys(self.dirs + self.fallback))
             self.fallback = []
-            self.certain = True
+            self.certain = before != "||"
 
     def leave(self, before: str, words: list[str], after: str) -> None:
         """Call after looking at a command: apply its cd or mkdir."""
@@ -549,7 +691,9 @@ class Cwd:
             if not sure:
                 self.fallback += self.dirs
             # "a || cd x && b" runs b in the old folder when a succeeds
-            self.dirs = list(dict.fromkeys(self.dirs + new)) if before == "||" else new
+            either = before == "||" or self.blocks > 0
+            self.dirs = list(dict.fromkeys(self.dirs + new)) if either else new
+            self.seen = list(dict.fromkeys(self.seen + new))
         else:
             self.certain = False
 
@@ -582,6 +726,10 @@ def strip_wrappers(words: list[str]) -> list[str]:
     while w:
         if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", w[0]):
             w.pop(0)
+        elif w[0] in KEYWORDS:
+            w.pop(0)
+        elif w[0] == "function" and len(w) > 1:
+            del w[:2]
         elif os.path.basename(w[0]) in WRAPPERS:
             w.pop(0)
             while w and w[0].startswith("-"):
@@ -680,12 +828,12 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     cmd = str((data.get("tool_input") or {}).get("command", ""))
     cwd = Path(data.get("cwd") or root)
     active = run_active(root)
-    where = Cwd(cwd)
-    segs = segments(cmd)
-    if segs is None:
+    where, variables = Cwd(cwd), Variables()
+    parts = segments(cmd)
+    if parts is None:
         if role is not None and role != "other":
             return "deny", "orchestra guard: could not parse this command; split it into simpler commands."
-        segs = [("", cmd.split(), "")]
+        parts = [[("", cmd.split(), "")]]
 
     test_res = [re.compile(p) for p in cfg_list(cfg, "test_patterns", DEFAULT_TEST_PATTERNS)]
     mig_res = [re.compile(p, re.I) for p in cfg_list(cfg, "migration_commands", DEFAULT_MIGRATION_COMMANDS)]
@@ -694,12 +842,18 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
     decisions: list[Decision] = []
     is_test = False
-    for before, seg, after in segs:
+    for segs in parts:
+        for _, seg, _ in segs:
+            variables.learn(seg)
+    for part, (before, seg, after) in ((n, seg) for n, segs in enumerate(parts) for seg in segs):
         words, redirs = split_redirects(seg)
         words = strip_wrappers(words)
-        where.enter(before, words)
-        dirs = list(where.dirs)
-        where.leave(before, words, after)
+        if part == 0:
+            where.enter(before, seg, words)
+            dirs = list(where.dirs)
+            where.leave(before, words, after)
+        else:
+            dirs = where.seen  # a nested command may run from any folder used so far
         if not words and not redirs:
             continue
         if not words:
@@ -741,7 +895,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
         if role is None or role == "other":
             # conductor / non-orchestra: only vendor and CLAUDE.md-free rules below
-            for t, rel in ((t, rel_path(root, t, d)) for t in write_targets(words, redirs) for d in dirs):
+            for t, rel in ((t, rel_path(root, t, d)) for w in write_targets(words, redirs)
+                           for t in variables.expand(w) for d in dirs):
                 if rel is not None and is_real_vendor(root, rel):
                     decisions.append(("deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."))
             continue
@@ -761,7 +916,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
         # scoped roles: each written path must be in scope
         scope = scope_for(role, root, cfg)
-        for t, rel in ((t, rel_path(root, t, d)) for t in write_targets(words, redirs) for d in dirs):
+        for t, rel in ((t, rel_path(root, t, d)) for w in write_targets(words, redirs)
+                       for t in variables.expand(w) for d in dirs):
             if (name == "mkdir" and rel is not None and not matches(rel, scope)
                     and not is_real_vendor(root, rel) and dir_in_scope(rel, scope)):
                 continue  # a folder for files this role may write

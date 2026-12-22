@@ -215,6 +215,56 @@ class ShellParsing(GuardCase):
         self.start_run()
         self.check(None, "deny", "cd vendor && echo x > pkg/a.php", "cd vendor/pkg && rm a.php")
 
+    def test_commands_in_blocks_are_checked(self) -> None:
+        self.check("test-author", "deny",
+                   "if true; then git push; fi", "if git push; then ls; fi", "if ! git push; then ls; fi",
+                   "if false; then ls; elif git push; then ls; else rm -rf src; fi", "{ git push; }",
+                   "for i in 1 2; do rm -rf src; done", "while true; do git push; done",
+                   "until git push; do ls; done", "f() { git push; }; f", "function f { git push; }; f",
+                   "if true\nthen\n  git push\nfi", "for i in 1; do if true; then { git push; }; fi; done",
+                   "case x in x) git push;; esac", "if true; then vendor/bin/phpunit; fi")
+        self.check("test-author", "allow",
+                   "if true; then ls; fi", "for f in tests/*.php; do php -l $f; done",
+                   "{ echo a; echo b; } > tests/a", "if ls; then echo x > tests/a; fi",
+                   "echo if then do git push", "for i in 1; do cat > tests/a <<'EOF'\na -> b\nEOF\ndone")
+        self.check("reviewer", "allow", "for f in src/*; do echo $f; cat $f; done",
+                   "while read -r l; do echo $l; done < notes.md")
+        self.start_run()
+        self.check(None, "ask", "if true; then git commit -m x; fi")
+
+    def test_substituted_commands_are_checked(self) -> None:
+        self.check("test-author", "deny",
+                   "echo `git push`", 'echo "`git push`"', 'echo "$(git push)"', "echo $(git push)",
+                   'echo "a $(echo "b $(git push)")"', 'X="$(rm -rf src)"', "echo `echo \\`git push\\``",
+                   'cat > tests/a <<EOF\nIt\'s `git push`\nEOF', 'echo "${x}" "$(rm -rf src)"',
+                   'echo "$((1+2))" "$(git push)"', 'bash -c "$(cat <<\'EOF\'\nrm -rf src\nEOF\n)"',
+                   'echo "$(cat <<\'EOF\'\nit\'s )\nEOF\ngit push)"', "cd src && echo `rm a.py`",
+                   'echo "q $((git push); ls)"', 'echo "$((1+$(git push)))"',
+                   "cat <<'EOF' | bash\necho \"$(git push)\"\nEOF", "bash <<'EOF'\necho `git push`\nEOF")
+        self.check("test-author", "allow",
+                   "echo 'run `git push`'", "echo 'run $(git push)'", 'echo "run \\`git push\\`"',
+                   'echo "$((1 + (2 * 3)))" > tests/a', 'echo "$(date) $(ls | head -1)"', 'echo "$(ls "tests")" > tests/a',
+                   "cat > tests/a <<'EOF'\n`git push` $(git push)\nEOF",
+                   "cat > tests/a <<EOF\nIt's $(date): a -> b\nEOF")
+        self.start_run()
+        self.check(None, "ask", 'git commit -m "$(cat <<\'EOF\'\nDon\'t `git push` -> now\nEOF\n)"')
+
+    def test_known_variables_are_checked_by_value(self) -> None:
+        self.check("test-author", "allow", "for f in tests/a tests/b; do sed -i s/x/y/ $f; done",
+                   'f=tests/a; echo x > "$f"', "for f in a b; do echo x > tests/${f}.txt; done")
+        self.check("test-author", "deny", "for f in tests/a src/b; do sed -i s/x/y/ $f; done",
+                   "f=src/a; echo x > $f", "f=tests/a; f=src/a; echo x > $f", "for f in ../src/a; do rm tests/$f; done",
+                   "ls | while read f; do rm $f; done", "f=$(ls); rm $f",
+                   "if true; then f=src/a; echo x > $f; fi", "f=tests/a; read f; rm $f", "f=tests/a; f+=/../../src/a; rm $f")
+
+    def test_cd_in_a_block_may_not_happen(self) -> None:
+        (self.root / "tests").mkdir()
+        self.check("test-author", "deny", "if false; then cd tests; fi; echo x > a.txt",
+                   "for d in; do cd tests; done; echo x > a.txt",
+                   "true || mkdir -p tests/n && cd tests/n\necho x > a.txt",
+                   'X="$(echo $((echo x > a.txt\n)\n)\n)"; cd tests')
+        self.check("test-author", "allow", "if true; then ls; fi; cd tests; echo x > a.txt")
+
     def test_mkdir_for_files_in_scope(self) -> None:
         self.check("builder", "allow", "mkdir -p src/lib", "mkdir src", "mkdir -p src/app/deep")
         self.check("builder", "deny", "mkdir -p src/other", "mkdir -p src/libs", "mkdir -p vendor/pkg/x",
