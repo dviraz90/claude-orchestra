@@ -150,6 +150,22 @@ Re-run that command yourself before accepting the report. If the result differs,
 send the work back once with the actual output; a second mismatch from the same
 class of defect is a design problem (below).
 
+## Stay inside the plan's files
+
+The plan's task table lists every file the run may change. Briefs, fixes and
+review fixes stay inside those files.
+
+- Write each brief so its work fits the files of its task. Don't ask for tests
+  of a class in a test file the plan gives to another class.
+- A review finding whose fix needs a file that is not in the task table is a
+  plan change. Fix it inside the plan's files if you can (for example, drop or
+  move the test that caused it). Otherwise stop and ask the user, with the file
+  and why.
+- Act on blocking findings. List non-blocking notes in the final message for
+  the user to decide; don't fix them by adding files.
+- Before the commit gate, compare `git status --short` with the task table. Any
+  file outside it is a stop, not a commit.
+
 ## Stop and report
 
 Stop and report to the user (problem, evidence, options with a recommendation)

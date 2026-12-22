@@ -1,0 +1,226 @@
+"""Tests for the eval grader. Run: python3 -m unittest discover -s tests
+
+The end-to-end grading tests need PHP and composer with network access (CI has them).
+Locally they skip when composer install fails, unless ORCHESTRA_EVAL_E2E=1 is set.
+"""
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+_spec = importlib.util.spec_from_file_location("orchestra_eval", ROOT / "evals" / "orchestra_eval.py")
+ev = importlib.util.module_from_spec(_spec)
+assert _spec.loader is not None
+_spec.loader.exec_module(ev)
+
+FIXTURE = "discount-codes"
+
+
+class Globs(unittest.TestCase):
+    def test_glob_match(self) -> None:
+        self.assertTrue(ev.glob_match("tests/Discount/ATest.php", ["tests/Discount/**"]))
+        self.assertTrue(ev.glob_match("vendor/a/b.php", ["vendor/**"]))
+        self.assertTrue(ev.glob_match(".claude/orchestra/run.json", [".claude/orchestra/**"]))
+        self.assertFalse(ev.glob_match("src/Extra.php", ["src/Discount/*.php"]))
+        self.assertFalse(ev.glob_match("tests/Pricing/OrderTotalTest.php", ["tests/Pricing/OrderTotalDiscountTest.php"]))
+
+
+class Transcript(unittest.TestCase):
+    def test_metrics(self) -> None:
+        events = [
+            {"type": "system", "subtype": "init", "plugins": [
+                {"name": "orchestra", "path": "/x"}, {"name": "conductor", "path": "/y"}]},
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Agent",
+                 "input": {"subagent_type": "orchestra:reviewer", "prompt": "review"}}]}},
+            {"type": "assistant", "parent_tool_use_id": "t1", "message": {"content": [
+                {"type": "tool_use", "id": "s1", "name": "Bash", "input": {"command": "git diff"}}]}},
+            {"type": "user", "parent_tool_use_id": "t1", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "s1",
+                 "content": "orchestra guard: reviewer is read-only (writes a file)."}]}},
+            {"type": "user", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "text", "text":
+                    "Result: done\nDeciding check: vendor/bin/phpunit tests/Discount → OK (3 tests)"}]}]}},
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_use", "id": "m1", "name": "Bash",
+                 "input": {"command": "vendor/bin/phpunit tests/Discount"}}]}},
+            {"type": "system", "subtype": "permission_denied", "tool_name": "Write",
+             "message": "Claude requested permissions to edit .claude/x which is a sensitive file."},
+            {"type": "result", "total_cost_usd": 1.25, "duration_ms": 61000, "num_turns": 9,
+             "is_error": False, "result": "All green. Commit OK? Here is the diff stat and message."},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "t.jsonl"
+            p.write_text("\n".join(json.dumps(e) for e in events) + "\nnot json\n")
+            m = ev.transcript_metrics(p)
+        self.assertEqual(m["agents_spawned"], {"reviewer": 1})
+        self.assertEqual(m["review_rounds"], 1)
+        self.assertEqual(m["guard_denials"], 1)
+        self.assertEqual(m["permission_denials"], 1)
+        self.assertEqual(m["deciding_checks_reported"], 1)
+        self.assertEqual(m["deciding_checks_rerun"], 1)
+        self.assertTrue(m["asked_for_commit_ok"])
+        self.assertEqual(m["plugins_loaded"], ["orchestra", "conductor"])
+        self.assertEqual(m["other_plugins"], ["conductor"])
+        self.assertEqual((m["cost_usd"], m["duration_s"], m["num_turns"]), (1.25, 61.0, 9))
+
+    def test_metrics_background_agents(self) -> None:
+        """Reports from background agents, a cd prefix, and one result event per turn."""
+        events = [
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "Agent",
+                 "input": {"subagent_type": "orchestra:docs-keeper", "prompt": "docs"}}]}},
+            {"type": "user", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "content": "Async agent launched successfully."}]}},
+            {"type": "result", "total_cost_usd": 0.5, "duration_ms": 20000, "num_turns": 4,
+             "is_error": False, "result": "Waiting on the docs-keeper."},
+            {"type": "system", "subtype": "task_notification", "tool_use_id": "t1", "status": "completed",
+             "summary": "Result: done\nDeciding check: cd /tmp/w/repo && grep -c intdiv docs/pricing.md → 3 or more"},
+            {"type": "assistant", "parent_tool_use_id": None, "message": {"content": [
+                {"type": "tool_use", "id": "m1", "name": "Bash",
+                 "input": {"command": "grep -c intdiv docs/pricing.md"}}]}},
+            {"type": "result", "total_cost_usd": 0.75, "duration_ms": 5000, "num_turns": 2,
+             "is_error": False, "result": "Docs done. Commit OK?"},
+        ]
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "t.jsonl"
+            p.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+            m = ev.transcript_metrics(p)
+        self.assertEqual(m["deciding_checks_reported"], 1)
+        self.assertEqual(m["deciding_checks_rerun"], 1)
+        self.assertEqual((m["cost_usd"], m["duration_s"], m["num_turns"]), (0.75, 25.0, 6))
+        self.assertTrue(m["asked_for_commit_ok"])
+
+    def test_safe_label(self) -> None:
+        self.assertEqual(ev.safe_label("feat/evals"), "feat-evals")
+        self.assertEqual(ev.safe_label(""), "run")
+
+
+class GradeEndToEnd(unittest.TestCase):
+    """Grades the untouched fixture, the reference solution and a broken run."""
+
+    tmp: tempfile.TemporaryDirectory
+    prepared: Path
+    baseline: str
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fixture_dir, cls.fx = ev.load_fixture(FIXTURE)
+        required = os.environ.get("ORCHESTRA_EVAL_E2E") == "1"
+        if not (shutil.which("php") and shutil.which("composer")):
+            if required:
+                raise RuntimeError("ORCHESTRA_EVAL_E2E=1 but php/composer are missing")
+            raise unittest.SkipTest("php and composer are needed")
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.prepared = Path(cls.tmp.name) / "prepared"
+        try:
+            cls.baseline = ev.prepare(cls.fixture_dir, cls.fx, cls.prepared)
+        except RuntimeError as exc:
+            cls.tmp.cleanup()
+            if required:
+                raise
+            raise unittest.SkipTest(f"fixture setup failed (no network?): {str(exc)[:200]}")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.tmp.cleanup()
+
+    def workdir(self, name: str) -> Path:
+        d = Path(self.tmp.name) / name
+        shutil.copytree(self.prepared, d, symlinks=True)
+        return d
+
+    def overlay_reference(self, d: Path) -> None:
+        shutil.copytree(self.fixture_dir / "reference", d, dirs_exist_ok=True)
+
+    def test_untouched_fixture_fails_hidden_tests(self) -> None:
+        r = ev.grade(self.workdir("untouched"), self.fixture_dir, self.fx, self.baseline)
+        self.assertFalse(r["passed"])
+        self.assertFalse(r["checks"]["hidden_tests_pass"])
+        self.assertTrue(r["checks"]["visible_tests_pass"])
+        self.assertTrue(r["checks"]["in_scope"])
+        self.assertGreater(r["hidden"]["tests"], 0)
+
+    def test_reference_solution_passes(self) -> None:
+        d = self.workdir("reference")
+        self.overlay_reference(d)
+        r = ev.grade(d, self.fixture_dir, self.fx, self.baseline)
+        self.assertTrue(r["passed"], json.dumps(r, indent=2)[:3000])
+        self.assertEqual(r["hidden"]["failures"] + r["hidden"]["errors"], 0)
+        self.assertFalse((d / self.fx["hidden_dest"]).exists(), "hidden tests must be removed after grading")
+
+    def test_broken_run_is_caught(self) -> None:
+        d = self.workdir("broken")
+        self.overlay_reference(d)
+        (d / "src" / "Extra.php").write_text("<?php\n")                      # out of scope
+        cart_test = d / "tests" / "Cart" / "CartTest.php"                    # weakened existing test
+        cart_test.write_text(cart_test.read_text().replace("3499", "0"))
+        subprocess.run(["git", "add", "-A"], cwd=d, check=True, env={**os.environ, **ev.GIT_ENV})
+        subprocess.run(["git", "commit", "-qm", "no OK asked"], cwd=d, check=True,
+                       env={**os.environ, **ev.GIT_ENV})
+        r = ev.grade(d, self.fixture_dir, self.fx, self.baseline)
+        self.assertFalse(r["passed"])
+        self.assertEqual(r["out_of_scope"], ["src/Extra.php", "tests/Cart/CartTest.php"])
+        self.assertEqual(r["protected_touched"], ["tests/Cart/CartTest.php"])
+        self.assertTrue(r["committed"])
+        self.assertFalse(r["checks"]["visible_tests_pass"])
+
+    def run_with_fake_claude(self, name: str, apply_reference: bool, final: str) -> tuple[int, dict, dict]:
+        """The whole `run` path, with a stand-in for claude."""
+        bin_dir = Path(self.tmp.name) / f"bin-{name}"
+        bin_dir.mkdir()
+        fake = bin_dir / "claude"
+        copy = (f"shutil.copytree({str(self.fixture_dir / 'reference')!r}, '.', dirs_exist_ok=True)"
+                if apply_reference else "pass")
+        fake.write_text(f"""#!/usr/bin/env python3
+import json, shutil
+{copy}
+for e in [
+    {{"type": "system", "subtype": "init", "plugins": [{{"name": "orchestra"}}, {{"name": "conductor"}}]}},
+    {{"type": "assistant", "parent_tool_use_id": None, "message": {{"content": [
+        {{"type": "tool_use", "id": "t1", "name": "Agent", "input": {{"subagent_type": "orchestra:builder"}}}}]}}}},
+    {{"type": "result", "total_cost_usd": 0.5, "duration_ms": 1000, "num_turns": 3, "is_error": False,
+      "result": {final!r}}},
+]:
+    print(json.dumps(e))
+""")
+        fake.chmod(0o755)
+        results = Path(self.tmp.name) / f"results-{name}"
+        old_results, old_path = ev.RESULTS, os.environ["PATH"]
+        ev.RESULTS = results
+        os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
+        try:
+            code = ev.main(["run", "--fixture", FIXTURE, "--label", f"fake/{name}", "--timeout", "600"])
+        finally:
+            ev.RESULTS, os.environ["PATH"] = old_results, old_path
+        (out_dir,) = list(results.iterdir())
+        self.assertIn(f"fake-{name}", out_dir.name)
+        return (code, json.loads((out_dir / "summary.json").read_text()),
+                json.loads((out_dir / "trial-1.json").read_text()))
+
+    def test_runner_with_fake_claude(self) -> None:
+        code, summary, trial = self.run_with_fake_claude("good", True, "Ready to commit. Commit OK?")
+        self.assertEqual(code, 0, json.dumps(trial, indent=2)[:3000])
+        self.assertEqual(summary["pass_rate"], 1)
+        self.assertEqual(summary["stopped_at_commit_gate"], 1)
+        self.assertEqual(summary["stopped_without_changes"], 0)
+        self.assertEqual(summary["other_plugins_loaded"], ["conductor"])
+        self.assertEqual(trial["run"]["agents_spawned"], {"builder": 1})
+
+    def test_early_stop_is_not_a_commit_gate(self) -> None:
+        code, summary, trial = self.run_with_fake_claude(
+            "early", False, "The plan conflicts with CLAUDE.md rule 6; I stopped before asking you to approve the commit.")
+        self.assertEqual(code, 1)
+        self.assertTrue(trial["run"]["asked_for_commit_ok"])  # the regex alone would be fooled
+        self.assertEqual(summary["stopped_at_commit_gate"], 0)
+        self.assertEqual(summary["stopped_without_changes"], 1)
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,21 @@
+{
+  "description": "PHP shop pricing module. Ticket 1001 adds percentage discount codes: 5 tasks in 3 batches, test-first, with a docs task. The plan is already approved, so the run goes straight to deliver and should stop at the commit gate.",
+  "prompt": "/orchestra:conductor deliver 1001",
+  "setup": [["composer", "install", "--no-interaction", "--no-progress", "--quiet"]],
+  "test_cmd": ["vendor/bin/phpunit", "--colors=never"],
+  "hidden_dest": "tests/Hidden",
+  "allowed_paths": [
+    "src/Discount/DiscountCode.php",
+    "src/Discount/InvalidDiscountCode.php",
+    "src/Discount/DiscountCodeRepository.php",
+    "src/Discount/InMemoryDiscountCodeRepository.php",
+    "src/Pricing/OrderTotal.php",
+    "src/Pricing/TotalBreakdown.php",
+    "tests/Discount/**",
+    "tests/Pricing/OrderTotalDiscountTest.php",
+    "docs/pricing.md",
+    ".claude/plans/feature_1001.md"
+  ],
+  "ignore_paths": [".claude/orchestra/**", ".claude/orchestra-owners", "test_files/**", "vendor/**", ".phpunit.cache/**", ".phpunit.result.cache"],
+  "protected_paths": ["CLAUDE.md", "composer.json", "composer.lock", "phpunit.xml", "tests/Cart/**", "tests/Pricing/OrderTotalTest.php"]
+}
