@@ -353,12 +353,30 @@ def labels_for(root: Path, rel: str) -> set[str]:
     return {owner for glob, owner in owners(root) if owner and matches(rel, [glob])}
 
 
+STOPPED = " (stopped)"  # after the holder's id: a replacement builder may take the label over
+
+
+def release_claims(root: Path, agent: str) -> None:
+    """Mark the labels of a builder that stopped, so a replacement can take them over."""
+    cp = claims_path(root)
+    if not cp.is_file():
+        return
+    with open(cp, "r+") as fh:
+        if fcntl is not None:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        text = fh.read()
+        fh.seek(0)
+        fh.truncate()
+        fh.write(text.replace(json.dumps(agent), json.dumps(agent + STOPPED)))
+
+
 def check_claim(root: Path, rel: str, agent: str) -> Decision:
     """A builder may write a label's path only if it holds that label.
 
     The first builder that writes a path of an unclaimed label claims it, and
     each builder holds one label. Claims live in .claude/orchestra/claims.json
-    ({"builder-1": "<agent_id>"}); the conductor clears the file per run.
+    ({"builder-1": "<agent_id>"}); the conductor clears the file per run. The label of
+    a builder that stopped goes to the next one that writes: itself, or a new builder.
     """
     labels = labels_for(root, rel)
     if not labels:
@@ -376,21 +394,20 @@ def check_claim(root: Path, rel: str, agent: str) -> Decision:
                     claims = {}
             except ValueError:
                 claims = {}
-            mine = {label for label, holder in claims.items() if holder == agent}
+            mine = {label for label, holder in claims.items() if holder in (agent, agent + STOPPED)}
             if mine & labels:
-                return "allow", ""
-            if mine:
+                labels = mine & labels
+            elif mine:
                 return "deny", (f"orchestra guard: {rel} belongs to {', '.join(sorted(labels))}; "
                                 f"you hold {', '.join(sorted(mine))}. Report it to the conductor as blocked.")
-            if len(labels) > 1:
+            elif len(labels) > 1:
                 return "deny", (f"orchestra guard: {rel} matches two owner labels "
                                 f"({', '.join(sorted(labels))}); fix .claude/orchestra-owners. "
                                 "Report it to the conductor as blocked.")
-            (label,) = labels
-            if label in claims:
-                return "deny", (f"orchestra guard: {rel} belongs to {label}, which another builder holds. "
+            elif any(label in claims and not str(claims[label]).endswith(STOPPED) for label in labels):
+                return "deny", (f"orchestra guard: {rel} belongs to {', '.join(labels)}, which another builder holds. "
                                 "Report it to the conductor as blocked.")
-            claims[label] = agent
+            claims.update(dict.fromkeys(labels, agent))
             fh.seek(0)
             fh.truncate()
             fh.write(json.dumps(claims, indent=1, sort_keys=True))
@@ -1160,6 +1177,8 @@ DECIDING = re.compile(r"^\W*deciding\s+check\W*:", re.IGNORECASE | re.MULTILINE)
 
 def subagent_stop(data: dict[str, Any]) -> dict[str, Any] | None:
     role = role_of(data)
+    if role == "builder":
+        release_claims(project_root(data), holder_id(data))
     if role is None or role == "other" or data.get("stop_hook_active"):
         return None
     msg = data.get("last_assistant_message")

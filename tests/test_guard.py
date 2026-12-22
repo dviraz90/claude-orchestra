@@ -88,6 +88,25 @@ class WriteScope(GuardCase):
                              tool_input={"command": "echo hi > src/app/y.py"})
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def stop_builder(self, agent_id: str, msg: str = "Deciding check: ls → ok") -> None:
+        self.run_guard("SubagentStop", "builder", agent_id=agent_id, last_assistant_message=msg)
+
+    def test_replacement_takes_over_a_stopped_builders_label(self) -> None:
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "allow")
+        self.assertEqual(self.write_as("b3", "src/app/x.py"), "deny")     # b1 is still working
+        self.stop_builder("b1", "cut off, no report")
+        self.assertEqual(self.write_as("b3", "src/app/x.py"), "allow")    # b3 replaces b1
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "deny")     # one builder per label
+
+    def test_stopped_builder_keeps_its_label_until_replaced(self) -> None:
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "allow")
+        self.assertEqual(self.write_as("b2", "src/lib/util.py"), "allow")
+        self.stop_builder("b1")
+        self.assertEqual(self.write_as("b2", "src/app/x.py"), "deny")     # b2 has a label already
+        self.assertEqual(self.write_as("b1", "src/lib/util.py"), "deny")
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "allow")    # back to fix review findings
+        self.assertEqual(self.write_as("b3", "src/app/x.py"), "deny")     # so no longer up for takeover
+
     def test_path_with_two_labels_is_denied(self) -> None:
         (self.root / ".claude" / "orchestra-owners").write_text(
             "src/** builder-1 T1\nsrc/lib/** builder-2 T2\n")

@@ -8,7 +8,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 |---|---|---|---|---|
 | F01 | Live check of the whole ticket (owner) | — | S | todo |
 | F02 | Approval for npm, pip and cargo changes | — | M | done |
-| F03 | Replacing a builder without manual cleanup | — | S | todo |
+| F03 | Replacing a builder without manual cleanup | — | S | done |
 | F04 | Accurate guard-denial counts in the evals | — | S | todo |
 | F05 | Mode rule for longer plans that run in sequence | — | S | todo |
 | F06 | Eval fixture: plan against a style rule | — | M | todo |
@@ -93,13 +93,13 @@ every plugin change bumps the version, so do those one after another to avoid co
 **Size:** S
 
 ### Tasks
-- [ ] Make handing over a label reliable instead of relying on the conductor to edit `claims.json`
-- [ ] Update the "replace a builder" instruction in `SKILL.md`
+- [x] Make handing over a label reliable instead of relying on the conductor to edit `claims.json`
+- [x] Update the "replace a builder" instruction in `SKILL.md`
 
 ### Acceptance criteria
-- [ ] A replacement builder can write the label's paths without anyone deleting the claim by hand
-- [ ] Two builders working at the same time still can't write the same label's paths
-- [ ] A builder sent back to fix review findings can still write its own paths
+- [x] A replacement builder can write the label's paths without anyone deleting the claim by hand
+- [x] Two builders working at the same time still can't write the same label's paths
+- [x] A builder sent back to fix review findings can still write its own paths
 
 ---
 

@@ -97,7 +97,7 @@ folder from git locally).
 | Migrations, dependency changes, destructive suites stop for approval | **asks you**, also when a shell command (`sed -i`, `>`, `mv`, `rm`…) writes the file |
 | A command that needs your approval runs on its own | denied if the same command also writes files: in `bypassPermissions` mode that can skip the approval |
 | Writes outside a role's scope | denied |
-| Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`) |
+| Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`), and a new builder can take over the label of one that stopped |
 | Every report ends with a deciding check | SubagentStop sends the report back once if `Deciding check:` is missing |
 
 **Quoted scripts.** The guard also checks the script in `bash -c '…'`, `bash <<< '…'` and `eval '…'`,
