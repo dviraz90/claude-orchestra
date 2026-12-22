@@ -138,3 +138,7 @@ Files under `tests/` and `docs/` are not treated as migrations.
   "composer_commands": ["^composer\\s+(require|update|remove)\\b"]
 }
 ```
+
+## License
+
+[MIT](LICENSE)
