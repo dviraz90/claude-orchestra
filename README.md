@@ -57,6 +57,7 @@ folder from git locally).
 | Nobody edits a real `vendor/` directory | denied (a symlinked `vendor` is not a real one) |
 | Only the conductor edits `CLAUDE.md` | denied for specialists |
 | Migrations, composer changes, destructive suites stop for approval | **asks you** |
+| A command that needs your approval runs on its own | denied if the same command also writes files: in `bypassPermissions` mode that can skip the approval |
 | Writes outside a role's scope | denied |
 | Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`) |
 | Every report ends with a deciding check | SubagentStop sends the report back once if `Deciding check:` is missing |
@@ -69,7 +70,7 @@ deletes it when the run ends. In any other session the plugin does nothing.
 **Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
 by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir` and
 `sed -i`. It does not catch a script that writes files itself, such as `python -c "open(...)"`.
-It follows `cd`, and it treats a heredoc given to `cat` or `tee` as file content, not as
+It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` as text, not as
 commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
 line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` are checked too.
 It does not look inside a quoted script, such as `bash -c 'git push'`.

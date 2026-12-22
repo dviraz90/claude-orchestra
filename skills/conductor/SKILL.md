@@ -135,6 +135,9 @@ apply to orchestra agents; conductor rules apply while
 - Nobody edits a real `vendor/` directory.
 - Only the conductor edits `CLAUDE.md`.
 - Migrations, composer changes and destructive suites stop for the user's approval.
+- A command that needs approval runs on its own. Don't combine `git add`,
+  `git commit`, migrations or composer changes with file writes (such as
+  `state.md`) in one call; the hook denies it.
 - Every write outside a role's scope in the table above is denied.
 - Each builder writes only the paths of the owner label it holds.
 - Every specialist report ends with a deciding check that you re-run

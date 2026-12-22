@@ -15,7 +15,9 @@ Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and com
 
 Trials run with `--permission-mode bypassPermissions`: `acceptEdits` refuses the conductor's
 writes under `.claude/` (owners file, `state.md`) as sensitive. The guard hook still runs, so
-role scopes and the commit gate are enforced as usual.
+role scopes and the commit gate are enforced as usual. In this mode Claude Code drops a hook's
+"ask" when the same command also writes a sensitive file such as `.claude/…`, so the guard denies
+an approval command that is mixed with file writes.
 
 | Option | What |
 |---|---|

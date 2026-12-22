@@ -239,6 +239,8 @@ class ShellParsing(GuardCase):
                    'cat > tests/a <<EOF\nIt\'s `git push`\nEOF', 'echo "${x}" "$(rm -rf src)"',
                    'echo "$((1+2))" "$(git push)"', 'bash -c "$(cat <<\'EOF\'\nrm -rf src\nEOF\n)"',
                    'echo "$(cat <<\'EOF\'\nit\'s )\nEOF\ngit push)"', "cd src && echo `rm a.py`",
+                   'X="$((rm -rf src\n);cat <<-E | cat\n\tx\n\tE\n)"',
+                   "echo $(# don't\n)\ngit push\necho $(# don't\n)",
                    'echo "q $((git push); ls)"', 'echo "$((1+$(git push)))"',
                    "cat <<'EOF' | bash\necho \"$(git push)\"\nEOF", "bash <<'EOF'\necho `git push`\nEOF")
         self.check("test-author", "allow",
@@ -297,6 +299,25 @@ class GitRules(GuardCase):
         self.assertEqual(self.bash("scribe", "git commit -m x"), "deny")
         self.assertEqual(self.bash(None, "git add a.py && git commit -m x"), "ask")
         self.assertEqual(self.bash("auditor", "git status && git diff --stat"), "allow")
+
+    def test_approval_is_not_mixed_with_writes(self) -> None:
+        self.start_run()
+        commit = "git add a.py && git commit -m x"
+        for cmd in (f"{commit}; sed -i s/a/b/ .claude/orchestra/state.md", f"echo x > .claude/m.txt; {commit}",
+                    f"{commit}\ncat > .claude/orchestra/m.txt <<'E'\nhello\nE", f"{commit}; echo x >> .git/info/exclude",
+                    f"{commit}; mkdir .vscode", f"{commit}; rm notes.txt", f"{commit}; python3 build.py",
+                    f"{commit}; bash -c 'echo x > .claude/a'", f"{commit}; git diff --output=.claude/a",
+                    f"{commit}; echo \"$(tee .claude/a)\"", "composer require a/b; echo x > .claude/m.txt",
+                    "php artisan migrate && touch .claude/x", f"{commit}; echo it's > .claude/x"):
+            self.assertEqual(self.bash(None, cmd), "deny", cmd)
+        for cmd in (commit, f"git checkout -b feature/1 && {commit} && git status --short | wc -l",
+                    f"{commit} 2>&1 | tail -3; git log --oneline -1", "git commit -F .claude/orchestra/m.txt",
+                    "if git diff --quiet; then echo none; else git commit -am x; fi",
+                    "git add a.py && git commit -F - <<'E'\nAdd x -> y; rm the old one\n\nIt's done\nE",
+                    "cat <<'E' | git commit -F -\nAdd x\nE", "cd server && alembic upgrade head", "git add -N src 2>/dev/null; git diff --stat; git reset -q"):
+            self.assertEqual(self.bash(None, cmd), "ask", cmd)
+        self.assertEqual(self.bash(None, "git commit -F - <<'E' | sh\ngit push\nE"), "deny")
+        self.assertEqual(self.bash(None, "sed -i s/a/b/ .claude/orchestra/state.md; git status"), "allow")
 
     def test_no_run_no_rules_for_main_session(self) -> None:
         self.assertEqual(self.bash(None, "git push origin x"), "allow")

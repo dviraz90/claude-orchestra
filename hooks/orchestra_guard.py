@@ -110,7 +110,7 @@ WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "ionice", "command", "builti
 WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown",
               "truncate", "dd", "install", "patch", "rsync", "unlink", "shred"}
 # Heredoc text given to one of these is only copied, never run.
-HEREDOC_COPIERS = {"cat", "tee"}
+HEREDOC_COPIERS = {"cat", "tee", "git commit"}
 SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh", "parallel"}
 # Shell words that come before a command without being one.
 BLOCK_OPEN = {"if", "while", "until", "for", "case", "select", "{"}
@@ -118,6 +118,11 @@ BLOCK_CLOSE = {"fi", "done", "esac", "}"}
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "{", "!", "coproc"}
 SUBST = "$SUBST"  # stands for a command substitution whose command is checked on its own
 MAX_NESTING = 5
+# Commands that write no file, so they may share a command line with one that needs approval.
+BESIDE_ASK = BLOCK_OPEN | BLOCK_CLOSE | {
+    ":", "[", "cat", "cd", "date", "echo", "exit", "export", "false", "grep", "head", "ls",
+    "printf", "pwd", "set", "tail", "test", "true", "wc"}
+BESIDE_ASK_GIT = {"branch", "checkout", "diff", "log", "ls-files", "reset", "rev-parse", "show", "status", "switch"}
 LOCK_STALE_SECONDS = 30 * 60
 
 # ---------------------------------------------------------------- helpers
@@ -478,9 +483,7 @@ def scan(cmd: str, i: int, nested: bool, found: Found, depth: int = 0) -> tuple[
             out.append(f'"{text}"')
         elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
             end = cmd.find("\n", i)
-            end = n if end < 0 else end
-            out.append(cmd[i:end])
-            i = end
+            i = n if end < 0 else end  # drop the comment: a quote in it would confuse the tokenizer
         elif c in "()":
             i += 1
             if c == ")" and nested and parens == 0:
@@ -552,12 +555,15 @@ def split_segments(toks: list[str]) -> list[Segment]:
 
 
 def heredocs_only_copied(segs: list[Segment]) -> bool:
-    """True if every heredoc feeds cat/tee and nothing in the command could run its text."""
+    """True if every heredoc feeds cat, tee or git commit and nothing in the command could run its text."""
     cmds = []
     for _, seg, after in segs:
         words, redirs = split_redirects(seg)
         words = strip_wrappers(words)
-        cmds.append((os.path.basename(words[0]) if words else "", words, redirs, after))
+        name = os.path.basename(words[0]) if words else ""
+        if name == "git" and git_sub(words) == "commit" and "-c" not in words:
+            name = "git commit"  # "-F -": the heredoc is the commit message
+        cmds.append((name, words, redirs, after))
     written = {os.path.basename(t) for _, w, r, _ in cmds for t in write_targets(w, r)}
     for i, (name, _, redirs, _) in enumerate(cmds):
         if name in SHELL_RUNNERS or name in written or name.startswith("$"):
@@ -588,7 +594,7 @@ def segments(cmd: str, runs: bool = False, depth: int = 0) -> list[list[Segment]
     except Unsure:
         code, sure = cmd, False  # heredoc text stays in and is checked as commands
         found = Found()  # best effort: innermost substitutions, wherever they are
-        found.commands = [a or b for a, b in re.findall(r"`([^`]*)`|\$\(([^()]*)\)", cmd)]
+        found.commands = [a or b for a, b in re.findall(r"`([^`]*)`|\$\(+([^()]*)\)", cmd)]
     try:
         segs = split_segments(tokenize(code))
     except ValueError:
@@ -834,6 +840,9 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
         if role is not None and role != "other":
             return "deny", "orchestra guard: could not parse this command; split it into simpler commands."
         parts = [[("", cmd.split(), "")]]
+        beside = ["has a part that could not be parsed"]
+    else:
+        beside = []  # what else the command does that may write a file
 
     test_res = [re.compile(p) for p in cfg_list(cfg, "test_patterns", DEFAULT_TEST_PATTERNS)]
     mig_res = [re.compile(p, re.I) for p in cfg_list(cfg, "migration_commands", DEFAULT_MIGRATION_COMMANDS)]
@@ -860,6 +869,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
             words = [":"]  # "> file" alone still empties the file
         name = os.path.basename(words[0])
         line = " ".join(words)
+        targets = write_targets(words, redirs)
+        earlier = len(decisions)
 
         # git
         if name == "git":
@@ -893,9 +904,17 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
         if any(r.search(line) for r in dest_res):
             decisions.append(("ask", "orchestra guard: destructive command or suite needs the user's approval."))
 
+        if targets:
+            if role is None or role == "other":
+                beside.append(f"writes {targets[0]}")
+        elif not any(d[0] == "ask" for d in decisions[earlier:]):
+            harmless = git_sub(words) in BESIDE_ASK_GIT if name == "git" else name in BESIDE_ASK
+            if not harmless or any(w.startswith("--output") for w in words):
+                beside.append(f"runs {name}")
+
         if role is None or role == "other":
             # conductor / non-orchestra: only vendor and CLAUDE.md-free rules below
-            for t, rel in ((t, rel_path(root, t, d)) for w in write_targets(words, redirs)
+            for t, rel in ((t, rel_path(root, t, d)) for w in targets
                            for t in variables.expand(w) for d in dirs):
                 if rel is not None and is_real_vendor(root, rel):
                     decisions.append(("deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."))
@@ -910,22 +929,29 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                     decisions.append(("deny", "orchestra guard: put the SELECT inline (-c / -e) so it can be checked."))
             if name in WRITE_CMDS or (name in {"sed", "perl"} and re.search(r"\s(-i\S*|--in-place)\b", line)):
                 decisions.append(("deny", f"orchestra guard: {role} is read-only ({name})."))
-            elif write_targets(words, redirs):
+            elif targets:
                 decisions.append(("deny", f"orchestra guard: {role} is read-only (writes a file)."))
             continue
 
         # scoped roles: each written path must be in scope
         scope = scope_for(role, root, cfg)
-        for t, rel in ((t, rel_path(root, t, d)) for w in write_targets(words, redirs)
+        for t, rel in ((t, rel_path(root, t, d)) for w in targets
                        for t in variables.expand(w) for d in dirs):
             if (name == "mkdir" and rel is not None and not matches(rel, scope)
                     and not is_real_vendor(root, rel) and dir_in_scope(rel, scope)):
                 continue  # a folder for files this role may write
             decisions.append(check_path_write(role, root, rel, cfg, t, holder_id(data)))
+            if decisions[-1][0] != "ask":
+                beside.append(f"writes {t}")
 
     if not active and role in (None, "other"):
         return "allow", ""  # no run: the plugin stays out of the way
     result = combine(decisions)
+    if result[0] == "ask" and beside:
+        # In bypassPermissions mode Claude Code drops an "ask" when the same command also writes
+        # a file it treats as sensitive (.claude/, .git/, .vscode/, ...). A "deny" always holds.
+        return "deny", (f"{result[1]} The same command also {beside[0]}, which can skip that approval. "
+                        "Run the command that needs approval in a call of its own.")
     if result[0] != "deny" and is_test and role in (None, "tester"):
         lock = acquire_lock(root, data, cmd)
         if lock[0] == "deny":
