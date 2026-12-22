@@ -24,6 +24,17 @@ Without teams, the conductor uses ordinary subagents and passes the handovers al
 ## Use
 
 ```
+/orchestra:conductor 1234
+```
+
+The conductor finds where the ticket stands and carries on from there: plan, build, test,
+review, commit, final check, close. It stops for you twice: to approve the plan, and to OK the
+commit. It also stops when something goes wrong. Run the same command again to pick up an
+unfinished ticket.
+
+To run only one step, name it:
+
+```
 /orchestra:conductor plan 1234
 /orchestra:conductor deliver 1234          # mode picked automatically: lite or team
 /orchestra:conductor bugfix 1240 --lite

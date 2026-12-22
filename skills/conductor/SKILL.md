@@ -1,7 +1,7 @@
 ---
 name: conductor
-description: "Run a ticket through the conductor operation schema: plan, deliver, bugfix, ready, close or feedback. The main session is the conductor; it briefs the orchestra specialists (scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe), checks their work by re-running each deciding check, and is the only one that talks to the user. Use when the user says /conductor, 'conduct', 'run the plan/deliver/bugfix/ready/close/feedback workflow', or asks to orchestrate a ticket with the team."
-argument-hint: "<workflow> <ticket> [--lite|--team]   workflow: plan | deliver | bugfix | ready | close | feedback"
+description: "Run a ticket through the conductor operation schema. Given only a ticket, it finds where the ticket stands and carries on to the end; or run one step: plan, deliver, bugfix, ready, close or feedback. The main session is the conductor; it briefs the orchestra specialists (scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe), checks their work by re-running each deciding check, and is the only one that talks to the user. Use when the user says /conductor, 'conduct', 'run the plan/deliver/bugfix/ready/close/feedback workflow', or asks to orchestrate a ticket with the team."
+argument-hint: "<ticket> [--lite|--team]   or one step only: <workflow> <ticket>   workflow: plan | deliver | bugfix | ready | close | feedback"
 ---
 
 # Conductor
@@ -17,13 +17,53 @@ of a run.
 
 ## Arguments
 
-`/orchestra:conductor <workflow> <ticket> [--lite|--team]`
+`/orchestra:conductor <ticket> [--lite|--team]` runs the whole ticket.
+`/orchestra:conductor <workflow> <ticket> [--lite|--team]` runs one step and ends.
 
 - `workflow`: `plan`, `deliver`, `bugfix`, `ready`, `close`, `feedback`.
-  If it is missing, infer it from the request; if that is ambiguous, ask once.
+  If it is missing, use *The whole ticket* below. If the request itself names a
+  step ("just check ticket 1234"), run only that step.
 - `ticket`: the ticket ID (e.g. a Redmine issue number). It names the plan file
   `.claude/plans/feature_<ticket>.md`.
 - `--lite` / `--team`: force a mode. Otherwise pick it in Step 0.
+
+## The whole ticket
+
+With only a ticket, find where it stands and start there. Look, don't guess:
+`.claude/orchestra/run.json` and `state.md`, the plan file and its `Status:`
+line, `git log --oneline -10 --grep=<ticket>`, and `git status --short`.
+Take the first row that fits:
+
+| What you find | Start with |
+|---|---|
+| `run.json` is for another ticket | nothing: tell the user which run is open and ask |
+| `run.json` is for this ticket | resume from `state.md` |
+| The request brings review comments on this ticket | `feedback` |
+| No plan, and the ticket reports a bug | `bugfix` |
+| No plan | `plan` |
+| The plan is a draft | the plan gate: show it and ask |
+| The plan is approved, some or all of its tasks are not committed | `deliver`, for those tasks |
+| All its tasks are committed | `ready` |
+
+If there is no plan and you can't read the ticket's text, ask the user for it.
+Say in one line what you found and which step you start. Then carry on from step
+to step without waiting to be called again:
+
+```
+plan → [gate] plan approved → deliver → [gate] commit OK → ready → close
+bugfix (its own two gates)                               → ready → close
+```
+
+- **The gates stay.** Carrying on never replaces the user's word: approving the
+  plan is not a commit OK.
+- When the user approves the plan, set its `Status:` line to
+  `approved (<date>)`, then start `deliver`. If they ask for changes, update the
+  plan and show it again.
+- Each step starts with Step 0: a new `run.json` with that workflow. *Ending a
+  run* applies once, after the last step or when you stop.
+- `ready` says NOT READY: stop and report its blockers. Don't start fixing them.
+- `feedback` ends after its reply. Never start it without comments to answer.
+- `close` commits only if something is uncommitted, with its own commit OK.
 
 ## Gates: needs the user's word
 

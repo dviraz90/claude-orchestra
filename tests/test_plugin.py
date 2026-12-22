@@ -56,6 +56,17 @@ class ConductorSkill(unittest.TestCase):
             self.assertIn(f"## {ref}", skill, f"workflows.md refers to a missing SKILL.md section: {ref}")
 
 
+    def test_whole_ticket_uses_known_workflows(self) -> None:
+        skill = (ROOT / "skills" / "conductor" / "SKILL.md").read_text()
+        workflows = (ROOT / "skills" / "conductor" / "references" / "workflows.md").read_text()
+        section = skill.split("## The whole ticket")[1].split("\n## ")[0]
+        steps = {m for row in section.splitlines() if row.startswith("|")
+                 for m in re.findall(r"\| `(\w+)`[^|]*\|$", row)}
+        self.assertEqual(steps, {"plan", "deliver", "bugfix", "ready", "feedback"})
+        for step in steps | {"close"}:
+            self.assertRegex(workflows, rf"(?m)^## {step}\b")
+
+
 class Agents(unittest.TestCase):
     def test_roster_matches_guard(self) -> None:
         names = {frontmatter(p).get("name") for p in AGENTS}
