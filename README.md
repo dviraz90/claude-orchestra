@@ -117,11 +117,13 @@ deletes it when the run ends. In any other session the plugin does nothing.
 
 **Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
 by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir` and
-`sed -i`. It does not catch a script that writes files itself, such as `python -c "open(...)"`.
+`sed -i`. It does not catch a script that writes files itself, such as `python -c "open(...)"`, or git
+commands that restore a file, such as `git restore composer.json`.
 It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` as text, not as
 commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
 line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` are checked too.
-It does not look inside a quoted script, such as `bash -c 'git push'`.
+It does not see a command handed over in other ways, such as `echo 'git push' | bash`,
+`xargs git push` or `ssh`.
 The test lock is released when the command ends, whether it passes or fails
 (PostToolUse and PostToolUseFailure). Background test commands release it as soon as they start. When agent teams are on, a
 teammate is recognised by its `agent_type`. A session started with `--agent conductor` is the
