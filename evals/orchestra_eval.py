@@ -279,7 +279,8 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
     workdir = tmp / "repo"
     baseline = prepare(fixture_dir, fx, workdir)
     transcript = out_dir / f"trial-{n}.jsonl"
-    cmd = ["claude", "-p", fx["prompt"], "--plugin-dir", str(plugin_dir),
+    prompt = args.prompt or fx["prompt"]
+    cmd = ["claude", "-p", prompt, "--plugin-dir", str(plugin_dir),
            "--output-format", "stream-json", "--verbose",
            # bypassPermissions: acceptEdits refuses writes under .claude/ (owners file, state.md)
            # as sensitive. The guard hook still runs and still stops git add/commit.
@@ -300,7 +301,7 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
         except subprocess.TimeoutExpired:
             run_error = f"timed out after {args.timeout}s"
     report = grade(workdir, fixture_dir, fx, baseline, transcript)
-    report.update({"trial": n, "fixture": fixture, "wall_s": round(time.time() - started, 1),
+    report.update({"trial": n, "fixture": fixture, "prompt": prompt, "wall_s": round(time.time() - started, 1),
                    "run_error": run_error, "workdir": str(workdir) if args.keep else None})
     (out_dir / f"trial-{n}.json").write_text(json.dumps(report, indent=2))
     if not args.keep:
@@ -359,6 +360,7 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="run the conductor on a fixture and grade it")
     r.add_argument("--fixture", default="discount-codes")
     r.add_argument("--trials", type=int, default=1)
+    r.add_argument("--prompt", default=None, help="prompt for the conductor (default: the fixture's prompt)")
     r.add_argument("--plugin-dir", type=Path, default=REPO, help="plugin checkout to test (default: this repo)")
     r.add_argument("--label", default=None, help="name for this run in results/ (default: git branch)")
     r.add_argument("--model", default=None)
@@ -395,7 +397,7 @@ def main(argv: list[str] | None = None) -> int:
         reports.append(rep)
         print(f"  {'PASS' if rep['passed'] else 'FAIL'}  {rep['checks']}", flush=True)
     summary = {"label": label, "fixture": args.fixture, "plugin_dir": str(plugin_dir),
-               "model": args.model, **summarize(reports)}
+               "prompt": args.prompt or load_fixture(args.fixture)[1]["prompt"], "model": args.model, **summarize(reports)}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     print_summary(label, summary)
     print(f"\nresults: {out_dir}")
