@@ -141,6 +141,98 @@ class WriteScope(GuardCase):
         self.assertEqual(self.bash("reviewer", "rm -rf src"), "deny")
 
 
+def heredoc(path: str, body: str, delim: str = "'EOF'") -> str:
+    return f"cat > {path} <<{delim}\n{body}\nEOF"
+
+
+class ShellParsing(GuardCase):
+    """File content written through the shell is data; everything the shell runs is checked."""
+
+    def check(self, role: str | None, want: str, *cmds: str) -> None:
+        for cmd in cmds:
+            with self.subTest(role=role, cmd=cmd):
+                self.assertEqual(self.bash(role, cmd), want)
+
+    def test_file_content_is_not_a_command(self) -> None:
+        for body in (
+            "<?php\n$x->total(); // 99.9 -> 99\n['a' => 1];", "def f(x: int) -> int:\n    return x > 1",
+            "const f = (x: number) => x;", "if total > limit { return }", "> quoted note\n\nIt's fine; don't stop.",
+            'say "hi', "rm -rf src\ngit push\npytest -q", "cost `x` $(y)",
+        ):
+            self.check("test-author", "allow", heredoc("tests/a.txt", body))
+            self.check("test-author", "deny", heredoc("src/a.txt", body))
+            self.check("reviewer", "deny", heredoc("tests/a.txt", body))
+
+    def test_heredoc_forms(self) -> None:
+        self.check("test-author", "allow",
+                   heredoc("tests/a", "a -> b", "EOF"), heredoc("tests/a", "a -> b", '"EOF"'),
+                   heredoc("tests/a", "a -> b", "\\EOF"), "cat <<-EOF > tests/a\n\ta -> b\n\tEOF",
+                   "cat <<'EOF' | tee tests/a\na -> b\nEOF", "tee tests/a <<'EOF'\na -> b\nEOF",
+                   "cat > tests/a <<'A'\nx -> y\nA\ncat > tests/b <<'B'\nx -> y\nB",
+                   "cat <<'A' <<'B' > tests/a\nx -> y\nA\nx -> y\nB")
+
+    def test_commands_around_a_heredoc_are_checked(self) -> None:
+        self.check("test-author", "deny",
+                   heredoc("tests/a", "x") + "\nrm -rf src", "rm -rf src && " + heredoc("tests/a", "x"),
+                   "cat > tests/a <<'EOF' && rm -rf src\nx\nEOF", heredoc("tests/a", "x") + "\ngit push",
+                   "cat > tests/a <<'A'\nx\nA\ncat > src/b <<'B'\nx\nB",
+                   "cat <<'EOF' | tee src/a\nx\nEOF")
+
+    def test_heredoc_that_runs_is_checked(self) -> None:
+        run = "\nrm -rf src\nEOF"
+        self.check("test-author", "deny",
+                   "bash <<'EOF'" + run, "sh -s <<EOF" + run, "cat <<'EOF' | bash" + run,
+                   "cat <<'EOF' | sudo sh" + run, "cat <<'EOF' | tee tests/a | bash" + run,
+                   "(cat <<'EOF') | bash" + run, "xargs -I{} sh -c {} <<'EOF'" + run,
+                   "cat <<'EOF' | while read l; do $l; done" + run, "cat > tests/a > >(bash) <<'EOF'" + run,
+                   "cat > tests/a.sh <<'EOF'" + run + "\nbash tests/a.sh",
+                   "cat > tests/a.sh <<'EOF'" + run + "\nchmod +x tests/a.sh && ./tests/a.sh",
+                   "cat > tests/a <<EOF\n$(rm -rf src)\nEOF")
+
+    def test_what_only_looks_like_a_heredoc(self) -> None:
+        self.check("test-author", "deny",
+                   "echo '<<EOF'\nrm -rf src\nEOF", 'echo "<<EOF"\nrm -rf src\nEOF',
+                   "# <<EOF\nrm -rf src\nEOF", "echo \\<<EOF\nrm -rf src\nEOF",
+                   "cat <<<EOF\nrm -rf src\nEOF", "echo $((1<<EOF))\nrm -rf src\nEOF",
+                   "echo $'\\' <<EOF'\nrm -rf src\nEOF", 'echo "$(echo "<<EOF")"\nrm -rf src\nEOF',
+                   "a[1<<EOF]=2\nrm -rf src\nEOF]=2", "cat <<EOF\nx\n EOF\nrm -rf src")
+
+    def test_cd_is_followed(self) -> None:
+        (self.root / "tests").mkdir()
+        (self.root / "src").mkdir()
+        self.check("test-author", "allow",
+                   "cd tests && echo x > a.txt", "cd tests; echo x > a.txt", "cd tests\necho x > a.txt",
+                   "cd tests || exit 1\necho x > a.txt", "(cd src && ls); echo x > tests/a.txt",
+                   "mkdir -p tests/new && cd tests/new && echo x > a\necho x > b",
+                   f"cd {self.root}/tests && echo x > a.txt", "cd src && echo x > ../tests/a.txt")
+        self.check("test-author", "deny",
+                   "cd src && echo x > a.txt", "echo x > a.txt",
+                   "(cd tests && ls); echo x > a.txt", "(cd tests);rm -rf src", "cd tests | ls; echo x > a.txt",
+                   "cd tests & echo x > a.txt", "cd tests || echo x > a.txt", "cd missing; echo x > a.txt",
+                   "false && cd tests; echo x > a.txt", "true || cd tests && echo x > a.txt",
+                   "false && cd tests && (ls); echo x > a.txt", "cd tests && cd .. && echo x > a.txt",
+                   "cd /tmp && echo x > tests/a.txt")
+        self.start_run()
+        self.check(None, "deny", "cd vendor && echo x > pkg/a.php", "cd vendor/pkg && rm a.php")
+
+    def test_mkdir_for_files_in_scope(self) -> None:
+        self.check("builder", "allow", "mkdir -p src/lib", "mkdir src", "mkdir -p src/app/deep")
+        self.check("builder", "deny", "mkdir -p src/other", "mkdir -p src/libs", "mkdir -p vendor/pkg/x",
+                   "rm -rf src/lib", "touch src/lib")
+        self.check("test-author", "allow", "mkdir -p tests/a", "mkdir -p tests", "mkdir -p server/tests")
+        self.check("docs-keeper", "allow", "mkdir -p docs/a/b")
+        self.check("docs-keeper", "deny", "mkdir -p site/a")
+        self.check("reviewer", "deny", "mkdir -p tests")
+
+    def test_bare_redirect_is_a_write(self) -> None:
+        self.check("test-author", "deny", "> src/a.txt")
+        self.check("reviewer", "deny", "> notes.md")
+
+    def test_sql_in_a_heredoc_is_still_checked(self) -> None:
+        self.check("data-finder", "deny", "psql <<'EOF'\nDELETE FROM goals;\nEOF",
+                   "cat <<'EOF' | psql\nDELETE FROM goals;\nEOF")
+
+
 class GitRules(GuardCase):
     def test_push_merge_denied_for_everyone(self) -> None:
         self.start_run()

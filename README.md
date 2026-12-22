@@ -69,6 +69,9 @@ deletes it when the run ends. In any other session the plugin does nothing.
 **Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
 by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir` and
 `sed -i`. It does not catch a script that writes files itself, such as `python -c "open(...)"`.
+It follows `cd`, and it treats a heredoc given to `cat` or `tee` as file content, not as
+commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
+line. It does not look inside loops, `if` blocks, `{ }` groups or backticks.
 The test lock is released when the command ends, whether it passes or fails
 (PostToolUse and PostToolUseFailure). Background test commands release it as soon as they start. When agent teams are on, a
 teammate is recognised by its `agent_type`. You can also name the role with the

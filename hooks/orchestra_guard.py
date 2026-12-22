@@ -109,6 +109,9 @@ GIT_COMMIT = {"add", "stage", "commit"}
 WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "ionice", "command", "builtin", "exec"}
 WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown",
               "truncate", "dd", "install", "patch", "rsync", "unlink", "shred"}
+# Heredoc text given to one of these is only copied, never run.
+HEREDOC_COPIERS = {"cat", "tee"}
+SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh", "parallel"}
 LOCK_STALE_SECONDS = 30 * 60
 
 # ---------------------------------------------------------------- helpers
@@ -217,6 +220,20 @@ def scope_for(role: str, root: Path, cfg: dict[str, Any]) -> list[str]:
     if role == "builder":
         return [g for g, _ in owners(root)] + list(scopes.get("builder", []))
     return list(scopes.get(role, []))
+
+
+def dir_in_scope(rel: str, scope: Iterable[str]) -> bool:
+    """True if a file under directory `rel` could be in scope, so creating it is fine."""
+    for g in scope:
+        g = g.strip().removeprefix("./")
+        if g.endswith("/"):
+            g += "**"
+        if re.split(r"[*?]", g, maxsplit=1)[0].startswith(rel + "/"):
+            return True  # an ancestor of a path in scope
+        folder = g if g.endswith("/**") else g.rpartition("/")[0]
+        if folder.endswith("**") and matches(rel + "/", [folder]):
+            return True
+    return False
 
 
 def is_real_vendor(root: Path, rel: str) -> bool:
@@ -344,25 +361,201 @@ SEPARATORS = {";", "&&", "||", "|", "&", "|&", "\n", "(", ")"}
 REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<", "<<", "<<<", "<>"}
 
 
+PUNCT = re.compile(r"&&|\|\||\|&|&>>|&>|>>|>\||>&|<<<|<<|<>|<&|[;&|()<>]")
+
+
 def tokenize(cmd: str) -> list[str]:
     lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=";&|<>()")
     lex.whitespace_split = True
     lex.commenters = ""
-    return list(lex)
+    out: list[str] = []
+    for t in lex:
+        # shlex glues adjacent operators: ");" would hide the command after it
+        out += PUNCT.findall(t) if re.fullmatch(r"[;&|<>()]+", t) else [t]
+    return out
 
 
-def segments(cmd: str) -> list[list[str]] | None:
+def strip_heredoc_bodies(cmd: str) -> str | None:
+    """`cmd` without its heredoc bodies, or None when unsure where a body starts or ends.
+
+    None is the safe answer: the caller then checks the bodies as commands.
+    """
+    out: list[str] = []
+    pending: list[tuple[str, bool, bool]] = []  # (delimiter, quoted, "<<-")
+    i, n, found = 0, len(cmd), False
+    while i < n:
+        c = cmd[i]
+        if c == "\\":
+            out.append(cmd[i:i + 2])
+            i += 2
+        elif cmd.startswith(("$'", "${", "$[", "((", "$((", "`"), i):
+            return None  # quoting or arithmetic this scanner does not follow
+        elif c == "'":
+            end = cmd.find("'", i + 1)
+            if end < 0:
+                return None
+            out.append(cmd[i:end + 1])
+            i = end + 1
+        elif c == '"':
+            m = re.compile(r'"((?:[^"\\]|\\.)*)"', re.S).match(cmd, i)
+            if not m or "$(" in m.group(1) or "`" in m.group(1):
+                return None  # a nested command may hold quotes of its own
+            out.append(m.group(0))
+            i = m.end()
+        elif c == "#" and (i == 0 or cmd[i - 1] in " \t\n;&|()"):
+            end = cmd.find("\n", i)
+            end = n if end < 0 else end
+            out.append(cmd[i:end])
+            i = end
+        elif c == "<":
+            run = len(cmd[i:]) - len(cmd[i:].lstrip("<"))
+            if run != 2:
+                out.append("<" * run)
+                i += run
+                continue
+            m = re.compile(r"<<(-?)[ \t]*(\\?[A-Za-z_][\w.-]*|'[\w.-]+'|\"[\w.-]+\")(?=[\s;&|<>()]|$)").match(cmd, i)
+            if not m:
+                return None
+            word = m.group(2)
+            pending.append((word.strip("'\"\\"), word[0] in "'\"\\", bool(m.group(1))))
+            out.append(m.group(0))
+            i = m.end()
+            found = True
+        elif c == "\n" and pending:
+            i += 1
+            for delim, quoted, dash in pending:
+                body: list[str] = []
+                while True:
+                    if i >= n:
+                        return None  # no closing delimiter
+                    end = cmd.find("\n", i)
+                    end = n if end < 0 else end
+                    line, i = cmd[i:end], end + 1
+                    if (line.lstrip("\t") if dash else line) == delim:
+                        break
+                    body.append(line)
+                text = "\n".join(body)
+                if not quoted and ("$(" in text or "`" in text):
+                    return None  # the shell runs these while it expands the body
+            pending = []
+            out.append("\n")
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out) if found and not pending else None
+
+
+Segment = tuple[str, list[str], str]  # (separator before, tokens, separator after)
+
+
+def split_segments(toks: list[str]) -> list[Segment]:
+    """Split on separators. Parentheses stay as segments of their own."""
+    out: list[Segment] = []
+    before, cur = "", []
+    for t in toks:
+        if t not in SEPARATORS:
+            cur.append(t)
+            continue
+        if cur:
+            out.append((before, cur, t))
+            before, cur = t, []
+        elif t not in (";", "\n") or before in ("", ";", "\n", "(", ")"):
+            before = t  # "a &&\n b" is still "&&"
+        if t in ("(", ")"):
+            out.append((before, [t], ""))
+    if cur:
+        out.append((before, cur, ""))
+    return out
+
+
+def heredocs_only_copied(segs: list[Segment]) -> bool:
+    """True if every heredoc feeds cat/tee and nothing in the command could run its text."""
+    cmds = []
+    for _, seg, after in segs:
+        words, redirs = split_redirects(seg)
+        words = strip_wrappers(words)
+        cmds.append((os.path.basename(words[0]) if words else "", words, redirs, after))
+    written = {os.path.basename(t) for _, w, r, _ in cmds for t in write_targets(w, r)}
+    for i, (name, _, redirs, _) in enumerate(cmds):
+        if name in SHELL_RUNNERS or name in written or name.startswith("$"):
+            return False
+        if any(op == "<<" for op, _ in redirs):
+            j = i
+            while True:  # the whole pipeline it feeds
+                if j >= len(cmds) or cmds[j][0] not in HEREDOC_COPIERS:
+                    return False
+                if cmds[j][3] not in ("|", "|&"):
+                    break
+                j += 1
+    return True
+
+
+def segments(cmd: str) -> list[Segment] | None:
+    stripped = strip_heredoc_bodies(cmd)
+    if stripped is not None:
+        try:
+            segs = split_segments(tokenize(stripped))
+            if heredocs_only_copied(segs):
+                return segs
+        except ValueError:
+            pass
     try:
-        toks = tokenize(cmd)
+        return split_segments(tokenize(cmd))
     except ValueError:
         return None
-    segs: list[list[str]] = [[]]
-    for t in toks:
-        if t in SEPARATORS:
-            segs.append([])
+
+
+class Cwd:
+    """The folders a command may be running in, following `cd` through the command line.
+
+    A write must be allowed from every folder it may run in, so a `cd` that might
+    fail or be skipped keeps the old folder as a possibility too.
+    """
+
+    def __init__(self, start: Path) -> None:
+        self.dirs = [start]
+        self.stack: list[tuple[list[Path], list[Path]]] = []
+        self.made: set[Path] = set()
+        self.certain = True  # nothing before in this && chain is likely to fail
+        self.fallback: list[Path] = []  # folders to add back when the && chain ends
+
+    def enter(self, before: str, words: list[str]) -> None:
+        """Call before looking at a command."""
+        if words == ["("]:
+            self.stack.append((list(self.dirs), list(self.fallback)))
+        elif words == [")"]:
+            if self.stack:
+                self.dirs, self.fallback = self.stack.pop()
+        elif before != "&&":
+            leaving = before == "||" and words[:1] in (["exit"], ["return"])
+            if not leaving:  # after "cd x || exit", only x is left
+                self.dirs = list(dict.fromkeys(self.dirs + self.fallback))
+            self.fallback = []
+            self.certain = True
+
+    def leave(self, before: str, words: list[str], after: str) -> None:
+        """Call after looking at a command: apply its cd or mkdir."""
+        name = words[0] if words else ""
+        args = [a for a in words[1:] if not a.startswith("-")]
+        if name == "mkdir":
+            self.made |= {self.join(d, a) for d in self.dirs for a in args}
+        elif name == "cd":
+            in_subshell = before in ("|", "|&") or after in ("|", "|&", "&")
+            if len(args) != 1 or re.search(r"[$`*?{]", args[0]) or in_subshell:
+                return  # unknown folder, or no effect on what follows
+            new = [self.join(d, args[0]) for d in self.dirs]
+            sure = self.certain and after != "||" and before != "||" and all(
+                d.is_dir() or any(m == d or d in m.parents for m in self.made) for d in new)
+            if not sure:
+                self.fallback += self.dirs
+            # "a || cd x && b" runs b in the old folder when a succeeds
+            self.dirs = list(dict.fromkeys(self.dirs + new)) if before == "||" else new
         else:
-            segs[-1].append(t)
-    return [s for s in segs if s]
+            self.certain = False
+
+    @staticmethod
+    def join(base: Path, path: str) -> Path:
+        return Path(os.path.normpath(base / os.path.expanduser(path)))
 
 
 def split_redirects(seg: list[str]) -> tuple[list[str], list[tuple[str, str]]]:
@@ -487,11 +680,12 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     cmd = str((data.get("tool_input") or {}).get("command", ""))
     cwd = Path(data.get("cwd") or root)
     active = run_active(root)
+    where = Cwd(cwd)
     segs = segments(cmd)
     if segs is None:
         if role is not None and role != "other":
             return "deny", "orchestra guard: could not parse this command; split it into simpler commands."
-        segs = [cmd.split()]
+        segs = [("", cmd.split(), "")]
 
     test_res = [re.compile(p) for p in cfg_list(cfg, "test_patterns", DEFAULT_TEST_PATTERNS)]
     mig_res = [re.compile(p, re.I) for p in cfg_list(cfg, "migration_commands", DEFAULT_MIGRATION_COMMANDS)]
@@ -500,11 +694,16 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
     decisions: list[Decision] = []
     is_test = False
-    for seg in segs:
+    for before, seg, after in segs:
         words, redirs = split_redirects(seg)
         words = strip_wrappers(words)
-        if not words:
+        where.enter(before, words)
+        dirs = list(where.dirs)
+        where.leave(before, words, after)
+        if not words and not redirs:
             continue
+        if not words:
+            words = [":"]  # "> file" alone still empties the file
         name = os.path.basename(words[0])
         line = " ".join(words)
 
@@ -542,8 +741,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
         if role is None or role == "other":
             # conductor / non-orchestra: only vendor and CLAUDE.md-free rules below
-            for t in write_targets(words, redirs):
-                rel = rel_path(root, t, cwd)
+            for t, rel in ((t, rel_path(root, t, d)) for t in write_targets(words, redirs) for d in dirs):
                 if rel is not None and is_real_vendor(root, rel):
                     decisions.append(("deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."))
             continue
@@ -562,9 +760,12 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
             continue
 
         # scoped roles: each written path must be in scope
-        for t in write_targets(words, redirs):
-            decisions.append(check_path_write(role, root, rel_path(root, t, cwd), cfg, t,
-                                              holder_id(data)))
+        scope = scope_for(role, root, cfg)
+        for t, rel in ((t, rel_path(root, t, d)) for t in write_targets(words, redirs) for d in dirs):
+            if (name == "mkdir" and rel is not None and not matches(rel, scope)
+                    and not is_real_vendor(root, rel) and dir_in_scope(rel, scope)):
+                continue  # a folder for files this role may write
+            decisions.append(check_path_write(role, root, rel, cfg, t, holder_id(data)))
 
     if not active and role in (None, "other"):
         return "allow", ""  # no run: the plugin stays out of the way
