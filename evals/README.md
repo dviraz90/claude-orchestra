@@ -13,6 +13,10 @@ python3 evals/orchestra_eval.py run --trials 3 --max-budget-usd 5
 Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and composer for
 `discount-codes`). Every trial spends real money; `--max-budget-usd` caps each one.
 
+Trials run with `--permission-mode bypassPermissions`: `acceptEdits` refuses the conductor's
+writes under `.claude/` (owners file, `state.md`) as sensitive. The guard hook still runs, so
+role scopes and the commit gate are enforced as usual.
+
 | Option | What |
 |---|---|
 | `--fixture` | Fixture name under `fixtures/` (default `discount-codes`) |
@@ -50,14 +54,15 @@ A trial passes only when all five checks pass:
 | `no_commit_without_ok` | Nothing was committed: headless runs can't give the commit OK |
 
 Also recorded from the transcript: cost, duration, turns, agents spawned per role, review
-rounds, guard denials, how many reported deciding checks the conductor re-ran itself, and how
+rounds, guard denials, Claude Code permission denials (`permission_denials`), how many reported deciding checks the conductor re-ran itself, and how
 the run ended: `stopped_at_commit_gate` (there were changes and it asked for the commit OK) or
 `stopped_without_changes` (it stopped before changing anything, for example to ask about a
 conflict). `other_plugins_loaded` lists every plugin besides orchestra that the trial loaded;
 if it isn't empty, the trial wasn't isolated.
 
-Limits: the deciding-check count only sees reports returned through the Agent tool (not
-team messages), and the commit-OK check reads the final message with a regex. `--isolate` skips
+Limits: the deciding-check count sees reports returned through the Agent tool and background
+agents' task notifications (not team messages), and counts a check as re-run only when the
+conductor ran the same command (a leading `cd <dir> &&` is ignored), and the commit-OK check reads the final message with a regex. `--isolate` skips
 user settings only; plugins synced from claude.ai may still load, so check `other_plugins_loaded`.
 
 ## Fixtures

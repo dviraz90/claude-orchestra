@@ -126,10 +126,11 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
     """Metrics from a `claude -p --output-format stream-json --verbose` transcript."""
     spawned: Counter[str] = Counter()
     denials: list[str] = []
+    perm_denials: list[str] = []  # Claude Code permission refusals (not the guard)
     agent_calls: set[str] = set()
-    deciding: list[tuple[int, str]] = []   # (event index, command)
+    deciding: dict[tuple[str, str], int] = {}  # (agent call id, command) -> event index
     main_bash: list[tuple[int, str]] = []  # conductor's own Bash commands
-    result: dict[str, Any] = {}
+    results: list[dict[str, Any]] = []  # one per main-session turn; background agents add turns
     plugins: list[str] = []
 
     def text_of(content: Any) -> str:
@@ -147,7 +148,16 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
             continue
         kind = ev.get("type")
         if kind == "result":
-            result = ev
+            results.append(ev)
+            continue
+        if kind == "system" and ev.get("subtype") == "task_notification":
+            # A background agent's report arrives here, not in its tool_result.
+            if ev.get("tool_use_id") in agent_calls:
+                for m in DECIDING.finditer(str(ev.get("summary", ""))):
+                    deciding.setdefault((ev["tool_use_id"], m.group(1).strip()), i)
+            continue
+        if kind == "system" and ev.get("subtype") == "permission_denied":
+            perm_denials.append(f"{ev.get('tool_name')}: {str(ev.get('message', ''))[:200]}")
             continue
         if kind == "system" and ev.get("subtype") == "init":
             for p in ev.get("plugins") or []:
@@ -155,7 +165,7 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
                 if name:
                     plugins.append(str(name))
             continue
-        msg = ev.get("message") or {}
+        msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
         content = msg.get("content") if isinstance(msg.get("content"), list) else []
         in_main = ev.get("parent_tool_use_id") is None
         for c in content:
@@ -173,24 +183,30 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
                 if "orchestra guard:" in text:
                     denials.append(text.strip().splitlines()[0][:200])
                 if c.get("tool_use_id") in agent_calls:
-                    deciding += [(i, m.group(1).strip()) for m in DECIDING.finditer(text)]
+                    for m in DECIDING.finditer(text):
+                        deciding.setdefault((c["tool_use_id"], m.group(1).strip()), i)
 
     def norm(s: str) -> str:
-        return " ".join(s.replace("`", "").split())
+        s = " ".join(s.replace("`", "").split())
+        # Agents prefix "cd <workdir> && "; the conductor already runs in the workdir.
+        return re.sub(r"^(cd \S+ && )+", "", s)
 
-    rerun = sum(1 for at, cmd in deciding
+    rerun = sum(1 for (_, cmd), at in deciding.items()
                 if any(norm(cmd) in norm(b) or (norm(b) and norm(b) in norm(cmd))
                        for when, b in main_bash if when > at))
+    result = results[-1] if results else {}
     final = str(result.get("result", ""))
     return {
-        "cost_usd": result.get("total_cost_usd"),
-        "duration_s": round(result.get("duration_ms", 0) / 1000, 1) if result else None,
-        "num_turns": result.get("num_turns"),
-        "is_error": bool(result.get("is_error")) if result else True,
+        "cost_usd": result.get("total_cost_usd"),  # cumulative over the session
+        "duration_s": round(sum(r.get("duration_ms", 0) for r in results) / 1000, 1) if results else None,
+        "num_turns": sum(r.get("num_turns", 0) for r in results) if results else None,
+        "is_error": any(bool(r.get("is_error")) for r in results) if results else True,
         "agents_spawned": dict(spawned),
         "review_rounds": spawned.get("reviewer", 0),
         "guard_denials": len(denials),
         "guard_denial_samples": denials[:5],
+        "permission_denials": len(perm_denials),
+        "permission_denial_samples": perm_denials[:5],
         "deciding_checks_reported": len(deciding),
         "deciding_checks_rerun": rerun,
         "asked_for_commit_ok": bool(COMMIT_GATE.search(final)),
@@ -265,7 +281,9 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
     transcript = out_dir / f"trial-{n}.jsonl"
     cmd = ["claude", "-p", fx["prompt"], "--plugin-dir", str(plugin_dir),
            "--output-format", "stream-json", "--verbose",
-           "--permission-mode", "acceptEdits", "--allowedTools", "Bash"]
+           # bypassPermissions: acceptEdits refuses writes under .claude/ (owners file, state.md)
+           # as sensitive. The guard hook still runs and still stops git add/commit.
+           "--permission-mode", "bypassPermissions"]
     if args.model:
         cmd += ["--model", args.model]
     if args.max_budget_usd:
@@ -310,6 +328,7 @@ def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:
         "duration_s": stat("duration_s"),
         "review_rounds": stat("review_rounds"),
         "guard_denials": stat("guard_denials"),
+        "permission_denials": stat("permission_denials"),
         "deciding_checks_rerun_rate": round(sum(nums("deciding_checks_rerun")) /
                                             max(1, sum(nums("deciding_checks_reported"))), 2),
         "stopped_at_commit_gate": sum(bool(r.get("run", {}).get("stopped_at_commit_gate")) for r in reports),
@@ -323,7 +342,7 @@ def print_summary(label: str, s: dict[str, Any]) -> None:
     for k, v in s["check_rates"].items():
         print(f"  {k:<24} {v:.0%}")
     print(f"  hidden tests             {', '.join(s['hidden_tests_passed'])}")
-    for k in ("cost_usd", "duration_s", "review_rounds", "guard_denials"):
+    for k in ("cost_usd", "duration_s", "review_rounds", "guard_denials", "permission_denials"):
         if s[k]:
             print(f"  {k:<24} mean {s[k]['mean']}  (min {s[k]['min']}, max {s[k]['max']})")
     print(f"  deciding checks re-run   {s['deciding_checks_rerun_rate']:.0%}")
