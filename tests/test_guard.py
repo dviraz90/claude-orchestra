@@ -15,7 +15,7 @@ GUARD = Path(__file__).resolve().parent.parent / "hooks" / "orchestra_guard.py"
 class GuardCase(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
-        self.root = Path(self.tmp.name)
+        self.root = Path(self.tmp.name).resolve()  # /var -> /private/var on macOS
         (self.root / ".claude" / "orchestra").mkdir(parents=True)
         (self.root / "vendor" / "pkg").mkdir(parents=True)
         (self.root / ".claude" / "orchestra-owners").write_text(
@@ -124,11 +124,75 @@ class WriteScope(GuardCase):
         self.start_run()
         self.assertEqual(self.write(None, "lib/vendor/a.php"), "allow")
 
-    def test_composer_and_migration_files_ask(self) -> None:
+    def test_composer_and_migration_files_ask_the_conductor(self) -> None:
+        self.start_run()
+        self.assertEqual(self.write(None, "composer.json"), "ask")
+        self.assertEqual(self.write(None, "server/alembic/versions/001_x.py"), "ask")
+        self.assertEqual(self.write(None, "database/migrations/2026_x.php"), "ask")
+
+    SENSITIVE = ["CLAUDE.md", "composer.json", "database/migrations/2026_x.php",
+                 ".claude/orchestra-owners", ".claude/orchestra/state.md", ".claude/orchestra.json",
+                 ".claude/settings.json", ".claude/settings.local.json", ".git/config"]
+
+    def test_only_the_conductor_writes_sensitive_files(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").write_text("** builder-1\n")  # owns every path
+        self.start_run()
+        for rel in self.SENSITIVE:
+            with self.subTest(rel=rel):
+                self.assertEqual(self.write("builder", rel), "deny")
+                self.assertEqual(self.bash("builder", f"echo x > {rel}"), "deny")
+                out = self.run_guard("PreToolUse", None, agent_type="Explore", agent_id="e-1",
+                                     tool_name="Write",
+                                     tool_input={"file_path": str(self.root / rel), "content": "x"})
+                self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+                out = self.run_guard("PreToolUse", None, agent_type="Explore", agent_id="e-1",
+                                     tool_name="Bash", tool_input={"command": f"echo x > {rel}"})
+                self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+                self.assertIn(self.write(None, rel), ("allow", "ask"))
+        self.assertEqual(self.write("planner", ".claude/plans/feature_1.md"), "allow")
+
+    def explore(self, tool: str, **ti: object) -> str:
+        out = self.run_guard("PreToolUse", None, agent_type="Explore", agent_id="e-1",
+                             tool_name=tool, tool_input=ti)
+        return out.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+    def test_sensitive_files_other_write_forms(self) -> None:
         (self.root / ".claude" / "orchestra-owners").write_text("** builder-1\n")
-        self.assertEqual(self.write("builder", "composer.json"), "ask")
-        self.assertEqual(self.write("builder", "server/alembic/versions/001_x.py"), "ask")
-        self.assertEqual(self.write("builder", "database/migrations/2026_x.php"), "ask")
+        # specialists are guarded even with no run
+        self.assertEqual(self.write("builder", ".claude/settings.json"), "deny")
+        self.assertEqual(self.decision("builder", "MultiEdit", file_path=str(self.root / "CLAUDE.md"),
+                                       edits=[]), "deny")
+        self.assertEqual(self.decision("builder", "NotebookEdit",
+                                       notebook_path=str(self.root / ".git" / "x.ipynb")), "deny")
+        self.assertEqual(self.bash("builder", "cd .claude && echo x > settings.json"), "deny")
+        # other agents: free outside a run, guarded inside one
+        self.assertEqual(self.explore("Write", file_path=str(self.root / "CLAUDE.md"), content="x"), "allow")
+        self.start_run()
+        self.assertEqual(self.explore("Bash", command="cd .claude && echo x > settings.json"), "deny")
+        self.assertEqual(self.explore("MultiEdit", file_path=str(self.root / "composer.json"), edits=[]), "deny")
+
+    def test_sensitive_file_through_a_symlink(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").write_text("src/app/** builder-1\n")
+        (self.root / ".git" / "hooks").mkdir(parents=True)
+        (self.root / "src" / "app").mkdir(parents=True)
+        (self.root / "src" / "app" / "g").symlink_to(self.root / ".git")
+        self.assertEqual(self.write("builder", "src/app/g/hooks/pre-commit"), "deny")
+        self.start_run()
+        self.assertEqual(self.explore("Write", file_path=str(self.root / "src/app/g/config"), content="x"),
+                         "deny")
+
+    @unittest.skipUnless(sys.platform in ("darwin", "win32"), "case-insensitive file systems only")
+    def test_sensitive_file_in_other_case(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").write_text("** builder-1\n")
+        for rel in (".GIT/config", ".Claude/Settings.json", "Composer.JSON", "claude.md"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.write("builder", rel), "deny")
+
+    def test_migration_tests_and_docs_are_not_migrations(self) -> None:
+        self.assertEqual(self.write("test-author", "tests/migrations/test_0005.py"), "allow")
+        (self.root / ".claude" / "orchestra.json").write_text('{"scopes": {"docs-keeper": ["docs/**"]}}')
+        self.assertEqual(self.write("docs-keeper", "docs/migrations/upgrade.md"), "allow")
+        self.assertEqual(self.write("test-author", "tests/../app/migrations/0005.py"), "deny")
 
     def test_bash_writes_follow_scope(self) -> None:
         self.assertEqual(self.bash("builder", "echo x > src/app/a.py"), "allow")
@@ -322,6 +386,46 @@ class GitRules(GuardCase):
     def test_no_run_no_rules_for_main_session(self) -> None:
         self.assertEqual(self.bash(None, "git push origin x"), "allow")
         self.assertEqual(self.write(None, "anything.py"), "allow")
+
+    def test_composer_commands_only_for_the_conductor(self) -> None:
+        self.start_run()
+        self.assertEqual(self.bash("builder", "composer require foo/bar"), "deny")
+        self.assertEqual(self.bash("tester", "composer update"), "deny")
+        out = self.run_guard("PreToolUse", None, agent_type="Explore", agent_id="e-1", tool_name="Bash",
+                             tool_input={"command": "composer require foo/bar"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.bash(None, "composer require foo/bar"), "ask")
+
+    def test_other_agents_do_not_change_git_state(self) -> None:
+        self.start_run()
+        for cmd in ("git config core.hooksPath x", "git reset --hard", "git stash", "git checkout main"):
+            with self.subTest(cmd=cmd):
+                out = self.run_guard("PreToolUse", None, agent_type="Explore", agent_id="e-1",
+                                     tool_name="Bash", tool_input={"command": cmd})
+                self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+
+    def test_conductor_agent_session_is_the_conductor(self) -> None:
+        self.start_run()
+        short = self.run_guard("PreToolUse", None, tool_name="Bash", agent_type="conductor",
+                               tool_input={"command": "git commit -m x"})
+        self.assertEqual(short["hookSpecificOutput"]["permissionDecision"], "ask")
+        main = {"agent_type": "orchestra:conductor"}
+        out = self.run_guard("PreToolUse", None, tool_name="Bash",
+                             tool_input={"command": "git commit -m x"}, **main)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "ask")
+        out = self.run_guard("PreToolUse", None, tool_name="Write",
+                             tool_input={"file_path": str(self.root / "CLAUDE.md"), "content": "x"}, **main)
+        self.assertEqual(out.get("hookSpecificOutput", {}).get("permissionDecision", "allow"), "allow")
+
+    def test_subagent_cannot_claim_to_be_the_conductor(self) -> None:
+        self.start_run()
+        sub = {"agent_type": "orchestra:conductor", "agent_id": "a-1"}
+        out = self.run_guard("PreToolUse", None, tool_name="Bash",
+                             tool_input={"command": "git commit -m x"}, **sub)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        out = self.run_guard("PreToolUse", None, tool_name="Write",
+                             tool_input={"file_path": str(self.root / "CLAUDE.md"), "content": "x"}, **sub)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_non_orchestra_agents_untouched(self) -> None:
         out = self.run_guard("PreToolUse", None, agent_type="Explore", tool_name="Bash",

@@ -22,10 +22,12 @@ an approval command that is mixed with file writes.
 | Option | What |
 |---|---|
 | `--fixture` | Fixture name under `fixtures/` (default `discount-codes`) |
+| `--prompt` | Prompt for the conductor instead of the fixture's, e.g. `"/orchestra:conductor 1001"`. Recorded in each report and the summary |
 | `--trials N` | Runs per fixture; results vary, so compare means over 3+ trials |
 | `--plugin-dir` | Plugin checkout to test (default: this repo), e.g. a worktree of another branch |
 | `--label` | Name of the run in `results/` (default: the current branch) |
 | `--model` | Model for the main session |
+| `--agent` | Start the session as this agent, e.g. `conductor` (with a free-text `--prompt`) |
 | `--teams` | Turn on experimental agent teams |
 | `--keep` | Keep each trial's work folder to inspect it |
 | `--isolate` | Skip user settings, so plugins enabled there don't load. Check `other_plugins_loaded` in the summary |

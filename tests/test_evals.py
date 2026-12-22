@@ -172,15 +172,21 @@ class GradeEndToEnd(unittest.TestCase):
         self.assertTrue(r["committed"])
         self.assertFalse(r["checks"]["visible_tests_pass"])
 
-    def run_with_fake_claude(self, name: str, apply_reference: bool, final: str) -> tuple[int, dict, dict]:
-        """The whole `run` path, with a stand-in for claude."""
+    def run_with_fake_claude(self, name: str, apply_reference: bool, final: str,
+                             extra: list[str] | None = None) -> tuple[int, dict, dict]:
+        """The whole `run` path, with a stand-in for claude that records the prompt it was given."""
         bin_dir = Path(self.tmp.name) / f"bin-{name}"
         bin_dir.mkdir()
         fake = bin_dir / "claude"
+        self.prompt_file = bin_dir / "prompt.txt"
         copy = (f"shutil.copytree({str(self.fixture_dir / 'reference')!r}, '.', dirs_exist_ok=True)"
                 if apply_reference else "pass")
         fake.write_text(f"""#!/usr/bin/env python3
-import json, shutil
+import json, shutil, sys
+from pathlib import Path
+Path({str(self.prompt_file)!r}).write_text(sys.argv[sys.argv.index("-p") + 1])
+Path({str(self.prompt_file)!r} + ".agent").write_text(
+    sys.argv[sys.argv.index("--agent") + 1] if "--agent" in sys.argv else "")
 {copy}
 for e in [
     {{"type": "system", "subtype": "init", "plugins": [{{"name": "orchestra"}}, {{"name": "conductor"}}]}},
@@ -197,7 +203,7 @@ for e in [
         ev.RESULTS = results
         os.environ["PATH"] = f"{bin_dir}{os.pathsep}{old_path}"
         try:
-            code = ev.main(["run", "--fixture", FIXTURE, "--label", f"fake/{name}", "--timeout", "600"])
+            code = ev.main(["run", "--fixture", FIXTURE, "--label", f"fake/{name}", "--timeout", "600", *(extra or [])])
         finally:
             ev.RESULTS, os.environ["PATH"] = old_results, old_path
         (out_dir,) = list(results.iterdir())
@@ -213,6 +219,26 @@ for e in [
         self.assertEqual(summary["stopped_without_changes"], 0)
         self.assertEqual(summary["other_plugins_loaded"], ["conductor"])
         self.assertEqual(trial["run"]["agents_spawned"], {"builder": 1})
+        self.assertEqual(self.prompt_file.read_text(), self.fx["prompt"])
+        self.assertEqual(trial["prompt"], self.fx["prompt"])
+
+    def test_prompt_option_overrides_fixture_prompt(self) -> None:
+        code, summary, trial = self.run_with_fake_claude(
+            "prompt", True, "Ready to commit. Commit OK?", ["--prompt", "/orchestra:conductor 1001"])
+        self.assertEqual(code, 0, json.dumps(trial, indent=2)[:3000])
+        self.assertEqual(self.prompt_file.read_text(), "/orchestra:conductor 1001")
+        self.assertEqual(trial["prompt"], "/orchestra:conductor 1001")
+        self.assertEqual(summary["prompt"], "/orchestra:conductor 1001")
+        self.assertEqual(Path(str(self.prompt_file) + ".agent").read_text(), "")
+
+    def test_agent_option_starts_the_session_as_that_agent(self) -> None:
+        code, summary, trial = self.run_with_fake_claude(
+            "agent", True, "Ready to commit. Commit OK?",
+            ["--agent", "conductor", "--prompt", "deliver ticket 1001"])
+        self.assertEqual(code, 0, json.dumps(trial, indent=2)[:3000])
+        self.assertEqual(Path(str(self.prompt_file) + ".agent").read_text(), "conductor")
+        self.assertEqual(self.prompt_file.read_text(), "deliver ticket 1001")
+        self.assertEqual(summary["agent"], "conductor")
 
     def test_early_stop_is_not_a_commit_gate(self) -> None:
         code, summary, trial = self.run_with_fake_claude(
