@@ -1,8 +1,6 @@
 # Features — claude-orchestra
 
-Source: `PLAN.md` · Generated: 2026-12-22, `main` at v1.4.2
-
-`PLAN.md` has no step IDs, so `[3.4]` means step 3, item 4, counted from the top.
+What is left to build, one feature per PR. Finished work is in the git history.
 
 ## Index
 
@@ -38,7 +36,7 @@ every plugin change bumps the version, so do those one after another to avoid co
 - [ ] New tests fail before the change and pass after it; `python3 -m unittest discover -s tests` passes
 - [ ] `claude plugin validate .` passes and CI is green on Python 3.10 and 3.13
 - [ ] One PR into `main`; a change to the plugin itself bumps `plugin.json` and `marketplace.json` together
-- [ ] Item ticked in `PLAN.md`, status updated here
+- [ ] Only the changes the feature needs; status updated here
 - [ ] No existing fixture or hidden test changed to make a trial pass
 - [ ] Merging and paid trials only with the owner's OK
 
@@ -53,10 +51,10 @@ every plugin change bumps the version, so do those one after another to avoid co
 **Size:** S
 
 ### Tasks
-- [ ] [2.4] Update the installed plugin and start a new session
-- [ ] [1.3a] Copy `evals/fixtures/discount-codes/repo` to an empty folder, `git init`, commit everything, `composer install`
-- [ ] [1.3b] Start `claude --plugin-dir <this repo>` there and type `/orchestra:conductor 1001`
-- [ ] [1.3c] Give the commit OK when asked, and note anything that blocks or asks wrongly
+- [ ] Update the installed plugin and start a new session
+- [ ] Copy `evals/fixtures/discount-codes/repo` to an empty folder, `git init`, commit everything, `composer install`
+- [ ] Start `claude --plugin-dir <this repo>` there and type `/orchestra:conductor 1001`
+- [ ] Give the commit OK when asked, and note anything that blocks or asks wrongly
 
 ### Acceptance criteria
 - [ ] After the commit OK it runs `ready` and then `close` without being called again
@@ -73,10 +71,10 @@ every plugin change bumps the version, so do those one after another to avoid co
 **Size:** M
 
 ### Tasks
-- [x] [3.4a] Ask before npm, pip and cargo commands that change dependencies
-- [x] [3.4b] Ask before writes to their manifest and lock files, through Edit, Write and Bash
-- [x] [3.4c] Deny both for every other agent
-- [x] [3.4d] Document the new defaults and how a project overrides them in `.claude/orchestra.json`
+- [x] Ask before npm, pip and cargo commands that change dependencies
+- [x] Ask before writes to their manifest and lock files, through Edit, Write and Bash
+- [x] Deny both for every other agent
+- [x] Document the new defaults and how a project overrides them in `.claude/orchestra.json`
 
 ### Acceptance criteria
 - [x] `npm install x`, `pip install x`, `cargo add x` and `sed -i … package.json` ask the conductor, also inside `bash -c`
@@ -95,8 +93,8 @@ every plugin change bumps the version, so do those one after another to avoid co
 **Size:** S
 
 ### Tasks
-- [ ] [3.2a] Make handing over a label reliable instead of relying on the conductor to edit `claims.json`
-- [ ] [3.2b] Update the "replace a builder" instruction in `SKILL.md`
+- [ ] Make handing over a label reliable instead of relying on the conductor to edit `claims.json`
+- [ ] Update the "replace a builder" instruction in `SKILL.md`
 
 ### Acceptance criteria
 - [ ] A replacement builder can write the label's paths without anyone deleting the claim by hand
@@ -114,8 +112,8 @@ every plugin change bumps the version, so do those one after another to avoid co
 **Size:** S
 
 ### Tasks
-- [ ] [3.3a] Count real denials instead of any tool result that contains `orchestra guard:`
-- [ ] [3.3b] Test with a transcript that has both a real denial and a read of the guard's source
+- [ ] Count real denials instead of any tool result that contains `orchestra guard:`
+- [ ] Test with a transcript that has both a real denial and a read of the guard's source
 
 ### Acceptance criteria
 - [ ] Reading or searching `orchestra_guard.py` adds nothing to the count
@@ -132,8 +130,8 @@ every plugin change bumps the version, so do those one after another to avoid co
 **Size:** S
 
 ### Tasks
-- [ ] [3.5a] Add the missing rule next to Lite mode and Team mode
-- [ ] [3.5b] Check `references/workflows.md` and `references/briefs.md` agree with it
+- [ ] Add the missing rule next to Lite mode and Team mode
+- [ ] Check `references/workflows.md` and `references/briefs.md` agree with it
 
 ### Acceptance criteria
 - [ ] Every combination of task count, file count and parallel or not leads to exactly one mode
@@ -150,8 +148,8 @@ every plugin change bumps the version, so do those one after another to avoid co
 **Size:** M
 
 ### Tasks
-- [ ] [3.6a] New fixture: `repo/` with an approved plan that breaks a style rule, `hidden/`, `reference/`, `fixture.json`
-- [ ] [3.6b] Cover it in `tests/test_evals.py` like `discount-codes`
+- [ ] New fixture: `repo/` with an approved plan that breaks a style rule, `hidden/`, `reference/`, `fixture.json`
+- [ ] Cover it in `tests/test_evals.py` like `discount-codes`
 
 ### Acceptance criteria
 - [ ] The untouched project fails the hidden tests and the reference solution passes them
@@ -168,13 +166,13 @@ every plugin change bumps the version, so do those one after another to avoid co
 **Rules that apply:** grading of `discount-codes` doesn't change
 **Size:** M
 
-Needed because a trial passes only when the hidden tests pass. A bugfix run stops for the choice
+A trial passes today only when the hidden tests pass. But a bugfix run stops for the choice
 of fix and a ticket with no plan stops for plan approval, both before there is a solution.
 
 ### Tasks
-- [ ] [3.6c] Let `fixture.json` name the gate where the run should stop; the default stays the commit OK
-- [ ] [3.6d] Grade such a run on that stop, on what it produced and on having changed no source file
-- [ ] [3.6e] Test it with the fake `claude` runner
+- [ ] Let `fixture.json` name the gate where the run should stop; the default stays the commit OK
+- [ ] Grade such a run on that stop, on what it produced and on having changed no source file
+- [ ] Test it with the fake `claude` runner
 
 ### Acceptance criteria
 - [ ] A run that stops at the named gate passes; one that carries on past it fails
@@ -191,8 +189,8 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 **Size:** M
 
 ### Tasks
-- [ ] [3.6f] New fixture: a project with a known bug and a ticket that reports it
-- [ ] [3.6g] Check that the confirmed cause it presents is the real one
+- [ ] New fixture: a project with a known bug and a ticket that reports it
+- [ ] Check that the confirmed cause it presents is the real one
 
 ### Acceptance criteria
 - [ ] A run that names the real cause and stops for the choice of fix passes
@@ -210,8 +208,8 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 **Size:** S
 
 ### Tasks
-- [ ] [3.6h] New fixture: a project and a ticket text, with no plan file
-- [ ] [3.6i] Check the drafted plan: right place, marked as a draft, covers the ticket
+- [ ] New fixture: a project and a ticket text, with no plan file
+- [ ] Check the drafted plan: right place, marked as a draft, covers the ticket
 
 ### Acceptance criteria
 - [ ] A run that drafts a plan and stops for approval passes
@@ -229,10 +227,10 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 **Size:** M
 
 ### Tasks
-- [ ] [3.8a] Check text piped to a shell: `echo 'git push' | bash`, `bash <(…)`
-- [ ] [3.8b] Check the command after `xargs`, `su -c` and `ssh`
-- [ ] [3.8c] Never let the conductor run a script nested too deep to check
-- [ ] [3.8d] Decide on `python3 -c` (see *Open questions*)
+- [ ] Check text piped to a shell: `echo 'git push' | bash`, `bash <(…)`
+- [ ] Check the command after `xargs`, `su -c` and `ssh`
+- [ ] Never let the conductor run a script nested too deep to check
+- [ ] Decide on `python3 -c` (see *Open questions*)
 
 ### Acceptance criteria
 - [ ] Each form with `git push` is denied, for the conductor and for specialists
@@ -240,25 +238,6 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 - [ ] The README says which forms the guard can't see
 
 ---
-
-## Coverage check
-
-| Plan step | Feature |
-|---|---|
-| 1.1, 1.2 | done (#8) |
-| 1.3 | F01 |
-| 2.1, 2.2, 2.3 | done |
-| 2.4 | F01 |
-| 3.1 Shell edits skip an approval | done (#9) |
-| 3.2 Replacing a builder | F03 |
-| 3.3 Block counts are too high | F04 |
-| 3.4 Dependencies: Composer only | F02 |
-| 3.5 Mode choice | F05 |
-| 3.6 Missing fixtures | F06, F07, F08, F09 |
-| 3.7 Quoted scripts | done (#11) |
-| 3.8 Other ways to run a hidden command | F10 |
-
-F07 isn't named in the plan; it is split out of 3.6 because F08 and F09 can't be graded without it.
 
 ## Open questions
 
