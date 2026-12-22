@@ -93,8 +93,8 @@ folder from git locally).
 | Only the conductor stages and commits, only on your OK | denied for specialists; `git add`/`git commit` by the conductor **asks you** |
 | Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
 | Nobody edits a real `vendor/` directory | denied (a symlinked `vendor` is not a real one) |
-| Only the conductor writes sensitive files: `CLAUDE.md`, composer and migration files, `.claude/orchestra*`, `.claude/settings*.json`, `.git/` | denied for every other agent during a run, specialists always |
-| Migrations, composer changes, destructive suites stop for approval | **asks you**, also when a shell command (`sed -i`, `>`, `mv`, `rm`…) writes the file |
+| Only the conductor writes sensitive files: `CLAUDE.md`, dependency and migration files, `.claude/orchestra*`, `.claude/settings*.json`, `.git/` | denied for every other agent during a run, specialists always |
+| Migrations, dependency changes, destructive suites stop for approval | **asks you**, also when a shell command (`sed -i`, `>`, `mv`, `rm`…) writes the file |
 | A command that needs your approval runs on its own | denied if the same command also writes files: in `bypassPermissions` mode that can skip the approval |
 | Writes outside a role's scope | denied |
 | Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`) |
@@ -102,6 +102,13 @@ folder from git locally).
 
 **Quoted scripts.** The guard also checks the script in `bash -c '…'`, `bash <<< '…'` and `eval '…'`,
 with the same rules as a command typed directly.
+
+**Dependencies.** Composer, npm, pnpm, yarn, bun, pip, uv, poetry and cargo are covered: the commands
+that add, update or remove packages, and their manifest and lock files. Installing exactly what is
+locked (`npm ci`, `pnpm install --frozen-lockfile`, `poetry install`) and dry runs don't ask;
+`pip install -r` does, because requirements are often not pinned. (`composer install` always asks.)
+Manifests such as `package.json` and `pyproject.toml` ask whatever the change, also for scripts or
+tool settings.
 
 **When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
 Conductor rules, and rules for other subagents, apply only while
@@ -134,7 +141,8 @@ Files under `tests/` and `docs/` are not treated as migrations.
   "scopes": { "test-author": ["tests/**", "server/tests/**"], "builder": [] },
   "extra_test_patterns": ["^\\./bin/run-at\\b"],
   "extra_migration_paths": ["server/app/db/migrations/**"],
-  "extra_approval_paths": ["package.json"],
+  "extra_approval_paths": ["go.mod", "go.sum"],
+  "extra_dependency_commands": ["^go\\s+(get|mod\\s+tidy)\\b"],
   "extra_conductor_only_paths": [".env"],
   "extra_destructive_patterns": ["\\bmake\\s+reset-db\\b"],
   "migration_commands": ["\\balembic\\s+upgrade\\b"],

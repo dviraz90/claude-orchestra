@@ -1,6 +1,6 @@
 # Plan: finish the single command
 
-Status on 2026-12-22, `main` at v1.4.1. Work through the steps in order and tick them off.
+Status on 2026-12-22, `main` at v1.4.2. Work through the steps in order and tick them off.
 
 ## Where things stand
 
@@ -12,6 +12,7 @@ Status on 2026-12-22, `main` at v1.4.1. Work through the steps in order and tick
 | [#8](https://github.com/dviraz90/claude-orchestra/pull/8) | `claude --agent conductor` starts a session as the conductor (v1.4.0) | merged into `main` |
 | [#9](https://github.com/dviraz90/claude-orchestra/pull/9) | Shell edits to composer and migration files ask (v1.4.1) | merged into `main` |
 | [#10](https://github.com/dviraz90/claude-orchestra/pull/10) | MIT licence | merged into `main` |
+| [#11](https://github.com/dviraz90/claude-orchestra/pull/11) | Quoted scripts such as `bash -c` are checked (v1.4.2) | merged into `main` |
 
 Tested: dry runs of 8 ticket states, and 3 trials up to the commit approval.
 **Not tested:** a real ticket past the commit, through `ready` and `close`.
@@ -69,7 +70,8 @@ python3 -m unittest discover -s tests
       conductor sometimes forgets.
 - [ ] **Block counts are too high.** The harness also counts the conductor reading the guard's
       source as a guard denial (7 reported, 2 real, in the last 3 trials).
-- [ ] **Dependencies: Composer only.** npm, pip and cargo changes don't ask for approval.
+- [x] **Dependencies: Composer only.** npm, pip and cargo changes didn't ask for approval.
+      Fixed in v1.5.0, also for pnpm, yarn, bun, uv and poetry.
 - [ ] **Mode choice.** No rule covers a plan with more than 3 tasks whose batches can't run in
       parallel.
 - [ ] **Missing fixtures.** None covers a plan that breaks a style rule in `CLAUDE.md`, a bugfix,

@@ -9,7 +9,7 @@ Source: `PLAN.md` · Generated: 2026-12-22, `main` at v1.4.2
 | ID | Feature | Depends on | Size | Status |
 |---|---|---|---|---|
 | F01 | Live check of the whole ticket (owner) | — | S | todo |
-| F02 | Approval for npm, pip and cargo changes | — | M | todo |
+| F02 | Approval for npm, pip and cargo changes | — | M | done |
 | F03 | Replacing a builder without manual cleanup | — | S | todo |
 | F04 | Accurate guard-denial counts in the evals | — | S | todo |
 | F05 | Mode rule for longer plans that run in sequence | — | S | todo |
@@ -73,16 +73,16 @@ every plugin change bumps the version, so do those one after another to avoid co
 **Size:** M
 
 ### Tasks
-- [ ] [3.4a] Ask before npm, pip and cargo commands that change dependencies
-- [ ] [3.4b] Ask before writes to their manifest and lock files, through Edit, Write and Bash
-- [ ] [3.4c] Deny both for every other agent
-- [ ] [3.4d] Document the new defaults and how a project overrides them in `.claude/orchestra.json`
+- [x] [3.4a] Ask before npm, pip and cargo commands that change dependencies
+- [x] [3.4b] Ask before writes to their manifest and lock files, through Edit, Write and Bash
+- [x] [3.4c] Deny both for every other agent
+- [x] [3.4d] Document the new defaults and how a project overrides them in `.claude/orchestra.json`
 
 ### Acceptance criteria
-- [ ] `npm install x`, `pip install x`, `cargo add x` and `sed -i … package.json` ask the conductor, also inside `bash -c`
-- [ ] The same commands and writes are denied for a builder, even when an owner line matches
-- [ ] Reading commands (`npm ls`, `pip list`, `cargo tree`) and test commands (`npm test`, `cargo test`) don't ask
-- [ ] Existing `approval_paths` and `composer_commands` settings keep working
+- [x] `npm install x`, `pip install x`, `cargo add x` and `sed -i … package.json` ask the conductor, also inside `bash -c`
+- [x] The same commands and writes are denied for a builder, even when an owner line matches
+- [x] Reading commands (`npm ls`, `pip list`, `cargo tree`) and test commands (`npm test`, `cargo test`) don't ask
+- [x] Existing `approval_paths` and `composer_commands` settings keep working
 
 ---
 
@@ -262,8 +262,7 @@ F07 isn't named in the plan; it is split out of 3.6 because F08 and F09 can't be
 
 ## Open questions
 
-1. **F02:** should an install that only restores what is locked (`npm ci`, `pip install -r requirements.txt`)
-   ask? Suggested: `npm ci` doesn't; `pip install -r` does, as requirements are often not pinned.
-2. **F02:** the plan names npm, pip and cargo. Include pnpm, yarn, bun, uv and poetry? Suggested: yes, same patterns.
+1. **F02 (decided):** `npm ci` and other installs of what is locked don't ask; `pip install -r` does.
+2. **F02 (decided):** pnpm, yarn, bun, uv and poetry are covered too.
 3. **F05:** which mode? Suggested: one builder at a time in plan order, with tester and reviewer as in team mode.
 4. **F10:** `python3 -c` can't be checked reliably. Suggested: say so in the README and leave it.

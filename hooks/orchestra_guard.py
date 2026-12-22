@@ -8,7 +8,7 @@ Enforces the conductor operation schema:
 - Only `tester` and the conductor run tests, one at a time (lock file).
 - Nobody edits a real `vendor/` directory.
 - Only the conductor edits `CLAUDE.md`.
-- Migrations, composer changes and destructive suites stop for approval (asks).
+- Migrations, dependency changes and destructive suites stop for approval (asks).
 - Every write outside a role's scope is denied.
 - Each builder writes only its own owner label's paths: the first builder to
   write a label's path claims that label; other builders are then denied.
@@ -82,8 +82,16 @@ DEFAULT_MIGRATION_PATHS = [
     "**/migrations/**", "**/alembic/versions/**", "database/migrations/**",
     "db/migrate/**",
 ]
-DEFAULT_APPROVAL_PATHS = ["composer.json", "composer.lock", "**/composer.json", "**/composer.lock"]
-# Run control and settings: only the conductor writes them (CLAUDE.md, composer and
+DEPENDENCY_FILES = [
+    "composer.json", "composer.lock",
+    "package.json", "package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "pnpm-workspace.yaml",
+    "yarn.lock", "bun.lock", "bun.lockb",
+    "requirements*.txt", "requirements/*.txt", "pyproject.toml", "setup.py", "Pipfile", "Pipfile.lock",
+    "poetry.lock", "uv.lock",
+    "Cargo.toml", "Cargo.lock",
+]
+DEFAULT_APPROVAL_PATHS = DEPENDENCY_FILES + ["**/" + f for f in DEPENDENCY_FILES]
+# Run control and settings: only the conductor writes them (CLAUDE.md, dependency and
 # migration files are conductor-only too, see conductor_only()).
 DEFAULT_CONDUCTOR_ONLY_PATHS = [
     ".claude/orchestra-owners", ".claude/orchestra/**", ".claude/orchestra.json",
@@ -92,6 +100,27 @@ DEFAULT_CONDUCTOR_ONLY_PATHS = [
 DEFAULT_COMPOSER_COMMANDS = [
     r"^composer\s+(require|update|upgrade|remove|install|bump|config|dump-autoload\s+--)\b",
 ]
+# Options before the subcommand, with or without a value: npm --prefix app install
+_OPTS = r"\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*?"
+DEFAULT_DEPENDENCY_COMMANDS = [
+    r"^npm" + _OPTS + r"(install|i|in|add|install-test|it|uninstall|un|unlink|remove|rm|r|update|up|upgrade|"
+    r"dedupe|link|ln|shrinkwrap|audit\s+fix|pkg\s+(set|delete))(\s|$)",
+    r"^(pnpm|bun)" + _OPTS + r"(add|install|i|remove|rm|uninstall|un|update|up|upgrade|dedupe|link|unlink|import)(\s|$)",
+    r"^yarn(\s+-\S+)*$",  # bare "yarn" installs
+    r"^yarn" + _OPTS + r"(workspace\s+\S+\s+)?(add|install|remove|up|upgrade|upgrade-interactive|dedupe|link|unlink)(\s|$)",
+    r"^(\S*/)?(python[0-9.]*\s+-m\s+)?pip[0-9.]*" + _OPTS + r"(install|uninstall)(\s|$)",
+    r"^uv" + _OPTS + r"(add|remove|sync|lock|pip\s+(install|uninstall|sync))(\s|$)",
+    r"^poetry" + _OPTS + r"(add|remove|update|lock)(\s|$)",
+    r"^cargo(\s+\+\S+)?" + _OPTS + r"(add|remove|rm|update|install|uninstall|generate-lockfile)(\s|$)",
+]
+# Of those, the ones that change no manifest or lock file: dry runs, and installing what is locked.
+LOCKED_INSTALL = [re.compile(p) for p in (
+    r"^(npm|bun|uv|poetry|cargo|(\S*/)?(python[0-9.]*\s+-m\s+)?pip[0-9.]*)\s(.*\s)?--dry-run(?!\s+false)(\s|$)",
+    r"^(pnpm|bun)(\s+-\S+)*\s+(install|i)(\s+-\S+)*\s+--frozen-lockfile(\s+-\S+)*$",
+    r"^yarn(\s+install)?(\s+-\S+)*\s+--(frozen-lockfile|immutable)(\s+-\S+)*$",
+    r"^yarn\s+(--version|-v|--help|-h)$",
+    r"^uv\s+(sync|lock)\s(.*\s)?--(frozen|locked|check)(\s|$)",
+)]
 DEFAULT_DESTRUCTIVE = [
     r"\bmigrate:(fresh|refresh|reset|rollback)\b", r"\bdb:(wipe|drop|reset|seed)\b",
     r"\balembic\s+downgrade\b", r"\bdropdb\b", r"\bdrop\s+(database|schema|table)\b",
@@ -285,7 +314,7 @@ def conductor_only(rel: str, cfg: dict[str, Any]) -> str | None:
     if hit(cfg_list(cfg, "conductor_only_paths", DEFAULT_CONDUCTOR_ONLY_PATHS)):
         return "run control and settings files"
     if hit(cfg_list(cfg, "approval_paths", DEFAULT_APPROVAL_PATHS)):
-        return "composer and dependency files"
+        return "dependency files"
     if hit(cfg_list(cfg, "migration_paths", DEFAULT_MIGRATION_PATHS)) and not hit(NOT_MIGRATIONS):
         return "migration files"
     return None
@@ -408,7 +437,7 @@ def check_path_write(role: str | None, root: Path, rel: str | None, cfg: dict[st
             if claim[0] == "deny":
                 return claim
     if matches(rel, cfg_list(cfg, "approval_paths", DEFAULT_APPROVAL_PATHS)):
-        return "ask", f"orchestra guard: composer/dependency change ({rel}) needs the user's approval."
+        return "ask", f"orchestra guard: dependency change ({rel}) needs the user's approval."
     if (matches(rel, cfg_list(cfg, "migration_paths", DEFAULT_MIGRATION_PATHS))
             and not matches(rel, NOT_MIGRATIONS)):
         return "ask", f"orchestra guard: migration change ({rel}) needs the user's approval."
@@ -952,6 +981,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     test_res = [re.compile(p) for p in cfg_list(cfg, "test_patterns", DEFAULT_TEST_PATTERNS)]
     mig_res = [re.compile(p, re.I) for p in cfg_list(cfg, "migration_commands", DEFAULT_MIGRATION_COMMANDS)]
     comp_res = [re.compile(p) for p in cfg_list(cfg, "composer_commands", DEFAULT_COMPOSER_COMMANDS)]
+    dep_res = [re.compile(p) for p in cfg_list(cfg, "dependency_commands", DEFAULT_DEPENDENCY_COMMANDS)]
     dest_res = [re.compile(p, re.I) for p in cfg_list(cfg, "destructive_patterns", DEFAULT_DESTRUCTIVE)]
 
     decisions: list[Decision] = []
@@ -1011,6 +1041,12 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 decisions.append(("deny", "orchestra guard: only the conductor changes composer files."))
             else:
                 decisions.append(("ask", "orchestra guard: composer changes need the user's approval."))
+        before_args = line.split(" -- ")[0]  # what follows is no option: npm install x -- --dry-run
+        if any(r.search(line) for r in dep_res) and not any(r.search(before_args) for r in LOCKED_INSTALL):
+            if role is not None:
+                decisions.append(("deny", "orchestra guard: only the conductor changes dependencies."))
+            else:
+                decisions.append(("ask", "orchestra guard: dependency changes need the user's approval."))
         if any(r.search(line) for r in dest_res):
             decisions.append(("ask", "orchestra guard: destructive command or suite needs the user's approval."))
 

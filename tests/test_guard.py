@@ -461,6 +461,62 @@ class GitRules(GuardCase):
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertEqual(self.bash(None, "composer require foo/bar"), "ask")
 
+    DEPENDENCY_COMMANDS = (
+        "npm install x", "npm i", "npm --prefix app install x", "npm uninstall x", "npm update", "npm audit fix",
+        "npm install x --frozen-lockfile", "npm install x -- --dry-run", "npm pkg set dependencies.x=1",
+        "pnpm add x", "pnpm -C app remove x", "pnpm install", "yarn", "yarn add x", "yarn workspace app add x",
+        "yarn --cwd app upgrade", "yarn add x --frozen-lockfile", "bun add x", "bun install",
+        "pip install x", "pip3 uninstall -y x", "pip install -r requirements.txt", "python3 -m pip install x",
+        ".venv/bin/pip install x", "uv add x", "uv add x --frozen", "uv lock", "uv sync", "uv pip install x",
+        "poetry add x", "poetry update", "poetry lock",
+        "cargo add x", "cargo rm x", "cargo update", "cargo +nightly add x", "cargo install x --locked",
+        "cd app && npm install x", "bash -c 'npm install x'", "npm install x 2>&1 | tail -5")
+    NOT_DEPENDENCY_COMMANDS = (
+        "npm ci", "npm ls", "npm view x", "npm outdated", "npm audit", "npm run build", "npm run install-hooks",
+        "npm install x --dry-run", "npm --version", "pnpm install --frozen-lockfile", "pnpm list", "yarn install --immutable",
+        "yarn --frozen-lockfile", "yarn build", "yarn --version", "bun run dev", "pip list", "pip show x", "pip freeze",
+        "python3 -m pip list", "uv sync --frozen", "uv lock --check", "uv run ruff check", "poetry install",
+        "poetry show", "cargo build", "cargo tree", "cargo update --dry-run", "echo npm install x")
+
+    def test_dependency_commands_ask_the_conductor(self) -> None:
+        self.assertEqual(self.bash(None, "npm install x"), "allow")  # no run, no rules
+        self.start_run()
+        for want, cmds in (("ask", self.DEPENDENCY_COMMANDS), ("allow", self.NOT_DEPENDENCY_COMMANDS)):
+            for cmd in cmds:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(self.bash(None, cmd), want)
+        for cmd in ("npm test", "yarn test", "cargo test"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash("tester", cmd), "allow")
+        self.assertEqual(self.bash(None, "npm install x && echo x > .claude/x"), "deny")  # not on its own
+
+    def test_dependency_commands_only_for_the_conductor(self) -> None:
+        self.start_run()
+        for cmd in ("npm install x", "pip install x", "cargo add x", "yarn"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash("builder", cmd), "deny")
+                self.assertEqual(self.bash("tester", cmd), "deny")
+                out = self.run_guard("PreToolUse", None, agent_type="Explore", agent_id="e-1",
+                                     tool_name="Bash", tool_input={"command": cmd})
+                self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.bash("builder", "npm run build"), "allow")
+
+    def test_dependency_files_ask_the_conductor(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").write_text("** builder-1\n")  # owns every path
+        self.start_run()
+        for rel in ("package.json", "app/package.json", "package-lock.json", "pnpm-lock.yaml", "yarn.lock",
+                    "bun.lock", "requirements.txt", "requirements-dev.txt", "requirements/base.txt",
+                    "pyproject.toml", "poetry.lock", "uv.lock", "Pipfile", "Cargo.toml", "crates/a/Cargo.toml",
+                    "Cargo.lock"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.write(None, rel), "ask")
+                self.assertEqual(self.bash(None, f"sed -i 's/a/b/' {rel}"), "ask")
+                self.assertEqual(self.write("builder", rel), "deny")
+                self.assertEqual(self.bash("builder", f"echo x > {rel}"), "deny")
+        for rel in ("src/package.py", "docs/requirements.md", "tsconfig.json"):
+            with self.subTest(rel=rel):
+                self.assertEqual(self.write(None, rel), "allow")
+
     def test_other_agents_do_not_change_git_state(self) -> None:
         self.start_run()
         for cmd in ("git config core.hooksPath x", "git reset --hard", "git stash", "git checkout main"):
@@ -552,6 +608,21 @@ class Config(GuardCase):
         self.assertEqual(self.write("test-author", "spec/a_spec.rb"), "allow")
         self.assertEqual(self.write("test-author", "tests/test_a.py"), "deny")
         self.assertEqual(self.bash("builder", "./run-at all"), "deny")
+
+
+    def test_dependency_overrides(self) -> None:
+        (self.root / ".claude" / "orchestra.json").write_text(json.dumps({
+            "approval_paths": ["composer.json"], "composer_commands": [r"^composer\s+require\b"],
+            "dependency_commands": [r"^npm\s+install\b"], "extra_dependency_commands": [r"^go\s+get\b"],
+        }))
+        self.start_run()
+        self.assertEqual(self.write(None, "composer.json"), "ask")
+        self.assertEqual(self.write(None, "package.json"), "allow")
+        self.assertEqual(self.bash(None, "composer require a/b"), "ask")
+        self.assertEqual(self.bash(None, "composer update"), "allow")
+        self.assertEqual(self.bash(None, "npm install x"), "ask")
+        self.assertEqual(self.bash(None, "go get x"), "ask")
+        self.assertEqual(self.bash(None, "pip install x"), "allow")
 
 
 class DecidingCheck(GuardCase):
