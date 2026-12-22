@@ -4,6 +4,10 @@
 user's word. Every specialist hands back a report that ends with a deciding
 check; the conductor re-runs it before the next step.
 
+Called with only a ticket, the conductor goes from one workflow to the next by
+itself; see *The whole ticket* in SKILL.md. Called with a workflow, it runs that
+one and ends.
+
 ## plan
 
 ```
