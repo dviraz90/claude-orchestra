@@ -1,6 +1,6 @@
 # Plan: finish the single command
 
-Status on 2026-12-22, `main` at v1.4.0. Work through the steps in order and tick them off.
+Status on 2026-12-22, `main` at v1.4.1. Work through the steps in order and tick them off.
 
 ## Where things stand
 
@@ -10,6 +10,8 @@ Status on 2026-12-22, `main` at v1.4.0. Work through the steps in order and tick
 | [#6](https://github.com/dviraz90/claude-orchestra/pull/6) | A command that needs approval runs on its own (v1.2.3) | merged into `main` |
 | [#7](https://github.com/dviraz90/claude-orchestra/pull/7) | `/orchestra:conductor <ticket>` runs the whole ticket (v1.3.0) | merged into `main` |
 | [#8](https://github.com/dviraz90/claude-orchestra/pull/8) | `claude --agent conductor` starts a session as the conductor (v1.4.0) | merged into `main` |
+| [#9](https://github.com/dviraz90/claude-orchestra/pull/9) | Shell edits to composer and migration files ask (v1.4.1) | merged into `main` |
+| [#10](https://github.com/dviraz90/claude-orchestra/pull/10) | MIT licence | merged into `main` |
 
 Tested: dry runs of 8 ticket states, and 3 trials up to the commit approval.
 **Not tested:** a real ticket past the commit, through `ready` and `close`.
@@ -72,5 +74,9 @@ python3 -m unittest discover -s tests
       parallel.
 - [ ] **Missing fixtures.** None covers a plan that breaks a style rule in `CLAUDE.md`, a bugfix,
       or a ticket with no plan yet.
-- [ ] **Quoted scripts.** The guard doesn't look inside `bash -c '…'`. No recorded run used it, so
-      this can wait.
+- [x] **Quoted scripts.** The guard didn't look inside `bash -c '…'`.
+      Fixed in v1.4.2: scripts in `bash -c`, `bash <<<` and `eval` follow the same rules as typed
+      commands, and so does a command continued on the next line with `\`.
+- [ ] **Other ways to run a hidden command.** Still not seen: `echo 'git push' | bash`,
+      `bash <(…)`, `xargs git push`, `su -c`, `ssh`, `python3 -c`, and scripts nested more than 5
+      deep when the conductor runs them.

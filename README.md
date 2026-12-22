@@ -100,6 +100,9 @@ folder from git locally).
 | Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`) |
 | Every report ends with a deciding check | SubagentStop sends the report back once if `Deciding check:` is missing |
 
+**Quoted scripts.** The guard also checks the script in `bash -c '…'`, `bash <<< '…'` and `eval '…'`,
+with the same rules as a command typed directly.
+
 **When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
 Conductor rules, and rules for other subagents, apply only while
 `.claude/orchestra/run.json` exists. The conductor creates that file when a run starts and
