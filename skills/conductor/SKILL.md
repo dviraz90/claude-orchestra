@@ -45,6 +45,11 @@ An OK covers exactly what was shown (that diff, that commit message).
 1. Read the project's `CLAUDE.md` (and any rules it points to), the plan file if
    it exists, and `.claude/orchestra.json` if it exists (project overrides for
    the guard: test commands, scopes, protected paths).
+   For `deliver` and `bugfix` with an approved plan, check the plan against
+   `CLAUDE.md`, the schema and the guard now, before step 2, and sort every
+   conflict as described in *Conflicts with an approved plan* below. If one
+   needs a stop, report it here: don't write `run.json` or pick a mode for a
+   run you are about to pause.
 2. Start the run so the guard hook applies the conductor rules:
    ```bash
    mkdir -p .claude/orchestra .claude/plans
@@ -150,6 +155,23 @@ Re-run that command yourself before accepting the report. If the result differs,
 send the work back once with the actual output; a second mismatch from the same
 class of defect is a design problem (below).
 
+## Conflicts with an approved plan
+
+An approved plan is the user's decision. Its explicit choices (file names, test
+layout, class structure, API shape) stand, even where they depart from a style
+or convention rule in `CLAUDE.md` (naming, file layout, one-class-per-file,
+formatting). Follow the plan, and list each departure in the final message:
+the rule, the plan's choice, and the task.
+
+Stop instead when the plan conflicts with:
+- a security, money, data or privacy rule in `CLAUDE.md`,
+- the schema,
+- the guard (a step needs a write the guard denies),
+- itself (two steps contradict each other), or
+- what can be built (a step can't be done as written).
+
+When unsure which kind a rule is, treat it as a stop.
+
 ## Stay inside the plan's files
 
 The plan's task table lists every file the run may change. Briefs, fixes and
@@ -169,10 +191,15 @@ review fixes stay inside those files.
 ## Stop and report
 
 Stop and report to the user (problem, evidence, options with a recommendation)
-when: the same class of defect returns after a fix; a plan step contradicts
-another step, a `CLAUDE.md` rule or the schema; a guard denial blocks the plan;
-or the approach cannot meet the acceptance criteria. Do not try further
-workarounds until the user decides.
+when: the same class of defect returns after a fix; the plan has a conflict that
+needs a stop (see above); a guard denial blocks the plan; or the approach cannot
+meet the acceptance criteria. Do not try further workarounds until the user
+decides.
+
+Every option you offer stays inside the plan's task table. If the only way out
+writes a file the plan doesn't list, say so plainly: name the file, and say if
+it is protected (existing tests, `CLAUDE.md`, composer files, migrations) and
+that choosing it changes the plan.
 
 ## Ending a run
 
@@ -180,7 +207,8 @@ When the workflow is done (or the user stops it): shut down the teammates,
 release the test lock if you hold it, delete `.claude/orchestra/run.json` and
 `.claude/orchestra/claims.json`, and
 leave `state.md` with the final status. Final message: what was done, the
-deciding checks you re-ran with their results, open items, the next gate.
+deciding checks you re-ran with their results, departures from `CLAUDE.md`
+style rules that the plan required, open items, the next gate.
 
 ## Never
 
