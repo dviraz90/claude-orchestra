@@ -94,7 +94,7 @@ folder from git locally).
 | Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
 | Nobody edits a real `vendor/` directory | denied (a symlinked `vendor` is not a real one) |
 | Only the conductor writes sensitive files: `CLAUDE.md`, composer and migration files, `.claude/orchestra*`, `.claude/settings*.json`, `.git/` | denied for every other agent during a run, specialists always |
-| Migrations, composer changes, destructive suites stop for approval | **asks you** |
+| Migrations, composer changes, destructive suites stop for approval | **asks you**, also when a shell command (`sed -i`, `>`, `mv`, `rm`…) writes the file |
 | A command that needs your approval runs on its own | denied if the same command also writes files: in `bypassPermissions` mode that can skip the approval |
 | Writes outside a role's scope | denied |
 | Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`) |

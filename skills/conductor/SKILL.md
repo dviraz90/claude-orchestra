@@ -205,7 +205,8 @@ apply to orchestra agents; conductor rules apply while
 - Only the conductor writes sensitive files: `CLAUDE.md`, composer and migration
   files, `.claude/orchestra*`, `.claude/settings*.json` and `.git/`. Every other
   agent is denied, even a builder whose owner line matches.
-- Migrations, composer changes and destructive suites stop for the user's approval.
+- Migrations, composer changes and destructive suites stop for the user's approval,
+  also when a shell command writes the file.
 - A command that needs approval runs on its own. Don't combine `git add`,
   `git commit`, migrations or composer changes with file writes (such as
   `state.md`) in one call; the hook denies it.

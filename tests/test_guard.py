@@ -130,6 +130,42 @@ class WriteScope(GuardCase):
         self.assertEqual(self.write(None, "server/alembic/versions/001_x.py"), "ask")
         self.assertEqual(self.write(None, "database/migrations/2026_x.php"), "ask")
 
+    def test_conductor_shell_writes_ask_like_write_does(self) -> None:
+        (self.root / "database" / "migrations").mkdir(parents=True)
+        mig = "database/migrations/2026_x.php"
+        asks = ["sed -i 's/a/b/' composer.json", "sed -Ei 's/a/b/' composer.json",
+                "sed --in-place=.bak 's/a/b/' composer.json", "sed -i --expression=s/a/b/ composer.json",
+                "perl -pi -e 's/a/b/' composer.json", "echo '{}' > composer.json",
+                "echo '{}' | tee composer.lock", "cd server && sed -i 's/a/b/' composer.json",
+                "f=composer.json; echo x > $f", heredoc(mig, "<?php"), f"rm {mig}",
+                f"mv {mig} old.php", "rm -rf database/migrations", "cp /tmp/composer.json .",
+                "cp /tmp/2026_x.php database/migrations", "cp /tmp/2026_x.php database/migrations/"]
+        for cmd in asks:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(None, cmd), "allow")  # no run, no rules
+        self.start_run()
+        for cmd in asks:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(None, cmd), "ask")
+        for cmd in ("cat composer.json", "sed -n 1,5p composer.json", "sed 's/a/b/' composer.json",
+                    "cp composer.json /tmp/backup.json", "mkdir -p database/migrations",
+                    "sed -i 's/a/b/' src/app/x.py", "echo x > tests/migrations/test_x.py"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(None, cmd), "allow")
+        # an approval is not mixed with other writes
+        for cmd in ("sed -i 's/a/b/' composer.json && echo x > .claude/x",
+                    "echo x | tee composer.json .claude/x"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(None, cmd), "deny")
+
+    def test_clustered_in_place_flags_are_writes(self) -> None:
+        for cmd in ("sed -Ei 's/a/b/' src/other.py", "perl -pi -e 's/a/b/' src/other.py"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash("builder", cmd), "deny")
+                self.assertEqual(self.bash("scout", cmd), "deny")
+        self.assertEqual(self.bash("builder", "perl -pi -e 's/a/b/' src/app/a.py"), "allow")
+        self.assertEqual(self.bash("scout", "perl -ne 'print if /x/' src/other.py"), "allow")
+
     SENSITIVE = ["CLAUDE.md", "composer.json", "database/migrations/2026_x.php",
                  ".claude/orchestra-owners", ".claude/orchestra/state.md", ".claude/orchestra.json",
                  ".claude/settings.json", ".claude/settings.local.json", ".git/config"]

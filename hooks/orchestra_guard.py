@@ -115,6 +115,8 @@ GIT_COMMIT = {"add", "stage", "commit"}
 WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "ionice", "command", "builtin", "exec"}
 WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown",
               "truncate", "dd", "install", "patch", "rsync", "unlink", "shred"}
+# The options that make these edit a file in place, alone or in a cluster (sed -Ei, perl -pi).
+IN_PLACE = {"sed": re.compile(r"-[nErsuz]*i|--in-place"), "perl": re.compile(r"-[pnlaw0-7]*i")}
 # Heredoc text given to one of these is only copied, never run.
 HEREDOC_COPIERS = {"cat", "tee", "git commit"}
 SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh", "parallel"}
@@ -827,10 +829,25 @@ def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
         if name in {"chmod", "chown"}:
             args = args[1:]
         targets += args
-    elif name in {"sed", "perl"} and any(a == "-i" or a.startswith("-i") or a == "--in-place"
-                                          for a in words[1:]):
-        targets += args[1:] if name == "sed" else args[1:]
+    elif name in IN_PLACE and any(IN_PLACE[name].match(a) for a in words[1:]):
+        # the first plain argument is the script, unless the script is part of an option
+        in_option = any(re.match(r"--(expression|file)=|-[ef].", a) for a in words[1:])
+        targets += args if in_option else args[1:]
     return targets
+
+
+def approval_for_write(root: Path, name: str, words: list[str], target: str, folder: Path,
+                       cfg: dict[str, Any]) -> Decision:
+    """Decision for a path the conductor's shell command writes: the same as for Edit and Write."""
+    if name == "mkdir":
+        return "allow", ""  # an empty folder changes nothing
+    path = folder / os.path.expanduser(target)
+    paths = [target]
+    if target.endswith("/") or path.is_dir():
+        paths.append(os.path.join(target, "_"))  # anything in it
+        if name in {"cp", "mv", "install", "ln", "rsync"}:
+            paths += [os.path.join(target, os.path.basename(w)) for w in words[1:-1] if not w.startswith("-")]
+    return combine([check_path_write(None, root, rel_path(root, p, folder), cfg, p) for p in paths])
 
 
 # ---------------------------------------------------------------- test lock
@@ -954,20 +971,32 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
             decisions.append(("ask", "orchestra guard: destructive command or suite needs the user's approval."))
 
         if targets:
-            if role is None or role == "other":
+            if role is None:
+                written = [(t, combine([approval_for_write(root, name, words, v, d, cfg)
+                                        for v in variables.expand(t) for d in dirs])) for t in targets]
+                decisions += [d for _, d in written]
+                rest = [t for t, d in written if d[0] != "ask"]
+                if len(rest) < len(written):
+                    # This write is what needs approval. Its other files (mv has two) only matter
+                    # if they can make Claude Code drop the question: see the end of this function.
+                    rest = [t for t in rest if re.search(r"(^|/)\.(?!\.?(/|$))", t)]
+                beside += [f"writes {t}" for t in rest]
+            elif role == "other":
                 beside.append(f"writes {targets[0]}")
         elif not any(d[0] == "ask" for d in decisions[earlier:]):
             harmless = git_sub(words) in BESIDE_ASK_GIT if name == "git" else name in BESIDE_ASK
             if not harmless or any(w.startswith("--output") for w in words):
                 beside.append(f"runs {name}")
 
-        if role is None or role == "other":
-            # conductor / non-orchestra: vendor for both, conductor-only files for others
+        if role is None:
+            continue
+        if role == "other":
+            # non-orchestra agents: no vendor, no conductor-only files
             for t, rel in ((t, rel_path(root, t, d)) for w in targets
                            for t in variables.expand(w) for d in dirs):
                 if rel is not None and is_real_vendor(root, rel):
                     decisions.append(("deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."))
-                elif rel is not None and role == "other" and (denied := deny_conductor_only(root, rel, cfg)):
+                elif rel is not None and (denied := deny_conductor_only(root, rel, cfg)):
                     decisions.append(denied)
             continue
 
