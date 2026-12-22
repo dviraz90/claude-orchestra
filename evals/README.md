@@ -27,6 +27,7 @@ an approval command that is mixed with file writes.
 | `--plugin-dir` | Plugin checkout to test (default: this repo), e.g. a worktree of another branch |
 | `--label` | Name of the run in `results/` (default: the current branch) |
 | `--model` | Model for the main session |
+| `--agent` | Start the session as this agent, e.g. `conductor` (with a free-text `--prompt`) |
 | `--teams` | Turn on experimental agent teams |
 | `--keep` | Keep each trial's work folder to inspect it |
 | `--isolate` | Skip user settings, so plugins enabled there don't load. Check `other_plugins_loaded` in the summary |

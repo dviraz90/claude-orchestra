@@ -7,7 +7,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-AGENTS = sorted((ROOT / "agents").glob("*.md"))
+CONDUCTOR = ROOT / "agents" / "conductor.md"  # the main-session agent, not a specialist
+AGENTS = sorted(p for p in (ROOT / "agents").glob("*.md") if p != CONDUCTOR)
 SHARED_HEADING = "## Rules for every orchestra specialist"
 
 import importlib.util
@@ -83,6 +84,17 @@ class Agents(unittest.TestCase):
             denied = {t.strip() for t in frontmatter(ROOT / "agents" / f"{role}.md")
                       .get("disallowedTools", "").split(",")}
             self.assertTrue({"Write", "Edit"} <= denied, f"{role} must disallow Write and Edit")
+
+    def test_conductor_agent(self) -> None:
+        fm = frontmatter(CONDUCTOR)
+        self.assertEqual(fm.get("name"), "conductor")
+        self.assertIn(fm.get("model"), {"opus", "sonnet", "haiku"})
+        self.assertNotIn("disallowedTools", fm, "the conductor needs Agent, Bash and git")
+        self.assertNotIn("conductor", guard.ROLES, "the conductor is not a specialist role")
+        body = CONDUCTOR.read_text()
+        self.assertIn("orchestra:conductor", body, "it must load the conductor skill")
+        self.assertIn("*Any request*", body)
+        self.assertIn("## Any request", (ROOT / "skills" / "conductor" / "SKILL.md").read_text())
 
     def test_shared_rules_identical(self) -> None:
         blocks = {}

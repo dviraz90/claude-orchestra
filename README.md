@@ -23,6 +23,32 @@ Without teams, the conductor uses ordinary subagents and passes the handovers al
 
 ## Use
 
+Start Claude as the conductor:
+
+```bash
+claude --agent conductor
+```
+
+Then type what you want, in your own words: a ticket (`1234`, `deliver 1234`), a bug
+("the cart total is wrong after a discount"), a feature, a question about the code, a review
+request. The conductor picks the workflow or specialist for it and says which before it starts.
+Work with no ticket runs under a label such as `bug-20261222-cart-total`, which you can use
+later to pick it up again.
+
+If you have your own agent called `conductor`, use `claude --agent orchestra:conductor`. To
+start as the conductor with plain `claude`, add `"agent": "orchestra:conductor"` to a project's
+`.claude/settings.json` (that project only) or to `~/.claude/settings.json` (every project).
+For a `claude --conductor` shortcut, add this to `~/.zshrc` or `~/.bashrc`:
+
+```bash
+claude() {
+  if [ "$1" = "--conductor" ]; then shift; command claude --agent orchestra:conductor "$@"
+  else command claude "$@"; fi
+}
+```
+
+In any session you can also run a ticket with the slash command:
+
 ```
 /orchestra:conductor 1234
 ```
@@ -51,7 +77,8 @@ folder from git locally).
 
 | Path | What |
 |---|---|
-| `skills/conductor/` | The conductor: modes, gates, roster, workflows, brief/report formats |
+| `skills/conductor/` | The conductor: modes, gates, roster, routing, workflows, brief/report formats |
+| `agents/conductor.md` | The conductor as the main session: `claude --agent conductor` |
 | `agents/*.md` | 11 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe |
 | `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStop) |
 | `tests/test_guard.py` | Tests for the guard: `python3 -m unittest discover -s tests` |
@@ -66,7 +93,7 @@ folder from git locally).
 | Only the conductor stages and commits, only on your OK | denied for specialists; `git add`/`git commit` by the conductor **asks you** |
 | Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
 | Nobody edits a real `vendor/` directory | denied (a symlinked `vendor` is not a real one) |
-| Only the conductor edits `CLAUDE.md` | denied for specialists |
+| Only the conductor writes sensitive files: `CLAUDE.md`, composer and migration files, `.claude/orchestra*`, `.claude/settings*.json`, `.git/` | denied for every other agent during a run, specialists always |
 | Migrations, composer changes, destructive suites stop for approval | **asks you** |
 | A command that needs your approval runs on its own | denied if the same command also writes files: in `bypassPermissions` mode that can skip the approval |
 | Writes outside a role's scope | denied |
@@ -87,12 +114,17 @@ line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` a
 It does not look inside a quoted script, such as `bash -c 'git push'`.
 The test lock is released when the command ends, whether it passes or fails
 (PostToolUse and PostToolUseFailure). Background test commands release it as soon as they start. When agent teams are on, a
-teammate is recognised by its `agent_type`. You can also name the role with the
+teammate is recognised by its `agent_type`. A session started with `--agent conductor` is the
+conductor; a subagent spawned as `orchestra:conductor` is not. You can also name the role with the
 `ORCHESTRA_ROLE` environment variable.
 
 ## Per-project overrides: `.claude/orchestra.json`
 
 Each list key replaces the default. An `extra_<key>` key adds to the default instead.
+
+Paths in `approval_paths`, `migration_paths` and `conductor_only_paths` are conductor-only:
+every other agent is denied, and the conductor asks you first for approval and migration paths.
+Files under `tests/` and `docs/` are not treated as migrations.
 
 ```json
 {
@@ -100,6 +132,7 @@ Each list key replaces the default. An `extra_<key>` key adds to the default ins
   "extra_test_patterns": ["^\\./bin/run-at\\b"],
   "extra_migration_paths": ["server/app/db/migrations/**"],
   "extra_approval_paths": ["package.json"],
+  "extra_conductor_only_paths": [".env"],
   "extra_destructive_patterns": ["\\bmake\\s+reset-db\\b"],
   "migration_commands": ["\\balembic\\s+upgrade\\b"],
   "composer_commands": ["^composer\\s+(require|update|remove)\\b"]

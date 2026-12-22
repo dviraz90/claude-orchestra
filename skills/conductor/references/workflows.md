@@ -141,7 +141,8 @@ auditor (status, then scope) → scribe (commit message) → [gate] commit OK
 3. **[gate] commit OK**, conductor commits.
 4. `scribe` drafts the Redmine summary (what changed, how it was tested,
    commits, follow-ups). The conductor hands it to the user to post; nobody
-   posts it.
+   posts it. Skip this step when the run is under a `bug-` or `task-` label:
+   there is no ticket to post to.
 5. End the run (delete `run.json`).
 
 ## feedback

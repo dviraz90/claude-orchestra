@@ -83,6 +83,12 @@ DEFAULT_MIGRATION_PATHS = [
     "db/migrate/**",
 ]
 DEFAULT_APPROVAL_PATHS = ["composer.json", "composer.lock", "**/composer.json", "**/composer.lock"]
+# Run control and settings: only the conductor writes them (CLAUDE.md, composer and
+# migration files are conductor-only too, see conductor_only()).
+DEFAULT_CONDUCTOR_ONLY_PATHS = [
+    ".claude/orchestra-owners", ".claude/orchestra/**", ".claude/orchestra.json",
+    ".claude/settings.json", ".claude/settings.local.json", ".git/**",
+]
 DEFAULT_COMPOSER_COMMANDS = [
     r"^composer\s+(require|update|upgrade|remove|install|bump|config|dump-autoload\s+--)\b",
 ]
@@ -137,6 +143,10 @@ def role_of(data: dict[str, Any]) -> str | None:
     raw = data.get("agent_type") or os.environ.get("ORCHESTRA_ROLE") or ""
     raw = str(raw)
     if not raw:
+        return None
+    # A session started with `--agent conductor` is the main session. A subagent always
+    # has an agent_id, so one spawned as orchestra:conductor stays "other".
+    if raw in ("orchestra:conductor", "conductor") and not data.get("agent_id"):
         return None
     if ":" in raw:
         prefix, name = raw.split(":", 1)
@@ -256,8 +266,43 @@ def is_real_vendor(root: Path, rel: str) -> bool:
     return False
 
 
-def is_claude_md(rel: str) -> bool:
-    return rel.split("/")[-1] in {"CLAUDE.md", "CLAUDE.local.md"}
+# Test and docs files about migrations are not migrations.
+NOT_MIGRATIONS = ["tests/**", "**/tests/**", "docs/**"]
+CASE_INSENSITIVE_FS = sys.platform in ("darwin", "win32")
+
+
+def conductor_only(rel: str, cfg: dict[str, Any]) -> str | None:
+    """What makes rel a file only the conductor may write, or None."""
+    def hit(globs: list[str]) -> bool:
+        if CASE_INSENSITIVE_FS:  # .GIT/config is .git/config on macOS and Windows
+            return matches(rel.casefold(), [g.casefold() for g in globs])
+        return matches(rel, globs)
+    if hit(["CLAUDE.md", "**/CLAUDE.md", "CLAUDE.local.md", "**/CLAUDE.local.md"]):
+        return "CLAUDE.md"
+    if hit(cfg_list(cfg, "conductor_only_paths", DEFAULT_CONDUCTOR_ONLY_PATHS)):
+        return "run control and settings files"
+    if hit(cfg_list(cfg, "approval_paths", DEFAULT_APPROVAL_PATHS)):
+        return "composer and dependency files"
+    if hit(cfg_list(cfg, "migration_paths", DEFAULT_MIGRATION_PATHS)) and not hit(NOT_MIGRATIONS):
+        return "migration files"
+    return None
+
+
+def deny_conductor_only(root: Path, rel: str, cfg: dict[str, Any]) -> Decision | None:
+    """Deny a write to a conductor-only file, by its path or where a symlink leads."""
+    paths = [rel]
+    try:
+        real = (root / rel).resolve().relative_to(root.resolve()).as_posix()
+        if real != rel:
+            paths.append(real)
+    except (ValueError, OSError):
+        pass
+    for p in paths:
+        why = conductor_only(p, cfg)
+        if why is not None:
+            return "deny", (f"orchestra guard: only the conductor writes {why} ({p}). "
+                            "Report it to the conductor as blocked.")
+    return None
 
 
 def run_active(root: Path) -> bool:
@@ -345,8 +390,8 @@ def check_path_write(role: str | None, root: Path, rel: str | None, cfg: dict[st
         return "deny", f"orchestra guard: {who} may not write outside the project ({shown})."
     if is_real_vendor(root, rel):
         return "deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."
-    if role is not None and is_claude_md(rel):
-        return "deny", f"orchestra guard: only the conductor edits CLAUDE.md ({rel})."
+    if role is not None and (denied := deny_conductor_only(root, rel, cfg)):
+        return denied
     if role is not None:
         if role in READ_ONLY:
             return "deny", f"orchestra guard: {role} is read-only and may write nothing ({rel})."
@@ -361,7 +406,8 @@ def check_path_write(role: str | None, root: Path, rel: str | None, cfg: dict[st
                 return claim
     if matches(rel, cfg_list(cfg, "approval_paths", DEFAULT_APPROVAL_PATHS)):
         return "ask", f"orchestra guard: composer/dependency change ({rel}) needs the user's approval."
-    if matches(rel, cfg_list(cfg, "migration_paths", DEFAULT_MIGRATION_PATHS)):
+    if (matches(rel, cfg_list(cfg, "migration_paths", DEFAULT_MIGRATION_PATHS))
+            and not matches(rel, NOT_MIGRATIONS)):
         return "ask", f"orchestra guard: migration change ({rel}) needs the user's approval."
     return "allow", ""
 
@@ -879,7 +925,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 decisions.append(("deny", f"orchestra guard: no agent runs git {sub}; the user does that."))
             elif role == "other" and sub in GIT_COMMIT:
                 decisions.append(("deny", f"orchestra guard: only the conductor stages and commits (git {sub})."))
-            elif role is not None and role != "other" and sub in GIT_MUTATING:
+            elif role is not None and sub in GIT_MUTATING:
                 decisions.append(("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
             elif role is None and sub in GIT_COMMIT:
                 decisions.append(("ask", f"orchestra guard: git {sub} needs the user's commit OK."))
@@ -900,7 +946,10 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
             else:
                 decisions.append(("ask", "orchestra guard: running a migration needs the user's approval."))
         if any(r.search(line) for r in comp_res):
-            decisions.append(("ask", "orchestra guard: composer changes need the user's approval."))
+            if role is not None:
+                decisions.append(("deny", "orchestra guard: only the conductor changes composer files."))
+            else:
+                decisions.append(("ask", "orchestra guard: composer changes need the user's approval."))
         if any(r.search(line) for r in dest_res):
             decisions.append(("ask", "orchestra guard: destructive command or suite needs the user's approval."))
 
@@ -913,11 +962,13 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 beside.append(f"runs {name}")
 
         if role is None or role == "other":
-            # conductor / non-orchestra: only vendor and CLAUDE.md-free rules below
+            # conductor / non-orchestra: vendor for both, conductor-only files for others
             for t, rel in ((t, rel_path(root, t, d)) for w in targets
                            for t in variables.expand(w) for d in dirs):
                 if rel is not None and is_real_vendor(root, rel):
                     decisions.append(("deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."))
+                elif rel is not None and role == "other" and (denied := deny_conductor_only(root, rel, cfg)):
+                    decisions.append(denied)
             continue
 
         # read-only roles: no writing commands at all, SELECT-only SQL
@@ -986,6 +1037,8 @@ def pre_tool_use(data: dict[str, Any]) -> Decision:
             rel = rel_path(root, path, cwd)
             if rel is not None and is_real_vendor(root, rel):
                 return "deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."
+            if rel is not None and (denied := deny_conductor_only(root, rel, cfg)):
+                return denied
             return "allow", ""
         return check_path_write(role, root, rel_path(root, path, cwd), cfg, path, holder_id(data))
     return "allow", ""

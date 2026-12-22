@@ -24,8 +24,32 @@ of a run.
   If it is missing, use *The whole ticket* below. If the request itself names a
   step ("just check ticket 1234"), run only that step.
 - `ticket`: the ticket ID (e.g. a Redmine issue number). It names the plan file
-  `.claude/plans/feature_<ticket>.md`.
+  `.claude/plans/feature_<ticket>.md`. Work with no ticket runs under a label you
+  make up: `bug-<YYYYMMDD>-<slug>` for a bug, `task-<YYYYMMDD>-<slug>` otherwise,
+  with a slug of two or three words (`bug-20261222-cart-total`). Don't ask for an ID.
+  Say the label once so the user can pick the work up later with it.
 - `--lite` / `--team`: force a mode. Otherwise pick it in Step 0.
+
+## Any request
+
+When the session runs as the conductor agent (`claude --agent conductor`), the user
+types free text. For each prompt, take the first row that fits:
+
+| The prompt | Do |
+|---|---|
+| Brings review comments on a ticket | `feedback` for that ticket |
+| Names a ticket or label, with or without a step | run it: *The whole ticket*, or that one step |
+| Reports a bug, with no ticket | `bugfix` under a new `bug-` label |
+| Asks for a feature or change, with no ticket | *The whole ticket* under a new `task-` label: it starts with `plan` |
+| Asks where something lives or how it works | a `scout`; pass on its answer with file:line |
+| Asks to review a diff, branch or plan | a `reviewer` |
+| Asks for a commit message or a reply | a `scribe` |
+| Asks for the status of the work | an `auditor` |
+| Is a quick question or chat | answer it yourself, no run |
+| Is unclear | ask one question, then route |
+
+Questions and reviews don't start a run (no `run.json`). Say in one line what you
+picked before you start, so the user can redirect you.
 
 ## The whole ticket
 
@@ -127,6 +151,9 @@ An OK covers exactly what was shown (that diff, that commit message).
 
 ## Roster and write scope
 
+Never spawn `orchestra:conductor` as a subagent or teammate: there is one
+conductor, the main session.
+
 | Agent (`orchestra:<role>`) | Job | May write | Model |
 |---|---|---|---|
 | scout | Read-only code mapping, answers with file and line | nothing | sonnet |
@@ -153,7 +180,9 @@ server/app/modules/goals/api.py      builder-1   T3
 mobile/src/screens/Goals*.tsx        builder-2   T4
 ```
 
-Before writing it, check that no file matches two lines. Tell each builder its
+Never give a builder a sensitive file (composer, migrations, `CLAUDE.md`): the
+guard denies it whatever this file says. Do those tasks yourself, on the user's
+approval. Before writing it, check that no file matches two lines. Tell each builder its
 owner label in the brief.
 
 The guard enforces the labels. The first builder that writes a path of a label
@@ -173,7 +202,9 @@ apply to orchestra agents; conductor rules apply while
   asks the user at `git add` / `git commit`).
 - Only `tester` and the conductor run tests, one at a time (a lock file).
 - Nobody edits a real `vendor/` directory.
-- Only the conductor edits `CLAUDE.md`.
+- Only the conductor writes sensitive files: `CLAUDE.md`, composer and migration
+  files, `.claude/orchestra*`, `.claude/settings*.json` and `.git/`. Every other
+  agent is denied, even a builder whose owner line matches.
 - Migrations, composer changes and destructive suites stop for the user's approval.
 - A command that needs approval runs on its own. Don't combine `git add`,
   `git commit`, migrations or composer changes with file writes (such as

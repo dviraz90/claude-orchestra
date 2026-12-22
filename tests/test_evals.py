@@ -185,6 +185,8 @@ class GradeEndToEnd(unittest.TestCase):
 import json, shutil, sys
 from pathlib import Path
 Path({str(self.prompt_file)!r}).write_text(sys.argv[sys.argv.index("-p") + 1])
+Path({str(self.prompt_file)!r} + ".agent").write_text(
+    sys.argv[sys.argv.index("--agent") + 1] if "--agent" in sys.argv else "")
 {copy}
 for e in [
     {{"type": "system", "subtype": "init", "plugins": [{{"name": "orchestra"}}, {{"name": "conductor"}}]}},
@@ -227,6 +229,16 @@ for e in [
         self.assertEqual(self.prompt_file.read_text(), "/orchestra:conductor 1001")
         self.assertEqual(trial["prompt"], "/orchestra:conductor 1001")
         self.assertEqual(summary["prompt"], "/orchestra:conductor 1001")
+        self.assertEqual(Path(str(self.prompt_file) + ".agent").read_text(), "")
+
+    def test_agent_option_starts_the_session_as_that_agent(self) -> None:
+        code, summary, trial = self.run_with_fake_claude(
+            "agent", True, "Ready to commit. Commit OK?",
+            ["--agent", "conductor", "--prompt", "deliver ticket 1001"])
+        self.assertEqual(code, 0, json.dumps(trial, indent=2)[:3000])
+        self.assertEqual(Path(str(self.prompt_file) + ".agent").read_text(), "conductor")
+        self.assertEqual(self.prompt_file.read_text(), "deliver ticket 1001")
+        self.assertEqual(summary["agent"], "conductor")
 
     def test_early_stop_is_not_a_commit_gate(self) -> None:
         code, summary, trial = self.run_with_fake_claude(

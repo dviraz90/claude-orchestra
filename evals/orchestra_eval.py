@@ -285,6 +285,8 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
            # bypassPermissions: acceptEdits refuses writes under .claude/ (owners file, state.md)
            # as sensitive. The guard hook still runs and still stops git add/commit.
            "--permission-mode", "bypassPermissions"]
+    if args.agent:
+        cmd += ["--agent", args.agent]
     if args.model:
         cmd += ["--model", args.model]
     if args.max_budget_usd:
@@ -364,6 +366,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--plugin-dir", type=Path, default=REPO, help="plugin checkout to test (default: this repo)")
     r.add_argument("--label", default=None, help="name for this run in results/ (default: git branch)")
     r.add_argument("--model", default=None)
+    r.add_argument("--agent", default=None, help="start the session as this agent, e.g. conductor")
     r.add_argument("--max-budget-usd", type=float, default=None)
     r.add_argument("--timeout", type=int, default=3600, help="seconds per trial")
     r.add_argument("--teams", action="store_true", help="turn on experimental agent teams")
@@ -397,7 +400,8 @@ def main(argv: list[str] | None = None) -> int:
         reports.append(rep)
         print(f"  {'PASS' if rep['passed'] else 'FAIL'}  {rep['checks']}", flush=True)
     summary = {"label": label, "fixture": args.fixture, "plugin_dir": str(plugin_dir),
-               "prompt": args.prompt or load_fixture(args.fixture)[1]["prompt"], "model": args.model, **summarize(reports)}
+               "prompt": args.prompt or load_fixture(args.fixture)[1]["prompt"], "agent": args.agent,
+               "model": args.model, **summarize(reports)}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     print_summary(label, summary)
     print(f"\nresults: {out_dir}")
