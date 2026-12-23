@@ -656,5 +656,162 @@ class DecidingCheck(GuardCase):
         self.assertEqual(self.stop("Result: done", active=True), {})
 
 
+class SpawnLog(GuardCase):
+    """F11: .claude/orchestra/log.jsonl records every agent of a run."""
+
+    REPORT = "Result: done\nDeciding check: pytest -q → 1 passed"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.log = self.root / ".claude" / "orchestra" / "log.jsonl"
+        (self.root / ".claude" / "orchestra" / "run.json").write_text(
+            '{"workflow":"deliver","ticket":"1001","mode":"team","started":"x"}')
+
+    def events(self) -> list[dict]:
+        return [json.loads(x) for x in self.log.read_text().splitlines()] if self.log.exists() else []
+
+    def begin(self, role: str = "builder", agent: str = "a1") -> None:
+        self.assertEqual(self.run_guard("SubagentStart", role, agent_id=agent), {})
+
+    def stop(self, msg: str | None = None, agent: str = "a1", role: str = "builder", **extra: object) -> dict:
+        return self.run_guard("SubagentStop", role, agent_id=agent,
+                              last_assistant_message=self.REPORT if msg is None else msg, **extra)
+
+    def transcript(self, *messages: tuple[str, str, int, int], name: str = "t.jsonl") -> str:
+        """Each message is (id, model, input tokens, output tokens)."""
+        lines = [json.dumps({"type": "user", "message": {"content": "SECRET PROMPT"}}), "not json"]
+        lines += [json.dumps({"type": "assistant", "message": {
+            "id": i, "model": m, "usage": {"input_tokens": a, "output_tokens": b,
+                                           "cache_read_input_tokens": 100, "cache_creation_input_tokens": 5}}})
+            for i, m, a, b in messages]
+        path = self.root / name
+        path.write_text("\n".join(lines) + "\n")
+        return str(path)
+
+    def summary(self) -> str:
+        return subprocess.run([sys.executable, str(GUARD), "--log-summary"], capture_output=True, text=True, stdin=subprocess.DEVNULL,
+                              cwd=self.root, check=True,
+                              env={k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}).stdout
+
+    def test_start_event(self) -> None:
+        self.begin()
+        [e] = self.events()
+        self.assertEqual({k: e[k] for k in ("event", "agent_id", "role", "ticket", "workflow", "mode")},
+                         {"event": "start", "agent_id": "a1", "role": "builder", "ticket": "1001",
+                          "workflow": "deliver", "mode": "team"})
+        self.assertRegex(e["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$")
+
+    def test_other_agents_are_logged_by_type(self) -> None:
+        self.run_guard("SubagentStart", agent_type="Explore", agent_id="x1")
+        self.run_guard("SubagentStop", agent_type="Explore", agent_id="x1", last_assistant_message="hi")
+        self.assertEqual([(e["event"], e["role"]) for e in self.events()],
+                         [("start", "other:Explore"), ("stop", "other:Explore")])
+
+    def test_only_agent_denials_are_logged_without_content(self) -> None:
+        self.assertEqual(self.write("scout", "secret-client.md"), "deny")
+        self.assertEqual(self.bash("builder", "git push origin secret-client"), "deny")
+        self.assertEqual(self.bash("scout", "ls"), "allow")
+        self.assertEqual(self.bash(None, "git push"), "deny")
+        self.assertEqual([(e["event"], e["role"], e["tool"]) for e in self.events()],
+                         [("deny", "scout", "Write"), ("deny", "builder", "Bash")])
+        self.assertNotIn("secret-client", self.log.read_text())
+
+    def test_stop_event_sums_the_transcript(self) -> None:
+        path = self.transcript(("m1", "model-a", 10, 1), ("m1", "model-a", 10, 7), ("m2", "model-a", 20, 3),
+                               ("m3", "<synthetic>", 0, 0))
+        self.assertEqual(self.stop(agent_transcript_path=path), {})
+        [e] = self.events()
+        self.assertEqual(e["model"], "model-a")
+        self.assertEqual(e["tokens"], {"input": 30, "output": 10, "cache_read": 200, "cache_write": 10})
+        self.assertEqual((e["result"], e["deciding_check"]), ("done", True))
+        self.assertNotIn("SECRET", self.log.read_text())
+
+    def test_report_sent_back_is_not_a_stop(self) -> None:
+        self.assertEqual(self.stop("Result: done")["decision"], "block")
+        self.assertEqual(self.events(), [])
+        self.assertEqual(self.stop("**Result:** needs decision", stop_hook_active=True), {})
+        [e] = self.events()
+        self.assertEqual((e["result"], e["deciding_check"]), ("needs decision", False))
+
+    def test_unknown_result_text_is_not_copied(self) -> None:
+        self.stop("Result: ACME Ltd owes 5\nDeciding check: ls → x")
+        self.assertIsNone(self.events()[0]["result"])
+        self.assertNotIn("ACME", self.log.read_text())
+
+    def test_bad_transcripts_do_not_stop_the_agent(self) -> None:
+        odd = self.root / "odd.jsonl"
+        odd.write_text('[1]\n{"type":"assistant","message":"x"}\n'
+                       '{"type":"assistant","message":{"id":"m","model":"m","usage":{"input_tokens":"x"}}}\n')
+        for path in (None, 7, str(self.root / "missing.jsonl"), str(self.root), str(odd)):
+            extra = {} if path is None else {"agent_transcript_path": path}
+            self.assertEqual(self.stop(**extra), {}, path)
+        self.assertEqual(len(self.events()), 5)
+        for e in self.events()[:4]:
+            self.assertIsNone(e["model"])
+            self.assertIsNone(e["tokens"])
+
+    def test_unwritable_log_changes_no_decision(self) -> None:
+        self.log.mkdir()
+        self.begin()
+        self.assertEqual(self.write("scout", "x.md"), "deny")
+        self.assertEqual(self.bash("scout", "ls"), "allow")
+        self.assertEqual(self.stop(), {})
+        self.assertEqual(self.stop("Result: done")["decision"], "block")
+
+    def test_broken_run_file_still_logs(self) -> None:
+        for text in ("", "[]", "{bad"):
+            (self.root / ".claude" / "orchestra" / "run.json").write_text(text)
+            self.begin()
+        self.assertEqual([e["ticket"] for e in self.events()], [None] * 3)
+
+    def test_nothing_without_a_run(self) -> None:
+        (self.root / ".claude" / "orchestra" / "run.json").unlink()
+        self.begin()
+        self.assertEqual(self.write("scout", "x.md"), "deny")
+        self.stop()
+        self.assertFalse(self.log.exists())
+
+    def test_agents_stopping_together_write_whole_lines(self) -> None:
+        env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "ORCHESTRA_ROLE")}
+        procs = [subprocess.Popen([sys.executable, str(GUARD)], stdin=subprocess.PIPE, text=True, env=env)
+                 for _ in range(12)]
+        for i, p in enumerate(procs):
+            assert p.stdin
+            p.stdin.write(json.dumps({"hook_event_name": "SubagentStop", "cwd": str(self.root),
+                                      "agent_type": "orchestra:scout", "agent_id": f"a{i}",
+                                      "last_assistant_message": self.REPORT}))
+            p.stdin.close()
+        for p in procs:
+            self.assertEqual(p.wait(), 0)
+        self.assertEqual({e["agent_id"] for e in self.events()}, {f"a{i}" for i in range(12)})
+
+    def test_summary(self) -> None:
+        self.begin(agent="a1")
+        self.write("scout", "x.md")  # agent a-scout: denied once, never stopped
+        self.stop(agent_transcript_path=self.transcript(("m1", "model-a", 10, 1)))
+        # Sent back to fix findings: the same agent and transcript, now longer.
+        self.begin(agent="a1")
+        self.stop(agent_transcript_path=self.transcript(("m1", "model-a", 10, 1), ("m2", "model-a", 20, 2)))
+        self.begin(agent="a2")  # killed
+        with open(self.log, "a") as fh:
+            fh.write('{"half a line\n[]\n')
+        rows = [line.split() for line in self.summary().splitlines()]
+        self.assertEqual(rows[0], ["role", "model", "agents", "input", "output", "cache_read", "cache_write",
+                                   "denials", "results"])
+        self.assertIn(["builder", "model-a", "1", "30", "3", "200", "10", "0", "done:1"], rows)
+        self.assertIn(["builder", "?", "1", "0", "0", "0", "0", "0", "no", "stop:1"], rows)
+        self.assertIn(["scout", "?", "1", "0", "0", "0", "0", "1", "no", "stop:1"], rows)
+
+    def test_restarted_then_killed_is_no_stop(self) -> None:
+        self.begin()
+        self.stop()
+        self.begin()
+        self.assertIn("no stop:1", self.summary())
+        self.assertNotIn("done:1", self.summary())
+
+    def test_summary_without_a_log(self) -> None:
+        self.assertIn("No spawn log", self.summary())
+
+
 if __name__ == "__main__":
     unittest.main()

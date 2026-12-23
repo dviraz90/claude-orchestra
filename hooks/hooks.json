@@ -18,6 +18,11 @@
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]
       }
     ],
+    "SubagentStart": [
+      {
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]
+      }
+    ],
     "SubagentStop": [
       {
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]

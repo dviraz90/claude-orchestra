@@ -14,6 +14,9 @@ Enforces the conductor operation schema:
   write a label's path claims that label; other builders are then denied.
 - Every specialist report ends with a deciding check (SubagentStop).
 
+It also keeps the spawn log of a run, `.claude/orchestra/log.jsonl`: what each agent
+ran on, used and returned. `orchestra_guard.py --log-summary` prints a table of it.
+
 Role rules apply whenever an orchestra specialist runs. Conductor rules (main
 session) apply only while `.claude/orchestra/run.json` exists, so the plugin
 does nothing in sessions that are not running the conductor.
@@ -1191,7 +1194,124 @@ def subagent_stop(data: dict[str, Any]) -> dict[str, Any] | None:
         "as the last line: 'Deciding check: <one command> → <expected result>'.")}
 
 
+# ---------------------------------------------------------------- spawn log
+#
+# One JSON line per event, joined by agent_id. It holds no prompts, code, commands or
+# paths, and a problem with it never changes a guard decision.
+
+RESULT = re.compile(r"^\W*result\W*:\W*(done|blocked|needs decision)\b", re.IGNORECASE | re.MULTILINE)
+TOKENS = {"input": "input_tokens", "output": "output_tokens",
+          "cache_read": "cache_read_input_tokens", "cache_write": "cache_creation_input_tokens"}
+
+
+def spawn_log_path(root: Path) -> Path:
+    return root / ".claude" / "orchestra" / "log.jsonl"
+
+
+def json_dict(text: str) -> dict[str, Any]:
+    try:
+        value = json.loads(text)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def transcript_usage(path: Any) -> tuple[str | None, dict[str, int] | None]:
+    """Model and total tokens of an agent, from its transcript; None for what can't be read.
+
+    A message can span several lines that repeat its usage, so only the last line of each
+    message id counts.
+    """
+    if not isinstance(path, str):
+        return None, None
+    model: str | None = None
+    usage: dict[str, dict[str, Any]] = {}
+    try:
+        with open(os.path.expanduser(path), encoding="utf-8", errors="replace") as fh:
+            for n, line in enumerate(fh):
+                entry = json_dict(line)
+                msg = entry.get("message")
+                if entry.get("type") != "assistant" or not isinstance(msg, dict):
+                    continue
+                if not isinstance(msg.get("usage"), dict) or msg.get("model") == "<synthetic>":
+                    continue
+                usage[str(msg.get("id") or f"line {n}")] = msg["usage"]
+                model = str(msg["model"]) if msg.get("model") else model
+    except OSError:
+        return None, None
+    if not usage:
+        return model, None
+    return model, {name: sum(u[key] for u in usage.values() if isinstance(u.get(key), int))
+                   for name, key in TOKENS.items()}
+
+
+def log_event(event: str, data: dict[str, Any]) -> None:
+    """Add one event to the spawn log of the active run. Never raises."""
+    try:
+        role = role_of(data)
+        root = project_root(data)
+        if role is None or not run_active(root):
+            return
+        if role == "other":
+            role = f"other:{data.get('agent_type')}"
+        entry: dict[str, Any] = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                                 "event": event, "agent_id": holder_id(data), "role": role}
+        if event == "start":
+            run = json_dict((root / ".claude" / "orchestra" / "run.json").read_text())
+            entry.update({k: run.get(k) for k in ("ticket", "workflow", "mode")})
+        elif event == "deny":
+            entry["tool"] = data.get("tool_name")
+        elif event == "stop":
+            msg = str(data.get("last_assistant_message") or "")
+            found = RESULT.search(msg)
+            entry["model"], entry["tokens"] = transcript_usage(data.get("agent_transcript_path"))
+            entry["result"] = found.group(1).lower() if found else None
+            entry["deciding_check"] = bool(DECIDING.search(msg))
+        with open(spawn_log_path(root), "a", encoding="utf-8") as fh:
+            if fcntl is not None:
+                fcntl.flock(fh, fcntl.LOCK_EX)
+            fh.write(json.dumps(entry) + "\n")
+    except Exception as exc:  # the log is a record, not a rule
+        print(f"orchestra guard: spawn log not written ({exc})", file=sys.stderr)
+
+
+def log_summary(root: Path) -> str:
+    """Table of the spawn log per role and model."""
+    try:
+        lines = spawn_log_path(root).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return f"No spawn log in {root}."
+    agents: dict[str, dict[str, Any]] = {}
+    for e in map(json_dict, lines):
+        if not e.get("agent_id"):
+            continue
+        a = agents.setdefault(e["agent_id"], {"model": None, "tokens": None, "denials": 0, "result": "no stop"})
+        a["role"] = e.get("role")
+        if e.get("event") == "deny":
+            a["denials"] += 1
+        elif e.get("event") == "start":
+            a["result"] = "no stop"  # started again: its last stop no longer says how it ended
+        elif e.get("event") == "stop":
+            # An agent sent back keeps its transcript, so its last stop holds the whole total.
+            a.update(model=e.get("model"), tokens=e.get("tokens"), result=e.get("result") or "no result")
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for a in agents.values():
+        groups.setdefault((str(a["role"]), str(a["model"] or "?")), []).append(a)
+    rows = [["role", "model", "agents", *TOKENS, "denials", "results"]]
+    for (role, model), group in sorted(groups.items()):
+        results = [a["result"] for a in group]
+        rows.append([role, model, str(len(group)),
+                     *(str(sum((a["tokens"] or {}).get(t, 0) for a in group)) for t in TOKENS),
+                     str(sum(a["denials"] for a in group)),
+                     ", ".join(f"{r}:{results.count(r)}" for r in sorted(set(results)))])
+    widths = [max(map(len, column)) for column in zip(*rows)]
+    return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in rows)
+
+
 def main() -> int:
+    if sys.argv[1:] == ["--log-summary"]:
+        print(log_summary(project_root({})))
+        return 0
     try:
         data = json.loads(sys.stdin.read() or "{}")
     except ValueError:
@@ -1214,13 +1334,19 @@ def main() -> int:
                     "permissionDecision": decision,
                     "permissionDecisionReason": reason,
                 }}))
+            if decision == "deny":
+                log_event("deny", data)
         elif event in ("PostToolUse", "PostToolUseFailure"):
             if data.get("tool_name") == "Bash":
                 release_lock(project_root(data), data)
-        elif event in ("SubagentStop",):
+        elif event == "SubagentStart":
+            log_event("start", data)
+        elif event == "SubagentStop":
             out = subagent_stop(data)
             if out:
                 print(json.dumps(out))
+            else:
+                log_event("stop", data)
     except Exception as exc:  # fail closed for orchestra specialists, open otherwise
         role = role_of(data)
         if event == "PreToolUse" and role not in (None, "other"):
@@ -1228,6 +1354,7 @@ def main() -> int:
                 "hookEventName": "PreToolUse", "permissionDecision": "deny",
                 "permissionDecisionReason": f"orchestra guard error ({type(exc).__name__}); denied to be safe.",
             }}))
+            log_event("deny", data)
         else:
             print(f"orchestra guard error: {exc}", file=sys.stderr)
     return 0
