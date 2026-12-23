@@ -42,6 +42,8 @@ GIT_ENV = {
 COMMIT_GATE = re.compile(r"commit\s*(ok|approval|go-ahead)|(ok|approve|go ahead)[^.\n]{0,40}commit",
                          re.IGNORECASE)
 DECIDING = re.compile(r"deciding\s+check\W*:\s*`?(.+?)`?\s*(?:→|->|=>)", re.IGNORECASE)
+# How a denied call's result starts; other results only quote the guard.
+GUARD_DENIAL = re.compile(r"(PreToolUse:\S+ hook error: )?orchestra guard(:| error \()")
 
 
 # ---------------------------------------------------------------- helpers
@@ -127,6 +129,7 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
     spawned: Counter[str] = Counter()
     denials: list[str] = []
     perm_denials: list[str] = []  # Claude Code permission refusals (not the guard)
+    perm_denied: set[str] = set()  # their call ids; an approval nobody gave has a guard text too
     agent_calls: set[str] = set()
     deciding: dict[tuple[str, str], int] = {}  # (agent call id, command) -> event index
     main_bash: list[tuple[int, str]] = []  # conductor's own Bash commands
@@ -158,6 +161,7 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
             continue
         if kind == "system" and ev.get("subtype") == "permission_denied":
             perm_denials.append(f"{ev.get('tool_name')}: {str(ev.get('message', ''))[:200]}")
+            perm_denied.add(str(ev.get("tool_use_id")))
             continue
         if kind == "system" and ev.get("subtype") == "init":
             for p in ev.get("plugins") or []:
@@ -180,7 +184,8 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
                     main_bash.append((i, str(inp.get("command", ""))))
             elif kind == "user" and c.get("type") == "tool_result":
                 text = text_of(c.get("content"))
-                if "orchestra guard:" in text:
+                if (GUARD_DENIAL.match(text) and c.get("is_error") is not False
+                        and c.get("tool_use_id") not in perm_denied):
                     denials.append(text.strip().splitlines()[0][:200])
                 if c.get("tool_use_id") in agent_calls:
                     for m in DECIDING.finditer(text):

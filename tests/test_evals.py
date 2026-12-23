@@ -71,6 +71,33 @@ class Transcript(unittest.TestCase):
         self.assertEqual(m["other_plugins"], ["conductor"])
         self.assertEqual((m["cost_usd"], m["duration_s"], m["num_turns"]), (1.25, 61.0, 9))
 
+    def test_guard_denials_counts_only_real_denials(self) -> None:
+        """Result texts as Claude Code 2.1.357 writes them."""
+        def denials(*results: tuple[str, object, str | None], asked: tuple[str, ...] = ()) -> int:
+            events: list[dict] = [{"type": "system", "subtype": "permission_denied", "tool_use_id": i,
+                                   "tool_name": "Bash", "message": "orchestra guard: needs OK."} for i in asked]
+            for n, (text, is_error, parent) in enumerate(results):
+                events.append({"type": "user", "parent_tool_use_id": parent, "message": {"content": [
+                    {"type": "tool_result", "tool_use_id": f"c{n}", "is_error": is_error, "content": text}]}})
+            with tempfile.TemporaryDirectory() as d:
+                p = Path(d) / "t.jsonl"
+                p.write_text("\n".join(json.dumps(e) for e in events) + "\n")
+                return ev.transcript_metrics(p)["guard_denials"]
+
+        push = "PreToolUse:Bash hook error: orchestra guard: no agent runs git push; the user does that."
+        self.assertEqual(denials((push, True, None)), 1)
+        self.assertEqual(denials((push.replace("push", "merge"), True, "t1")), 1)  # in a subagent
+        self.assertEqual(denials(("PreToolUse:Edit hook error: orchestra guard error (KeyError); "
+                                  "denied to be safe.", True, None)), 1)
+        # reading or searching the guard, a quoted message, a command that failed
+        source = 'return "deny", "orchestra guard: could not parse this command"'
+        self.assertEqual(denials((f"995:            {source}", False, None), (f"995\t{source}", None, "t1"),
+                                 ("orchestra guard: quoted", False, None),
+                                 (f"Exit code 1\n{source}", True, None)), 0)
+        # an approval nobody gave is a permission denial, not a guard denial
+        self.assertEqual(denials(("orchestra guard: git commit needs the user's commit OK.", True, None),
+                                 asked=("c0",)), 0)
+
     def test_metrics_background_agents(self) -> None:
         """Reports from background agents, a cd prefix, and one result event per turn."""
         events = [
