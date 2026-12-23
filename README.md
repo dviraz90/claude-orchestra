@@ -152,6 +152,48 @@ Files under `tests/` and `docs/` are not treated as migrations.
 }
 ```
 
+## Versioning
+
+`version` in `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` is the
+release number; keep the two equal. Claude Code caches each installed plugin by that
+number, so users only get a change once it ships with a bump.
+
+- **Patch** (1.5.x): fixes that change no behaviour a user relies on.
+- **Minor** (1.x.0): new agents, skills, workflows or options.
+- **Major** (x.0.0): breaking changes: a renamed or removed agent or skill, a new
+  `run.json` or `.claude/orchestra-owners` format, or a guard rule that now denies
+  what it allowed.
+
+Bump the version in the PR that makes the change. After the merge, tag the merge
+commit on `main` and publish a release:
+
+```bash
+git tag -a v1.6.0 -m "orchestra 1.6.0" && git push origin v1.6.0
+gh release create v1.6.0 --generate-notes
+```
+
+Work goes straight to `main` through PRs. For a risky change, ship a prerelease tag
+(`v1.6.0-rc.1`) first.
+
+`main` is the only branch until the next major version starts. Then branch
+`release/<major>` from the last tag of the current one (for example
+`git switch -c release/1 v1.9.0`) and keep fixes for that line there.
+
+### Updating
+
+The plugin is installed once per machine (`--scope user`), so every project on that
+machine shares one copy. Merging to `main` changes nothing for installed copies until
+the version is bumped. To update by hand, then start a new session:
+
+```bash
+claude plugin marketplace update orchestra
+claude plugin update orchestra@orchestra
+```
+
+To update automatically, turn on auto-update for the `orchestra` marketplace in
+`/plugin` → Marketplaces. Claude Code then checks at startup, and a new version
+applies from the next session.
+
 ## License
 
 [MIT](LICENSE)
