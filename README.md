@@ -80,7 +80,7 @@ folder from git locally).
 | `skills/conductor/` | The conductor: modes, gates, roster, routing, workflows, brief/report formats |
 | `agents/conductor.md` | The conductor as the main session: `claude --agent conductor` |
 | `agents/*.md` | 11 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe |
-| `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStop) |
+| `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop) |
 | `tests/test_guard.py` | Tests for the guard: `python3 -m unittest discover -s tests` |
 | `.github/workflows/ci.yml` | CI: guard tests on Python 3.10 and 3.13, manifest and agent checks, eval grader tests |
 | `evals/` | Evals for the conductor: fixture projects with hidden acceptance tests, a runner and a grader (see `evals/README.md`) |
@@ -129,6 +129,29 @@ The test lock is released when the command ends, whether it passes or fails
 teammate is recognised by its `agent_type`. A session started with `--agent conductor` is the
 conductor; a subagent spawned as `orchestra:conductor` is not. You can also name the role with the
 `ORCHESTRA_ROLE` environment variable.
+
+## Spawn log
+
+During a run the hook records every agent in `.claude/orchestra/log.jsonl`, one event per line,
+joined by `agent_id`:
+
+| Event | When | Fields besides `time`, `agent_id` and `role` |
+|---|---|---|
+| `start` | the agent starts | `ticket`, `workflow`, `mode` |
+| `deny` | the guard denies one of its calls | `tool` |
+| `stop` | its report is accepted | `model`, `tokens`, `result`, `deciding_check` |
+
+Print a table per role and model, from the project folder:
+
+```bash
+python3 <path to the plugin>/hooks/orchestra_guard.py --log-summary
+```
+
+`tokens` is the total of the agent's own transcript. An agent that was sent back to work has more
+than one `stop`; the last one holds its whole total. `no stop` means the agent was killed or is
+still running. Agents that aren't part of orchestra show as `other:<type>`. The log holds no
+prompts, code, commands or paths, it stays after the run ends, and it isn't committed. Delete the
+file to start over. If it can't be written, the guard's decisions stay the same.
 
 ## Per-project overrides: `.claude/orchestra.json`
 

@@ -16,6 +16,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F08 | Eval fixture: bugfix | F07 | M | todo |
 | F09 | Eval fixture: ticket with no plan | F07 | S | todo |
 | F10 | More hidden-command forms in the guard | — | M | todo |
+| F11 | Spawn log: what each agent ran on, cost and returned | — | M | done |
 
 F01 is the owner's and can happen at any time. The rest are in suggested build order: missing
 approvals first, then what blocks a run, then measurement.
@@ -28,7 +29,7 @@ graph TD
   F07 --> F09[F09 no-plan fixture]
 ```
 
-F01–F06 and F10 don't depend on anything. F02, F03 and F10 all edit `hooks/orchestra_guard.py`, and
+F01–F06, F10 and F11 don't depend on anything. F02, F03, F10 and F11 all edit `hooks/orchestra_guard.py`, and
 every plugin change bumps the version, so do those one after another to avoid conflicts.
 
 ## Done criteria for every feature
@@ -239,9 +240,50 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 
 ---
 
+## F11 — Spawn log
+
+**Goal:** every agent in a run leaves a record of what it ran on, what it used and how it ended, so routing and saved flows can be based on data.
+**Depends on:** —
+**Modules / areas:** `hooks/orchestra_guard.py`, `hooks/hooks.json`, `tests/test_guard.py`, README
+**Rules that apply:** the log never changes a guard decision; no prompts, code, commands or client data in it
+**Size:** M
+
+The log is `.claude/orchestra/log.jsonl`, one event per line, joined by `agent_id`:
+
+| Event | Hook | Fields |
+|---|---|---|
+| `start` | SubagentStart | time, ticket, workflow, mode, `agent_id`, role |
+| `deny` | PreToolUse | time, `agent_id`, role, tool |
+| `stop` | SubagentStop | time, `agent_id`, role, model, tokens by type, `Result:` value, whether the deciding check was there |
+
+Model and tokens come from the agent's own transcript (`agent_transcript_path`). The Agent tool's
+`totalTokens` covers only the agent's last request, so it can't be used for the whole run.
+
+### Tasks
+- [x] Add SubagentStart to `hooks.json` and write the `start` event
+- [x] Write a `deny` event for each call the guard denies to an agent
+- [x] Write the `stop` event once the report is accepted, not when it is sent back
+- [x] Sum the tokens from the transcript, counting each API message once
+- [x] Add `python3 hooks/orchestra_guard.py --log-summary`: per role and model, the number of agents, tokens, denials and results
+- [x] Document the log, its fields and how to delete it
+
+### Acceptance criteria
+- [x] Every agent started in a run has a `start` event, including `other` agents and background ones
+- [x] An agent that was killed shows in the summary as "no stop", not as done
+- [x] A builder sent back to fix findings counts as one agent, and its tokens aren't counted twice
+- [x] Two agents that stop at the same moment both get a whole line
+- [x] A missing or unreadable transcript gives empty model and token fields, and the agent still stops normally
+- [x] If the log can't be written, every guard decision is the same as without it
+- [x] Nothing is written when there is no `run.json`
+- [x] The log survives the end of a run and stays out of git
+
+---
+
 ## Open questions
 
 1. **F02 (decided):** `npm ci` and other installs of what is locked don't ask; `pip install -r` does.
 2. **F02 (decided):** pnpm, yarn, bun, uv and poetry are covered too.
 3. **F05:** which mode? Suggested: one builder at a time in plan order, with tester and reviewer as in team mode.
 4. **F10:** `python3 -c` can't be checked reliably. Suggested: say so in the README and leave it.
+5. **F11:** can a hook see the effort an agent ran with? The hook reference lists only `model` for the Agent tool. Suggested: check a real transcript first, and leave effort out of 1.6 if it isn't there.
+6. **F11:** how large may the log get? Suggested: keep it all for now, since a line is a few hundred bytes.

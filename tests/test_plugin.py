@@ -42,7 +42,7 @@ class Manifests(unittest.TestCase):
 
     def test_hooks_point_at_the_guard(self) -> None:
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
-        for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStop"):
+        for event in ("PreToolUse", "PostToolUse", "PostToolUseFailure", "SubagentStart", "SubagentStop"):
             self.assertIn(event, hooks, f"{event} must run the guard")
             for entry in hooks[event]:
                 for h in entry["hooks"]:
