@@ -10,7 +10,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F02 | Approval for npm, pip and cargo changes | — | M | 1.5.0 | done |
 | F03 | Replacing a builder without manual cleanup | — | S | 1.5.1 | done |
 | F04 | Accurate guard-denial counts in the evals | — | S | no bump | todo |
-| F05 | Mode rule for longer plans that run in sequence | — | S | 1.6.4 | todo |
+| F05 | Mode rule for longer plans that run in sequence | — | S | 1.8.0-rc.1 | todo |
 | F06 | Eval fixture: plan against a style rule | — | M | no bump | todo |
 | F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | todo |
 | F08 | Eval fixture: bugfix | F07 | M | no bump | todo |
@@ -34,10 +34,10 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | Step | Version | Features | Move on when |
 |---|---|---|---|
 | 1 | — | F01, F14 | a whole ticket ran live, and the binding method for F18 is chosen |
-| 2 | 1.6.1 → 1.6.4 | F12, F13, F10, F05, in that order | each is merged and tagged |
+| 2 | 1.6.1 → 1.6.3 | F12, F13, F10, in that order | each is merged and tagged |
 | 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
 | 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
-| 5 | 1.8.0 | F16 | no fixture passes less often than the baseline |
+| 5 | 1.8.0-rc.1 → 1.8.0 | F05, F16, in that order | no fixture passes less often than the baseline |
 | 6 | 2.0.0-rc.1 → 2.0.0 | F18, F19, F20 | the last rc passes at least as often as 1.8.0, and F17 passes |
 | 7 | 2.1.0, 2.2.0 | F21, F22 | — |
 

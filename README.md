@@ -185,7 +185,7 @@ number, so users only get a change once it ships with a bump.
 - **Minor** (1.x.0): new agents, skills, workflows or options.
 - **Major** (x.0.0): breaking changes: a renamed or removed agent or skill, a new
   `run.json` or `.claude/orchestra-owners` format, or a guard rule that now denies
-  what it allowed.
+  what it allowed. Closing a way around an existing rule is a fix, not a breaking change.
 
 Bump the version in the PR that makes the change. After the merge, tag the merge
 commit on `main` and publish a release:
