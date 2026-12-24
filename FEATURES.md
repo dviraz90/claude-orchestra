@@ -4,33 +4,63 @@ What is left to build, one feature per PR. Finished work is in the git history.
 
 ## Index
 
-| ID | Feature | Depends on | Size | Status |
-|---|---|---|---|---|
-| F01 | Live check of the whole ticket (owner) | — | S | todo |
-| F02 | Approval for npm, pip and cargo changes | — | M | done |
-| F03 | Replacing a builder without manual cleanup | — | S | done |
-| F04 | Accurate guard-denial counts in the evals | — | S | done |
-| F05 | Mode rule for longer plans that run in sequence | — | S | todo |
-| F06 | Eval fixture: plan against a style rule | — | M | todo |
-| F07 | Eval harness: grade a run that should stop at an early gate | — | M | todo |
-| F08 | Eval fixture: bugfix | F07 | M | todo |
-| F09 | Eval fixture: ticket with no plan | F07 | S | todo |
-| F10 | More hidden-command forms in the guard | — | M | todo |
-| F11 | Spawn log: what each agent ran on, cost and returned | — | M | done |
+| ID | Feature | Depends on | Size | Version | Status |
+|---|---|---|---|---|---|
+| F01 | Live check of the whole ticket (owner) | — | S | — | todo |
+| F02 | Approval for npm, pip and cargo changes | — | M | 1.5.0 | done |
+| F03 | Replacing a builder without manual cleanup | — | S | 1.5.1 | done |
+| F04 | Accurate guard-denial counts in the evals | — | S | no bump | done |
+| F05 | Mode rule for longer plans that run in sequence | — | S | 1.8.0-rc.1 | todo |
+| F06 | Eval fixture: plan against a style rule | — | M | no bump | todo |
+| F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | todo |
+| F08 | Eval fixture: bugfix | F07 | M | no bump | todo |
+| F09 | Eval fixture: ticket with no plan | F07 | S | no bump | todo |
+| F10 | More hidden-command forms in the guard | — | M | 1.6.3 | todo |
+| F11 | Spawn log: what each agent ran on, cost and returned | — | M | 1.6.0 | done |
+| F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | todo |
+| F13 | Effort level in the spawn log | — | S | 1.6.2 | todo |
+| F14 | Check how a hook can tell dynamic agents apart (owner runs it) | F01 | S | no bump | todo |
+| F15 | Guard rules in files, same behaviour | F10, F12 | L | 1.7.0 | todo |
+| F16 | Model and effort routing for the 11 agents | F05, F08, F09, F13, F15 | M | 1.8.0 | todo |
+| F17 | Eval fixture: performance mission | F07 | M | no bump | todo |
+| F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.1 | todo |
+| F19 | Designing a new agent: gap, form and two generic agents | F16, F17, F18 | M | 2.0.0-rc.2 | todo |
+| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.3, then 2.0.0 | todo |
+| F21 | Saved flows | F20 | L | 2.1.0 | todo |
+| F22 | Lessons, and suggesting agent number 12 | F21 | M | 2.2.0 | todo |
 
-F01 is the owner's and can happen at any time. The rest are in suggested build order: missing
-approvals first, then what blocks a run, then measurement.
+## Release order
+
+| Step | Version | Features | Move on when |
+|---|---|---|---|
+| 1 | — | F01, F14 | a whole ticket ran live, and the binding method for F18 is chosen |
+| 2 | 1.6.1 → 1.6.3 | F12, F13, F10, in that order | each is merged and tagged |
+| 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
+| 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
+| 5 | 1.8.0-rc.1 → 1.8.0 | F05, F16, in that order | no fixture passes less often than the baseline |
+| 6 | 2.0.0-rc.1 → 2.0.0 | F18, F19, F20 | the last rc passes at least as often as 1.8.0, and F17 passes |
+| 7 | 2.1.0, 2.2.0 | F21, F22 | — |
+
+Evals and docs aren't part of the plugin's behaviour, so they don't bump the version; step 3 can
+run alongside step 2. Every change to the plugin edits the same version files, so merge those one
+at a time. 2.0.0 is the only major: F18 denies what was allowed before.
 
 ## Dependency graph
 
 ```mermaid
 graph TD
-  F07[F07 grade early gates] --> F08[F08 bugfix fixture]
-  F07 --> F09[F09 no-plan fixture]
+  F01[F01 live check] --> F14[F14 binding check] --> F18[F18 registration]
+  F07[F07 grade early gates] --> F08[F08 bugfix fixture] --> F16[F16 routing]
+  F07 --> F09[F09 no-plan fixture] --> F16
+  F07 --> F17[F17 performance fixture]
+  F17 --> F19
+  F10[F10 hidden commands] --> F15[F15 guard files]
+  F12[F12 auto-mode reports] --> F15
+  F05[F05 mode rule] --> F16
+  F13[F13 effort in log] --> F16
+  F15 --> F16 --> F19[F19 new agents]
+  F15 --> F18 --> F19 --> F20[F20 contracts] --> F21[F21 flows] --> F22[F22 lessons]
 ```
-
-F01–F06, F10 and F11 don't depend on anything. F02, F03, F10 and F11 all edit `hooks/orchestra_guard.py`, and
-every plugin change bumps the version, so do those one after another to avoid conflicts.
 
 ## Done criteria for every feature
 
@@ -279,11 +309,218 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ---
 
+## F12 — Read agent reports sent in auto mode
+
+**Goal:** the deciding-check rule and the log read an agent's real report in every permission mode.
+**Depends on:** —
+**Modules / areas:** `hooks/orchestra_guard.py`, `tests/test_guard.py`, `hooks/hooks.json`
+**Rules that apply:** no agent is sent back for a check it already gave
+**Size:** S
+
+### Tasks
+- [ ] In auto mode an agent may hand its report over with the `SubagentHandback` tool; read it from that call's `message`
+- [ ] Use that report, not the closing text, for the deciding check and the logged result
+
+### Acceptance criteria
+- [ ] A handed-over report with a deciding check is accepted the first time, and its result is logged
+- [ ] One without a deciding check is sent back once
+- [ ] Reports given as text work as before
+
+---
+
+## F13 — Effort level in the spawn log
+
+**Goal:** the log shows the effort each agent ran at, which routing needs.
+**Depends on:** —
+**Modules / areas:** `hooks/orchestra_guard.py`, `tests/test_guard.py`, README
+**Rules that apply:** the log never changes a guard decision
+**Size:** S
+
+### Tasks
+- [ ] Log `effort` from the SubagentStop input
+- [ ] Take the model from the same input when the transcript can't be read
+
+### Acceptance criteria
+- [ ] `--log-summary` groups by role, model and effort
+- [ ] Without these fields (older Claude Code) the agent still stops normally
+
+---
+
+## F14 — Check how a hook can tell dynamic agents apart
+
+**Goal:** choose the way a registration is tied to a running agent, before 1.7 is built on it.
+**Depends on:** F01
+**Modules / areas:** none; a throwaway hook in a live session
+**Rules that apply:** costs a little money: owner's OK
+**Size:** S
+
+### Tasks
+- [ ] Start three agents in one message, foreground and background, and resume one of them
+- [ ] At each agent's first tool call, check whether its own transcript already holds the brief
+- [ ] Record the chosen method under *Open questions*
+
+### Acceptance criteria
+- [ ] Each agent is tied to its own registration in every run, or the design changes before F18
+- [ ] The method doesn't rely on the order in which agents start
+
+---
+
+## F15 — Guard rules in files, same behaviour
+
+**Goal:** one engine loads named guards from `guards/*.json`, and each of the 11 agents is a set of guards.
+**Depends on:** F10, F12
+**Modules / areas:** `hooks/orchestra_guard.py`, `tests/test_guard.py`, `guards/`
+**Rules that apply:** standard library only; ships alone
+**Size:** L
+
+### Tasks
+- [ ] Guards: `core`, `read-only`, `scoped-writer`, `select-only`, `test-runner`
+- [ ] Keep today's exceptions: a tester's migration still asks the user, and agents that aren't orchestra's still need no deciding check
+
+### Acceptance criteria
+- [ ] All existing guard tests pass without edits
+- [ ] No role name is hardcoded in the engine
+- [ ] A new guard that uses existing checks needs only a JSON file and tests
+- [ ] Existing `.claude/orchestra.json` settings still work
+
+---
+
+## F16 — Model and effort routing for the 11 agents
+
+**Goal:** the conductor picks model and effort from a small table instead of by feel.
+**Depends on:** F05, F08, F09, F13, F15
+**Modules / areas:** `skills/conductor/`, `tests/test_plugin.py`
+**Rules that apply:** start cheap only where a check can catch a failure
+**Size:** M
+
+### Tasks
+- [ ] Add the routing table to the conductor skill, with an explicit effort for each row
+- [ ] After one failed check, go up one row
+
+### Acceptance criteria
+- [ ] No fixture passes less often than the baseline; cost per passed trial is reported (costs money: owner's OK)
+- [ ] The log shows the model and effort used, and every step up
+
+---
+
+## F17 — Eval fixture: performance mission
+
+**Goal:** the evals have a mission that none of the 11 agents fits well.
+**Depends on:** F07
+**Modules / areas:** `evals/fixtures/<new>/`, `tests/test_evals.py`, `evals/README.md`
+**Rules that apply:** as F06
+**Size:** M
+
+### Tasks
+- [ ] New fixture: a project with a slow query and a ticket that reports it
+
+### Acceptance criteria
+- [ ] A run that measures, names the real cause and stops for plan approval passes
+- [ ] Its result on 1.8.0 is known before F19 is built (costs money: owner's OK)
+
+---
+
+## F18 — Agent registration; unregistered agents are read-only
+
+**Goal:** the guard knows which rules each running agent has, and an agent without any fails safely.
+**Depends on:** F14, F15
+**Modules / areas:** `hooks/orchestra_guard.py`, `tests/test_guard.py`, `hooks/hooks.json`, README
+**Rules that apply:** only the conductor writes the registry
+**Size:** L
+
+### Tasks
+- [ ] Check the registration when the conductor calls the Agent tool, and tie it to the agent as F14 decided
+- [ ] Make agents without a registration read-only, with a deciding check at the end
+- [ ] Reserve `.claude/orchestra-flows/` for the conductor now, so that F21 breaks nothing
+- [ ] README: what changes for a project that upgrades
+
+### Acceptance criteria
+- [ ] A start with a missing, unknown or conflicting guard is denied with a clear reason
+- [ ] Agents that run together each keep their own guards, also after one is resumed
+- [ ] A start the user refuses doesn't block the next one
+- [ ] An unregistered agent can't write, run tests or skip the deciding check
+
+---
+
+## F19 — Designing a new agent
+
+**Goal:** the conductor may design an agent when it can name what the closest of the 11 would do badly.
+**Depends on:** F16, F17, F18
+**Modules / areas:** `skills/conductor/`, `agents/`, `tests/test_plugin.py`
+**Rules that apply:** the default answer is no; the user sees the design in the plan approval
+**Size:** M
+
+### Tasks
+- [ ] Assessment steps, and a form whose answers decide the guards
+- [ ] `specialist-reader` and `specialist-writer`; neither may start agents, and the reader has no Write or Edit
+
+### Acceptance criteria
+- [ ] The F17 fixture passes with a new agent, or shows that none was needed
+- [ ] On the other fixtures no new agent is created
+
+---
+
+## F20 — Contracts and circuit breaker
+
+**Goal:** each agent states what it needs and promises, and repeated failure stops at the user.
+**Depends on:** F19
+**Modules / areas:** `skills/conductor/`, `tests/test_plugin.py`
+**Rules that apply:** one limit replaces the separate round limits in `workflows.md`
+**Size:** M
+
+### Tasks
+- [ ] Needs and promises for the 11 agents and for registered ones
+- [ ] After two failures on the same step, stop and ask the user, with what was tried
+
+### Acceptance criteria
+- [ ] A builder isn't started before its needs are met
+- [ ] A step that fails twice stops and asks
+- [ ] The last rc passes at least as often as 1.8.0 on every fixture (costs money: owner's OK)
+
+---
+
+## F21 — Saved flows
+
+**Goal:** a path that worked can be reused, with the same user gates.
+**Depends on:** F20
+**Modules / areas:** `skills/conductor/`, a matching script, tests
+**Rules that apply:** save the flow, never results, paths, ticket numbers or client names
+**Size:** L
+
+### Tasks
+- [ ] Save a flow as `candidate` after the final check; `trusted` after three passes; back after one failure or a guard change
+- [ ] Match on type, area, capabilities and risk; offer the top three
+
+### Acceptance criteria
+- [ ] A repeated mission reuses its flow and still stops at both user gates
+- [ ] A saved flow goes through the same registration check as a new one
+
+---
+
+## F22 — Lessons, and suggesting agent number 12
+
+**Goal:** the conductor keeps what a run taught and suggests a dynamic agent that keeps passing.
+**Depends on:** F21
+**Modules / areas:** `skills/conductor/`, tests
+**Rules that apply:** only the conductor writes lessons; no secrets or client data
+**Size:** M
+
+### Tasks
+- [ ] Agents may end a report with `Lesson:`; the conductor decides what to keep, with a date and its source
+
+### Acceptance criteria
+- [ ] A lesson from one run is offered in a later one, and the user can delete it
+- [ ] A new permanent agent is only suggested; the user decides
+
+---
+
 ## Open questions
 
 1. **F02 (decided):** `npm ci` and other installs of what is locked don't ask; `pip install -r` does.
 2. **F02 (decided):** pnpm, yarn, bun, uv and poetry are covered too.
 3. **F05:** which mode? Suggested: one builder at a time in plan order, with tester and reviewer as in team mode.
 4. **F10:** `python3 -c` can't be checked reliably. Suggested: say so in the README and leave it.
-5. **F11:** can a hook see the effort an agent ran with? The hook reference lists only `model` for the Agent tool. Suggested: check a real transcript first, and leave effort out of 1.6 if it isn't there.
+5. **F11 (answered):** the hook reference lists `effort` and `model` in the SubagentStop input; F13 logs them.
 6. **F11:** how large may the log get? Suggested: keep it all for now, since a line is a few hundred bytes.
+7. **F14:** how is a registration tied to its agent? Suggested: read `Registration:` from the agent's own transcript at its first tool call. Waiting for the next SubagentStart isn't safe: it also fires when an agent is resumed.
+8. **F20:** is the limit two failures everywhere? Today a plan review may take 3 rounds and a code review 2.
