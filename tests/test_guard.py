@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -811,6 +812,67 @@ class SpawnLog(GuardCase):
 
     def test_summary_without_a_log(self) -> None:
         self.assertIn("No spawn log", self.summary())
+
+    # In auto mode a report arrives in a SubagentHandback call, not in the closing text.
+
+    def hand_over(self, message: object, role: str = "builder", agent: str = "a1", **extra: object) -> str:
+        out = self.run_guard("PreToolUse", role, agent_id=agent, tool_name="SubagentHandback",
+                             tool_input={"message": message}, **extra)
+        return out.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+    def test_report_with_check_is_accepted_and_logged(self) -> None:
+        self.assertEqual(self.hand_over("Result: blocked\nDeciding check: ls → x"), "allow")
+        self.assertEqual(self.stop("Report delivered."), {})
+        [e] = self.events()
+        self.assertEqual((e["event"], e["result"], e["deciding_check"]), ("stop", "blocked", True))
+
+    def test_report_without_check_is_sent_back_once(self) -> None:
+        self.assertEqual(self.hand_over("Result: done"), "deny")
+        self.assertEqual(self.hand_over("Result: done"), "allow")
+        self.assertEqual(self.stop("Report delivered."), {})
+        self.assertEqual([(e["event"], e["deciding_check"]) for e in self.events()], [("stop", False)])
+
+    def test_corrected_report_counts(self) -> None:
+        self.assertEqual(self.hand_over("Result: done"), "deny")
+        self.assertEqual(self.hand_over(self.REPORT), "allow")
+        self.stop("Report delivered.")
+        self.assertTrue(self.events()[-1]["deciding_check"])
+
+    def test_corrected_report_as_text_counts(self) -> None:
+        self.hand_over("Result: blocked")
+        self.assertEqual(self.stop(self.REPORT), {})
+        self.assertEqual((self.events()[-1]["result"], self.events()[-1]["deciding_check"]), ("done", True))
+
+    def test_agents_and_later_reports_are_separate(self) -> None:
+        self.assertEqual(self.hand_over(self.REPORT, agent="a1"), "allow")
+        self.assertEqual(self.stop("Bye.", agent="a2")["decision"], "block")
+        self.assertEqual(self.stop("Bye.", agent="a1"), {})
+        self.assertEqual(self.hand_over("Result: done", agent="a1"), "deny")  # resumed: a new report
+
+    def test_nothing_of_the_report_is_kept(self) -> None:
+        self.hand_over("ACME Ltd owes 5\n" + self.REPORT)
+        folder = self.root / ".claude" / "orchestra"
+        self.assertNotIn("ACME", "".join(p.read_text() for p in folder.iterdir()))
+        self.stop("Bye.")
+        self.assertEqual({p.name for p in folder.iterdir()}, {"run.json", "log.jsonl"})
+
+    def test_other_agents_need_no_check(self) -> None:
+        out = self.run_guard("PreToolUse", agent_type="Explore", agent_id="x1", tool_name="SubagentHandback",
+                             tool_input={"message": "Result: done"})
+        self.assertEqual(out, {})
+        self.run_guard("SubagentStop", agent_type="Explore", agent_id="x1", last_assistant_message="Bye.")
+        self.assertEqual(self.events()[-1]["result"], "done")
+
+    def test_a_report_is_never_lost_to_a_guard_problem(self) -> None:
+        self.assertEqual(self.hand_over(None), "deny")
+        self.assertEqual(self.hand_over(None), "allow")
+        shutil.rmtree(self.root / ".claude" / "orchestra")
+        (self.root / ".claude" / "orchestra").write_text("not a folder")
+        self.assertEqual(self.hand_over("Result: done"), "allow")
+
+    def test_hook_receives_the_call(self) -> None:
+        hooks = json.loads((GUARD.parent / "hooks.json").read_text())["hooks"]["PreToolUse"]
+        self.assertTrue(any("SubagentHandback" in h["matcher"].split("|") for h in hooks))
 
 
 if __name__ == "__main__":

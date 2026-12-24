@@ -17,7 +17,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F09 | Eval fixture: ticket with no plan | F07 | S | no bump | todo |
 | F10 | More hidden-command forms in the guard | — | M | 1.6.3 | todo |
 | F11 | Spawn log: what each agent ran on, cost and returned | — | M | 1.6.0 | done |
-| F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | todo |
+| F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | done |
 | F13 | Effort level in the spawn log | — | S | 1.6.2 | todo |
 | F14 | Check how a hook can tell dynamic agents apart (owner runs it) | F01 | S | no bump | todo |
 | F15 | Guard rules in files, same behaviour | F10, F12 | L | 1.7.0 | todo |
@@ -318,13 +318,13 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 **Size:** S
 
 ### Tasks
-- [ ] In auto mode an agent may hand its report over with the `SubagentHandback` tool; read it from that call's `message`
-- [ ] Use that report, not the closing text, for the deciding check and the logged result
+- [x] In auto mode an agent may hand its report over with the `SubagentHandback` tool; read it from that call's `message`
+- [x] Use that report, not the closing text, for the deciding check and the logged result
 
 ### Acceptance criteria
-- [ ] A handed-over report with a deciding check is accepted the first time, and its result is logged
-- [ ] One without a deciding check is sent back once
-- [ ] Reports given as text work as before
+- [x] A handed-over report with a deciding check is accepted the first time, and its result is logged
+- [x] One without a deciding check is sent back once
+- [x] Reports given as text work as before
 
 ---
 

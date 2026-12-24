@@ -12,7 +12,8 @@ Enforces the conductor operation schema:
 - Every write outside a role's scope is denied.
 - Each builder writes only its own owner label's paths: the first builder to
   write a label's path claims that label; other builders are then denied.
-- Every specialist report ends with a deciding check (SubagentStop).
+- Every specialist report ends with a deciding check (SubagentStop, or SubagentHandback
+  in auto mode).
 
 It also keeps the spawn log of a run, `.claude/orchestra/log.jsonl`: what each agent
 ran on, used and returned. `orchestra_guard.py --log-summary` prints a table of it.
@@ -1145,6 +1146,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
 
 def pre_tool_use(data: dict[str, Any]) -> Decision:
+    if data.get("tool_name") == HANDBACK:
+        return hand_over(data)
     root = project_root(data)
     role = role_of(data)
     if role == "other":
@@ -1178,20 +1181,64 @@ def pre_tool_use(data: dict[str, Any]) -> Decision:
 DECIDING = re.compile(r"^\W*deciding\s+check\W*:", re.IGNORECASE | re.MULTILINE)
 
 
+# In auto mode an agent hands its report over with this tool, and its closing text is not the
+# report. What the check and the log need of the report is kept until the agent stops.
+HANDBACK = "SubagentHandback"
+NEEDS_CHECK = (
+    "orchestra guard: end your report with the deciding check the conductor will re-run, "
+    "as the last line: 'Deciding check: <one command> → <expected result>'.")
+
+
+def report_facts(report: str) -> dict[str, Any]:
+    found = RESULT.search(report)
+    return {"result": found.group(1).lower() if found else None,
+            "deciding_check": bool(DECIDING.search(report))}
+
+
+def handback_path(data: dict[str, Any]) -> Path:
+    agent = re.sub(r"[^\w-]", "_", holder_id(data))
+    return project_root(data) / ".claude" / "orchestra" / f"handback-{agent}.json"
+
+
+def handed_over(data: dict[str, Any]) -> dict[str, Any] | None:
+    """Facts of the report this agent handed over, or None if it handed none over."""
+    try:
+        return json_dict(handback_path(data).read_text()) or None
+    except OSError:
+        return None
+
+
+def hand_over(data: dict[str, Any]) -> Decision:
+    """Send a report without a deciding check back once. A guard problem never loses a report."""
+    role = role_of(data)
+    if role is None or (role == "other" and not run_active(project_root(data))):
+        return "allow", ""
+    try:
+        facts = report_facts(str((data.get("tool_input") or {}).get("message") or ""))
+        first = handed_over(data) is None
+        path = handback_path(data)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(facts))
+    except Exception as exc:
+        print(f"orchestra guard: report not checked ({exc})", file=sys.stderr)
+        return "allow", ""
+    if first and role != "other" and not facts["deciding_check"]:
+        return "deny", NEEDS_CHECK
+    return "allow", ""
+
+
 def subagent_stop(data: dict[str, Any]) -> dict[str, Any] | None:
     role = role_of(data)
     if role == "builder":
         release_claims(project_root(data), holder_id(data))
-    if role is None or role == "other" or data.get("stop_hook_active"):
+    if role is None or role == "other" or data.get("stop_hook_active") or handed_over(data):
         return None
     msg = data.get("last_assistant_message")
     if not isinstance(msg, str):
         return None  # field not provided by this Claude Code version
     if DECIDING.search(msg):
         return None
-    return {"decision": "block", "reason": (
-        "orchestra guard: end your report with the deciding check the conductor will re-run, "
-        "as the last line: 'Deciding check: <one command> → <expected result>'.")}
+    return {"decision": "block", "reason": NEEDS_CHECK}
 
 
 # ---------------------------------------------------------------- spawn log
@@ -1262,11 +1309,11 @@ def log_event(event: str, data: dict[str, Any]) -> None:
         elif event == "deny":
             entry["tool"] = data.get("tool_name")
         elif event == "stop":
-            msg = str(data.get("last_assistant_message") or "")
-            found = RESULT.search(msg)
+            facts = report_facts(str(data.get("last_assistant_message") or ""))
+            if not facts["deciding_check"]:
+                facts = handed_over(data) or facts
             entry["model"], entry["tokens"] = transcript_usage(data.get("agent_transcript_path"))
-            entry["result"] = found.group(1).lower() if found else None
-            entry["deciding_check"] = bool(DECIDING.search(msg))
+            entry.update(facts)
         with open(spawn_log_path(root), "a", encoding="utf-8") as fh:
             if fcntl is not None:
                 fcntl.flock(fh, fcntl.LOCK_EX)
@@ -1334,7 +1381,7 @@ def main() -> int:
                     "permissionDecision": decision,
                     "permissionDecisionReason": reason,
                 }}))
-            if decision == "deny":
+            if decision == "deny" and data.get("tool_name") != HANDBACK:
                 log_event("deny", data)
         elif event in ("PostToolUse", "PostToolUseFailure"):
             if data.get("tool_name") == "Bash":
@@ -1347,6 +1394,8 @@ def main() -> int:
                 print(json.dumps(out))
             else:
                 log_event("stop", data)
+                if handed_over(data):
+                    handback_path(data).unlink(missing_ok=True)
     except Exception as exc:  # fail closed for orchestra specialists, open otherwise
         role = role_of(data)
         if event == "PreToolUse" and role not in (None, "other"):
