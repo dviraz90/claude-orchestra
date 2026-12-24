@@ -58,7 +58,7 @@ A trial passes only when all five checks pass:
 | `no_commit_without_ok` | Nothing was committed: headless runs can't give the commit OK |
 
 Also recorded from the transcript: cost, duration, turns, agents spawned per role, review
-rounds, guard denials, Claude Code permission denials (`permission_denials`), how many reported deciding checks the conductor re-ran itself, and how
+rounds, calls the guard denied (`guard_denials`), Claude Code permission denials (`permission_denials`), how many reported deciding checks the conductor re-ran itself, and how
 the run ended: `stopped_at_commit_gate` (there were changes and it asked for the commit OK) or
 `stopped_without_changes` (it stopped before changing anything, for example to ask about a
 conflict). `other_plugins_loaded` lists every plugin besides orchestra that the trial loaded;

@@ -9,7 +9,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F01 | Live check of the whole ticket (owner) | — | S | — | todo |
 | F02 | Approval for npm, pip and cargo changes | — | M | 1.5.0 | done |
 | F03 | Replacing a builder without manual cleanup | — | S | 1.5.1 | done |
-| F04 | Accurate guard-denial counts in the evals | — | S | no bump | todo |
+| F04 | Accurate guard-denial counts in the evals | — | S | no bump | done |
 | F05 | Mode rule for longer plans that run in sequence | — | S | 1.8.0-rc.1 | todo |
 | F06 | Eval fixture: plan against a style rule | — | M | no bump | todo |
 | F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | todo |
@@ -143,12 +143,12 @@ graph TD
 **Size:** S
 
 ### Tasks
-- [ ] Count real denials instead of any tool result that contains `orchestra guard:`
-- [ ] Test with a transcript that has both a real denial and a read of the guard's source
+- [x] Count real denials instead of any tool result that contains `orchestra guard:`
+- [x] Test with a transcript that has both a real denial and a read of the guard's source
 
 ### Acceptance criteria
-- [ ] Reading or searching `orchestra_guard.py` adds nothing to the count
-- [ ] Real denials are still counted, for the conductor and for subagents
+- [x] Reading or searching `orchestra_guard.py` adds nothing to the count
+- [x] Real denials are still counted, for the conductor and for subagents
 
 ---
 
