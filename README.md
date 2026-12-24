@@ -98,7 +98,7 @@ folder from git locally).
 | A command that needs your approval runs on its own | denied if the same command also writes files: in `bypassPermissions` mode that can skip the approval |
 | Writes outside a role's scope | denied |
 | Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`), and a new builder can take over the label of one that stopped |
-| Every report ends with a deciding check | SubagentStop sends the report back once if `Deciding check:` is missing |
+| Every report ends with a deciding check | the report is sent back once if `Deciding check:` is missing (SubagentStop, or SubagentHandback in auto mode) |
 
 **Quoted scripts.** The guard also checks the script in `bash -c '…'`, `bash <<< '…'` and `eval '…'`,
 with the same rules as a command typed directly.
