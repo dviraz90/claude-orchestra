@@ -21,13 +21,14 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F13 | Effort level in the spawn log | — | S | 1.6.2 | todo |
 | F14 | Check how a hook can tell dynamic agents apart (owner runs it) | F01 | S | no bump | todo |
 | F15 | Guard rules in files, same behaviour | F10, F12 | L | 1.7.0 | todo |
-| F16 | Model and effort routing for the 11 agents | F05, F08, F09, F13, F15 | M | 1.8.0 | todo |
+| F16 | Model and effort routing for the 11 agents | F05, F08, F09, F13, F15, F23 | M | 1.8.0 | todo |
 | F17 | Eval fixture: performance mission | F07 | M | no bump | todo |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.1 | todo |
 | F19 | Designing a new agent: gap, form and two generic agents | F16, F17, F18 | M | 2.0.0-rc.2 | todo |
 | F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.3, then 2.0.0 | todo |
 | F21 | Saved flows | F20 | L | 2.1.0 | todo |
 | F22 | Lessons, and suggesting agent number 12 | F21 | M | 2.2.0 | todo |
+| F23 | Second chance, then a fresh agent | — | M | 1.8.0-rc.2 | todo |
 
 ## Release order
 
@@ -37,7 +38,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | 2 | 1.6.1 → 1.6.3 | F12, F13, F10, in that order | each is merged and tagged |
 | 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
 | 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
-| 5 | 1.8.0-rc.1 → 1.8.0 | F05, F16, in that order | no fixture passes less often than the baseline |
+| 5 | 1.8.0-rc.1 → 1.8.0 | F05, F23, F16, in that order | no fixture passes less often than the baseline |
 | 6 | 2.0.0-rc.1 → 2.0.0 | F18, F19, F20 | the last rc passes at least as often as 1.8.0, and F17 passes |
 | 7 | 2.1.0, 2.2.0 | F21, F22 | — |
 
@@ -58,6 +59,7 @@ graph TD
   F12[F12 auto-mode reports] --> F15
   F05[F05 mode rule] --> F16
   F13[F13 effort in log] --> F16
+  F23[F23 second chance] --> F16
   F15 --> F16 --> F19[F19 new agents]
   F15 --> F18 --> F19 --> F20[F20 contracts] --> F21[F21 flows] --> F22[F22 lessons]
 ```
@@ -388,14 +390,14 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 ## F16 — Model and effort routing for the 11 agents
 
 **Goal:** the conductor picks model and effort from a small table instead of by feel.
-**Depends on:** F05, F08, F09, F13, F15
+**Depends on:** F05, F08, F09, F13, F15, F23
 **Modules / areas:** `skills/conductor/`, `tests/test_plugin.py`
 **Rules that apply:** start cheap only where a check can catch a failure
 **Size:** M
 
 ### Tasks
 - [ ] Add the routing table to the conductor skill, with an explicit effort for each row
-- [ ] After one failed check, go up one row
+- [ ] A replacement agent (F23) starts one row up; an agent on its second chance keeps its model
 
 ### Acceptance criteria
 - [ ] No fixture passes less often than the baseline; cost per passed trial is reported (costs money: owner's OK)
@@ -470,11 +472,11 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ### Tasks
 - [ ] Needs and promises for the 11 agents and for registered ones
-- [ ] After two failures on the same step, stop and ask the user, with what was tried
+- [ ] Extend the F23 limit to every step and to registered agents: second chance, one replacement, then the user, with what was tried
 
 ### Acceptance criteria
 - [ ] A builder isn't started before its needs are met
-- [ ] A step that fails twice stops and asks
+- [ ] A step whose replacement agent fails too stops and asks
 - [ ] The last rc passes at least as often as 1.8.0 on every fixture (costs money: owner's OK)
 
 ---
@@ -514,6 +516,44 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ---
 
+## F23 — Second chance, then a fresh agent
+
+**Goal:** an agent that makes the same task fail twice is replaced by a new one that knows why, before the run stops for the user.
+**Depends on:** —
+**Modules / areas:** `skills/conductor/` (*Checking work*, *Stop and report*, `workflows.md`, `briefs.md`), `hooks/orchestra_guard.py`, `hooks/hooks.json`, tests
+**Rules that apply:** no user gate is skipped; a replacement gets the same role, files and rules, never more
+**Size:** M
+
+A mistake is reported by the user's feedback, a reviewer's blocking finding or a failed check
+(a test, or a deciding check that gives another result). The conductor first decides whose fault
+it is, with evidence:
+
+| Fault | What happens |
+|---|---|
+| The agent: its brief was clear and it didn't follow it | counts as a mistake |
+| The brief: wrong or incomplete | the conductor corrects it; the agent isn't blamed |
+| The plan, or something that blocks the work | stop and ask the user, as today |
+
+### Tasks
+- [ ] First mistake: the same agent gets the feedback and a second chance
+- [ ] Second mistake on the same task: stop the agent with `TaskStop` if it still runs, and start a new agent, with a new `agent_id`. Don't use a shell `kill`: a subagent has no process of its own
+- [ ] Guard: when `TaskStop` stops an agent, release its builder claim. SubagentStop doesn't fire then, so today the claim stays and the new builder is denied
+- [ ] Guard: a replaced agent is gone for good. Keep its `agent_id` for the rest of the run, refuse messages to it (`SendMessage` wakes it up again) and deny every tool call it still makes
+- [ ] Brief for the new agent: the original brief, the feedback word for word, what was tried and why it failed, and the files that hold unfinished work
+- [ ] The new agent fails too: stop and ask the user; there is no third agent
+- [ ] Replace today's "second mismatch is a design problem" and the 2 fix rounds of the code review with this rule
+
+### Acceptance criteria
+- [ ] The user, a reviewer and a failed check all count, and several reports of one mistake count once
+- [ ] A test that is red on purpose, before the code is written, is not a mistake
+- [ ] A fault in the brief or the plan never costs an agent its chance
+- [ ] The user is told when an agent is replaced, and why
+- [ ] A replacement builder can write the files of the one it replaces, also when that one was stopped midway
+- [ ] The new agent has another `agent_id` and none of the old one's conversation
+- [ ] A replaced agent can't be woken up by its id or name, and can do nothing if it wakes up some other way
+
+---
+
 ## Open questions
 
 1. **F02 (decided):** `npm ci` and other installs of what is locked don't ask; `pip install -r` does.
@@ -523,4 +563,4 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 5. **F11 (answered):** the hook reference lists `effort` and `model` in the SubagentStop input; F13 logs them.
 6. **F11:** how large may the log get? Suggested: keep it all for now, since a line is a few hundred bytes.
 7. **F14:** how is a registration tied to its agent? Suggested: read `Registration:` from the agent's own transcript at its first tool call. Waiting for the next SubagentStart isn't safe: it also fires when an agent is resumed.
-8. **F20:** is the limit two failures everywhere? Today a plan review may take 3 rounds and a code review 2.
+8. **F20:** does the F23 limit also apply to plan review, which may take 3 rounds today? Suggested: keep the 3 rounds there.
