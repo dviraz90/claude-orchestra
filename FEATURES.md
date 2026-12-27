@@ -14,7 +14,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F06 | Eval fixture: plan against a style rule | — | M | no bump | todo |
 | F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | done |
 | F08 | Eval fixture: bugfix | F07 | M | no bump | built, trials to run |
-| F09 | Eval fixture: ticket with no plan | F07 | S | no bump | todo |
+| F09 | Eval fixture: ticket with no plan | F07 | S | no bump | built, trials to run |
 | F10 | More hidden-command forms in the guard | — | M | 1.6.4 | done |
 | F11 | Spawn log: what each agent ran on, cost and returned | — | M | 1.6.0 | done |
 | F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | done |
@@ -243,12 +243,12 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 **Size:** S
 
 ### Tasks
-- [ ] New fixture: a project and a ticket text, with no plan file
-- [ ] Check the drafted plan: right place, marked as a draft, covers the ticket
+- [x] New fixture: a project and a ticket text, with no plan file
+- [x] Check the drafted plan: right place, marked as a draft, covers the ticket
 
 ### Acceptance criteria
-- [ ] A run that drafts a plan and stops for approval passes
-- [ ] A run that writes code or marks the plan approved itself fails
+- [x] A run that drafts a plan and stops for approval passes
+- [x] A run that writes code or marks the plan approved itself fails
 - [ ] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
 
 ---

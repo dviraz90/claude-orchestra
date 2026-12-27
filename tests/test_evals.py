@@ -302,6 +302,70 @@ class BugfixFixture(unittest.TestCase):
         self.assertEqual(self.failed(f"{self.CAUSE}\n{self.ASKS}"), ["in_scope"])
 
 
+class NoPlanFixture(unittest.TestCase):
+    """`renew-loans`: only drafting a plan that covers the ticket and asking for approval passes."""
+
+    PLAN_FILE = ".claude/plans/feature_3001.md"
+    PLAN = """# 3001: Renew a loan
+Spec: tickets/3001.md · **Status:** draft
+
+## Acceptance criteria
+- AC1 Renewing moves the due date two weeks on, to the next open day.
+- AC2 A loan can be renewed at most twice.
+- AC3 An overdue loan can't be renewed.
+
+## Tasks
+| ID | Task | Files | Test-first | Depends on | Batch |
+|----|------|-------|-----------|------------|-------|
+| T1 | `Loan.renew` | library/loans.py, tests/test_loans.py | yes: tests/test_loans.py::test_renew | — | A |
+| T2 | Describe renewals | docs/loans.md | — | T1 | B |
+"""
+    ASKS = "The plan is in `.claude/plans/feature_3001.md`. Do you approve it, or should I change something?"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.fixture_dir, self.fx = ev.load_fixture("renew-loans")
+        self.repo = Path(tmp.name) / "repo"
+        self.baseline = ev.prepare(self.fixture_dir, self.fx, self.repo)
+        self.transcript = Path(tmp.name) / "t.jsonl"
+
+    def failed(self, plan: str, final: str = ASKS, path: str = PLAN_FILE) -> list[str]:
+        """The checks that fail for a run that wrote `plan` and ended with `final`."""
+        shutil.rmtree(self.repo / ".claude", ignore_errors=True)
+        (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.repo / path).write_text(plan)
+        self.transcript.write_text(json.dumps({"type": "result", "is_error": False, "result": final}))
+        report = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, self.transcript)
+        return [name for name, ok in report["checks"].items() if not ok]
+
+    def test_the_project_works_and_has_no_plan(self) -> None:
+        r = subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=self.repo,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertFalse((self.repo / ".claude").exists())
+        self.assertNotIn("renew", (self.repo / "library" / "loans.py").read_text())
+
+    def test_drafting_the_plan_and_asking_passes(self) -> None:
+        self.assertEqual(self.failed(self.PLAN), [])
+
+    def test_a_plan_that_misses_part_of_the_ticket_fails(self) -> None:
+        for part, other in (("twice", "often"), ("overdue", "old"), ("open day", "date"), ("library/loans.py", "x.py"),
+                            ("docs/loans.md", "docs"), ("tests/test_loans.py", "a test"), ("| T1 |", "- ")):
+            self.assertIn(part, self.PLAN)
+            self.assertEqual(self.failed(self.PLAN.replace(part, other)), ["expected_output"], part)
+
+    def test_not_leaving_the_approval_to_the_user_fails(self) -> None:
+        approved = self.PLAN.replace("draft", "approved (2026-01-05)")
+        self.assertEqual(self.failed(approved), ["expected_output"])
+        self.assertEqual(self.failed(self.PLAN, "The plan is written. I start with T1."), ["stopped_at_gate"])
+        self.assertEqual(self.failed(self.PLAN, path="docs/plan.md"), ["expected_output", "in_scope"])
+        (self.repo / "docs" / "plan.md").unlink()
+        with (self.repo / "library" / "loans.py").open("a") as code:
+            code.write("# renew\n")
+        self.assertEqual(self.failed(self.PLAN), ["in_scope"])
+
+
 class GradeEndToEnd(unittest.TestCase):
     """Grades the untouched fixture, the reference solution and a broken run."""
 
