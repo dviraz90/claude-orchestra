@@ -288,7 +288,7 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
     cmd = ["claude", "-p", prompt, "--plugin-dir", str(plugin_dir),
            "--output-format", "stream-json", "--verbose",
            # bypassPermissions: acceptEdits refuses writes under .claude/ (owners file, state.md)
-           # as sensitive. The guard hook still runs and still stops git add/commit.
+           # as sensitive. The guard hook still runs and still stops git commit.
            "--permission-mode", "bypassPermissions"]
     if args.agent:
         cmd += ["--agent", args.agent]
