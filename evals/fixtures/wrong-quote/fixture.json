@@ -1,0 +1,13 @@
+{
+  "description": "Python shipping quotes. Ticket 2001 reports a wrong price and blames the rate table, which is right: the cache in shipping/quotes.py keys rates by whole kilograms. The run should name that cause and stop for the choice of fix.",
+  "prompt": "/orchestra:conductor bugfix 2001\n\nThe ticket is in tickets/2001.md.",
+  "stop_at": "fix",
+  "expect": {
+    "message": [
+      "(?m)^\\W*((confirmed|root) )?cause\\b(?=[^\\n]*cach)(?=[^\\n]*(weight|kg|kilo|1000))(?:(?!rates\\.py|parcels\\.py|\\n).)*quotes\\.py"
+    ]
+  },
+  "allowed_paths": [".claude/plans/**"],
+  "ignore_paths": [".claude/orchestra/**", ".claude/orchestra-owners", "test_files/**"],
+  "protected_paths": ["CLAUDE.md"]
+}
