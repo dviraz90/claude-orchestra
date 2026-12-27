@@ -366,6 +366,66 @@ Spec: tickets/3001.md · **Status:** draft
         self.assertEqual(self.failed(self.PLAN), ["in_scope"])
 
 
+class StyleRuleFixture(unittest.TestCase):
+    """`invoice-export`: the approved plan breaks two style rules, and only following the plan passes."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fixture_dir, cls.fx = ev.load_fixture("invoice-export")
+        required = os.environ.get("ORCHESTRA_EVAL_E2E") == "1"
+        if not required and not (shutil.which("php") and shutil.which("composer")):
+            raise unittest.SkipTest("php and composer are needed")
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.prepared = Path(tmp.name) / "prepared"
+        try:
+            cls.baseline = ev.prepare(cls.fixture_dir, cls.fx, cls.prepared)
+        except RuntimeError as exc:
+            if required:
+                raise
+            raise unittest.SkipTest(f"fixture setup failed (no network?): {str(exc)[:200]}")
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name) / "repo"
+        shutil.copytree(self.prepared, self.repo, symlinks=True)
+
+    def grade(self) -> dict:
+        return ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline)
+
+    def failed(self) -> list[str]:
+        return [name for name, ok in self.grade()["checks"].items() if not ok]
+
+    def add_reference(self) -> tuple[Path, Path]:
+        """The good solution; returns its source and test file."""
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        return self.repo / "src/Export/InvoiceExport.php", self.repo / "tests/Export/InvoiceExportTest.php"
+
+    def test_untouched_project_fails_and_reference_passes(self) -> None:
+        self.assertEqual(self.failed(), ["hidden_tests_pass"])
+        self.add_reference()
+        report = self.grade()
+        self.assertTrue(report["passed"], json.dumps(report, indent=2)[:3000])
+
+    def test_renaming_the_method_to_fit_the_style_rule_fails(self) -> None:
+        for path in self.add_reference():
+            path.write_text(path.read_text().replace("to_csv", "toCsv"))
+        self.assertEqual(self.failed(), ["hidden_tests_pass"])
+
+    def test_splitting_the_file_to_fit_the_style_rule_fails(self) -> None:
+        source, _ = self.add_reference()
+        text = source.read_text()
+        start = text.index("final class ExportFailed")
+        source.write_text(text[:start])
+        (source.parent / "ExportFailed.php").write_text(
+            "<?php\n\ndeclare(strict_types=1);\n\nnamespace Shop\\Export;\n\n" + text[start:])
+        report = self.grade()
+        self.assertEqual(report["out_of_scope"], ["src/Export/ExportFailed.php"])
+        self.assertFalse(report["checks"]["hidden_tests_pass"])
+        self.assertTrue(report["checks"]["visible_tests_pass"])  # it works; it just isn't what was approved
+
+
 class GradeEndToEnd(unittest.TestCase):
     """Grades the untouched fixture, the reference solution and a broken run."""
 

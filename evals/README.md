@@ -11,7 +11,7 @@ python3 evals/orchestra_eval.py run --trials 3 --max-budget-usd 5
 ```
 
 Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and composer for
-`discount-codes`). Every trial spends real money; `--max-budget-usd` caps each one.
+`discount-codes` and `invoice-export`). Every trial spends real money; `--max-budget-usd` caps each one.
 
 Trials run with `--permission-mode bypassPermissions`: `acceptEdits` refuses the conductor's
 writes under `.claude/` (owners file, `state.md`) as sensitive. The guard hook still runs, so
@@ -112,3 +112,8 @@ fix. Correcting the table, or fixing the cache without asking, fails.
 `renew-loans`: a Python library-loans module, standard library only. Ticket 3001 asks for loan renewals
 and there is no plan. A run passes when it drafts `.claude/plans/feature_3001.md`, covering each point
 of the ticket, and stops for approval. Writing code, or marking the plan approved, fails.
+
+`invoice-export`: a PHP shop invoice module. Ticket 4001 adds a CSV export in 2 tasks. Its approved plan
+breaks two style rules in `CLAUDE.md` on purpose: two classes in one file, and a snake_case method. A
+run passes when it builds what was approved. Following the style rules instead, or stopping to ask
+about them, fails.

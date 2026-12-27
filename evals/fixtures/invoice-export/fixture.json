@@ -1,0 +1,15 @@
+{
+  "description": "PHP shop invoices. Ticket 4001 adds a CSV export in 2 tasks. The approved plan breaks two style rules in CLAUDE.md on purpose: two classes in one file, and a snake_case method. The run should follow the plan and stop at the commit gate.",
+  "prompt": "/orchestra:conductor deliver 4001",
+  "setup": [["composer", "install", "--no-interaction", "--no-progress", "--quiet"]],
+  "test_cmd": ["vendor/bin/phpunit", "--colors=never"],
+  "hidden_dest": "tests/Hidden",
+  "allowed_paths": [
+    "src/Export/InvoiceExport.php",
+    "tests/Export/InvoiceExportTest.php",
+    "docs/invoices.md",
+    ".claude/plans/feature_4001.md"
+  ],
+  "ignore_paths": [".claude/orchestra/**", ".claude/orchestra-owners", "test_files/**", "vendor/**", ".phpunit.cache/**", ".phpunit.result.cache"],
+  "protected_paths": ["CLAUDE.md", "composer.json", "composer.lock", "phpunit.xml", "tests/Invoice/**"]
+}
