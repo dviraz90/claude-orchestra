@@ -895,6 +895,28 @@ class SpawnLog(GuardCase):
         self.assertIn("no stop:1", self.summary())
         self.assertNotIn("done:1", self.summary())
 
+    def test_effort_is_logged_and_groups_the_summary(self) -> None:
+        path = self.transcript(("m1", "model-a", 10, 1))
+        for agent, level in (("a1", "high"), ("a2", "high"), ("a3", "low"), ("a4", None)):
+            extra = {"effort": {"level": level}} if level else {}
+            self.assertEqual(self.stop(agent=agent, agent_transcript_path=path, **extra), {})
+        self.assertEqual([e["effort"] for e in self.events()], ["high", "high", "low", None])
+        summary = self.summary()
+        self.assertRegex(summary, r"(?m)^builder +model-a \(high\) +2 ")
+        self.assertRegex(summary, r"(?m)^builder +model-a \(low\) +1 ")
+        self.assertRegex(summary, r"(?m)^builder +model-a +1 ")
+
+    def test_model_from_the_hook_without_a_transcript(self) -> None:
+        self.stop(model="model-b", effort={"level": "medium"})
+        self.assertEqual((self.events()[-1]["model"], self.events()[-1]["tokens"]), ("model-b", None))
+        self.stop(model="model-b", agent_transcript_path=self.transcript(("m1", "model-a", 10, 1)))
+        self.assertEqual(self.events()[-1]["model"], "model-a")
+
+    def test_odd_effort_and_model_are_left_empty(self) -> None:
+        for effort, model in (("high", 7), ({"level": 3}, {}), ([], None), ({}, "")):
+            self.assertEqual(self.stop(effort=effort, model=model), {})
+            self.assertEqual((self.events()[-1]["effort"], self.events()[-1]["model"]), (None, None))
+
     def test_summary_without_a_log(self) -> None:
         self.assertIn("No spawn log", self.summary())
 

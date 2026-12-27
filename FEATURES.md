@@ -18,7 +18,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F10 | More hidden-command forms in the guard | — | M | 1.6.4 | todo |
 | F11 | Spawn log: what each agent ran on, cost and returned | — | M | 1.6.0 | done |
 | F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | done |
-| F13 | Effort level in the spawn log | — | S | 1.6.3 | todo |
+| F13 | Effort level in the spawn log | — | S | 1.6.3 | done |
 | F14 | Check how a hook can tell dynamic agents apart (owner runs it) | F01 | S | no bump | todo |
 | F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | todo |
 | F16 | Model and effort routing for the 11 agents | F05, F08, F09, F13, F15, F23 | M | 1.8.0 | todo |
@@ -341,12 +341,12 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 **Size:** S
 
 ### Tasks
-- [ ] Log `effort` from the SubagentStop input
-- [ ] Take the model from the same input when the transcript can't be read
+- [x] Log `effort` from the SubagentStop input
+- [x] Take the model from the same input when the transcript can't be read
 
 ### Acceptance criteria
-- [ ] `--log-summary` groups by role, model and effort
-- [ ] Without these fields (older Claude Code) the agent still stops normally
+- [x] `--log-summary` groups by role, model and effort
+- [x] Without these fields (older Claude Code) the agent still stops normally
 
 ---
 
