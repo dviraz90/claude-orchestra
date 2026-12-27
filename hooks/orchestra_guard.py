@@ -161,6 +161,9 @@ BLOCK_CLOSE = {"fi", "done", "esac", "}"}
 KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "{", "!", "coproc"}
 SUBST = "$SUBST"  # stands for a command substitution whose command is checked on its own
 MAX_NESTING = 5
+XARGS = "$FILES_FROM_XARGS"  # stands for arguments that xargs reads and the guard can't see
+XARGS_TAKES_VALUE = re.compile(r"-[0rtpxo]*[aEILnPsd]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)")
+SSH_TAKES_VALUE = re.compile(r"-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSWw]")
 # Commands that write no file, so they may share a command line with one that needs approval.
 BESIDE_ASK = BLOCK_OPEN | BLOCK_CLOSE | {
     ":", "[", "cat", "cd", "date", "echo", "exit", "export", "false", "grep", "head", "ls",
@@ -492,6 +495,10 @@ def tokenize(cmd: str) -> list[str]:
     return out
 
 
+class TooDeep(Exception):
+    """A command nested deeper than the guard looks."""
+
+
 class Unsure(Exception):
     """The scanner does not follow this shell syntax; the caller must not trust it."""
 
@@ -686,44 +693,122 @@ def heredocs_only_copied(segs: list[Segment]) -> bool:
 
 
 def shell_script(seg: list[str]) -> str | None:
-    """The script that `bash -c '...'`, `bash <<< '...'` or `eval '...'` in this segment runs, or None."""
+    """The script this segment gives to a shell to run (`bash -c '...'`, `eval '...'`, `ssh host ...`), or None."""
+    return shell_call(seg)[0]
+
+
+def shell_call(seg: list[str]) -> tuple[str | None, bool]:
+    """The script a segment gives to a shell, and whether that shell reads its script from its input."""
     words, redirs = split_redirects(seg)
     stripped = strip_wrappers(words)
     if not stripped:
-        return None
-    if stripped[0] == "eval":
-        return " ".join(w for w in stripped[1:] if w != "--")
+        return None, False
+    here = next((text for op, text in redirs if op == "<<<"), None)
+    first = os.path.basename(stripped[0])
+    if first == "eval":
+        return " ".join(w for w in stripped[1:] if w != "--"), False
+    if first in ("source", "."):
+        return None, len(stripped) == 1  # source <(...): the file is a process substitution
+    if first == "su":
+        for n, w in enumerate(stripped):
+            if w.startswith("--command="):
+                return w.split("=", 1)[1], False
+            if w == "--command" or re.fullmatch(r"-[a-z]*c", w):
+                return " ".join(stripped[n + 1:n + 2]), False
+        return here, here is None
+    if first == "ssh":
+        rest = stripped[1:]
+        while rest and rest[0].startswith("-"):
+            rest = rest[2 if SSH_TAKES_VALUE.fullmatch(rest[0]) else 1:]
+        script = " ".join(w for w in rest[1:] if w != "--") or here
+        return script, script is None
     starts = [0]
-    if os.path.basename(stripped[0]) in {"xargs", "find"} or WRAPPERS & {os.path.basename(w) for w in words}:
+    if first in {"xargs", "find"} or WRAPPERS & {os.path.basename(w) for w in words}:
         starts = list(range(len(stripped)))  # the shell comes after options: sudo -u x bash -c
     for start in starts:
         if os.path.basename(stripped[start]) not in SHELLS:
             continue
-        rest, is_script = stripped[start + 1:], False
+        rest, is_script, from_input = stripped[start + 1:], False, False
         while rest and rest[0][:1] in ("-", "+") and len(rest[0]) > 1:
             opt = rest.pop(0)
             if opt == "--":
                 break
             if not opt.startswith("--"):
                 is_script = is_script or (opt[0] == "-" and "c" in opt)
+                from_input = from_input or (opt[0] == "-" and "s" in opt)
             if opt in ("--rcfile", "--init-file") or (not opt.startswith("--") and re.search("[oO]", opt)):
                 rest = rest[1:]  # this option takes a value
         if is_script and rest:
-            return rest[0]
-        if not rest:
-            return next((text for op, text in redirs if op == "<<<"), None)
-    return None
+            return rest[0], False
+        if not rest or from_input or rest[0] in ("-", "/dev/stdin"):
+            return here, here is None
+    return None, False
 
 
-def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True) -> list[list[Segment]] | None:
+def printed(seg: list[str]) -> list[str]:
+    """The texts an `echo` or `printf` in this segment prints, as far as they are written out."""
+    words = strip_wrappers(split_redirects(seg)[0])
+    if words[:1] == ["echo"]:
+        while len(words) > 1 and re.fullmatch(r"-[neE]+", words[1]):
+            del words[1]
+        texts = [" ".join(words[1:])]
+    elif words[:1] == ["printf"] and len(words) > 1:
+        text, args = words[1], words[2:]
+        for arg in args:
+            text = re.sub(r"%[bqs]", lambda _: arg, text, count=1)
+        texts = [text, *args]  # a format is used again for the arguments it has no room for
+    else:
+        return []
+    return [text.replace("\\n", "\n") for text in texts]
+
+
+def xargs_command(segs: list[Segment], i: int) -> str | None:
+    """The command `xargs` runs in segment i, with the arguments it reads, or None."""
+    words = strip_wrappers(split_redirects(segs[i][1])[0])
+    if not words or os.path.basename(words[0]) != "xargs":
+        return None
+    rest, marker = words[1:], ""
+    while rest and rest[0].startswith("-") and len(rest[0]) > 1:
+        opt = rest.pop(0)
+        if opt == "--":
+            break
+        value = rest.pop(0) if rest and XARGS_TAKES_VALUE.fullmatch(opt) else ""
+        if m := re.fullmatch(r"(?:-[0rtpxo]*[Ii]|--replace=?)(.*)", opt, re.S):
+            marker = m.group(1) or value or "{}"
+    if not rest:
+        return None
+    before = printed(segs[i - 1][1]) if i and segs[i][0] in ("|", "|&") and segs[i - 1][0] not in ("|", "|&") else []
+    args = " ".join(before[:1]).split() or [XARGS]
+    if marker:
+        return "\n".join(shlex.join(w.replace(marker, a) for w in rest) for a in args)
+    return shlex.join(rest + args)
+
+
+def runs_output(segs: list[Segment]) -> bool:
+    """True if something in this command runs text that another command prints."""
+    for before, seg, after in segs:
+        script, from_input = shell_call(seg)
+        words, _ = split_redirects(seg)
+        if from_input and (before in ("|", "|&") or (after == "(" and seg[-1] == "<")):
+            return True
+        if script is not None and (SUBST in script or (after == "(" and seg[-1] == "$")):
+            return True
+        if strip_wrappers(words)[:1] in ([SUBST], ["$"]):
+            return True  # $(echo git push)
+    return False
+
+
+def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True,
+             printed_runs: bool = False) -> list[list[Segment]] | None:
     """The command's segments, then those of each command nested in quotes, backticks or a heredoc.
 
     Scripts given to a shell as an argument (`bash -c '...'`) count as nested commands too.
-    `runs`: the output of this command is itself run, so heredoc text is code, not data.
+    `runs`: the output of this command may itself be run, so heredoc text is code, not data.
+    `printed_runs`: it certainly is, so what `echo` and `printf` print is code too.
     None when a part cannot be parsed. Not `strict`: only when the outer command cannot.
     """
     if depth > MAX_NESTING:
-        return None
+        raise TooDeep
     found = Found()
     try:
         code, _ = scan(cmd, 0, False, found)
@@ -743,9 +828,14 @@ def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True) 
     variables = Variables()
     for _, seg, _ in segs:
         variables.learn(seg)
-    scripts = [s for _, seg, _ in segs if (script := shell_script(seg)) for s in variables.expand(script)]
+    scripts = [script for _, seg, _ in segs if (script := shell_script(seg))]
+    scripts += [script for i in range(len(segs)) if (script := xargs_command(segs, i))]
+    printed_runs = printed_runs or runs_output(segs)
+    if printed_runs:
+        scripts += [text for _, seg, _ in segs for text in printed(seg)]
+    scripts = [s for script in scripts for s in variables.expand(script)]
     for sub in found.commands + scripts + (found.heredocs if runs else []):
-        parts = segments(sub, runs, depth + 1, strict)
+        parts = segments(sub, runs, depth + 1, strict, printed_runs and sub in found.commands)
         if parts is None:
             if sure and strict:
                 return None
@@ -991,7 +1081,10 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     cwd = Path(data.get("cwd") or root)
     active = run_active(root)
     where, variables = Cwd(cwd), Variables()
-    parts = segments(cmd)
+    try:
+        parts = segments(cmd)
+    except TooDeep:
+        return "deny", "orchestra guard: this command is nested too deep to check; split it into simpler commands."
     if parts is None:
         if role is not None and role != "other":
             return "deny", "orchestra guard: could not parse this command; split it into simpler commands."
@@ -1085,8 +1178,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 beside += [f"writes {t}" for t in rest]
             elif role == "other":
                 beside.append(f"writes {targets[0]}")
-        elif (script := shell_script(seg)) is not None and "$" not in script:
-            pass  # its script is checked as commands of its own
+        elif name == "xargs" or ((script := shell_script(seg)) is not None and "$" not in script):
+            pass  # what it runs is checked as commands of its own
         elif not any(d[0] == "ask" for d in decisions[earlier:]):
             harmless = git_sub(words) in BESIDE_ASK_GIT if name == "git" else name in BESIDE_ASK
             if not harmless or any(w.startswith("--output") for w in words):
