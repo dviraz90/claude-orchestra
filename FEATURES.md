@@ -15,7 +15,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | todo |
 | F08 | Eval fixture: bugfix | F07 | M | no bump | todo |
 | F09 | Eval fixture: ticket with no plan | F07 | S | no bump | todo |
-| F10 | More hidden-command forms in the guard | — | M | 1.6.4 | todo |
+| F10 | More hidden-command forms in the guard | — | M | 1.6.4 | done |
 | F11 | Spawn log: what each agent ran on, cost and returned | — | M | 1.6.0 | done |
 | F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | done |
 | F13 | Effort level in the spawn log | — | S | 1.6.3 | done |
@@ -262,15 +262,15 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 **Size:** M
 
 ### Tasks
-- [ ] Check text piped to a shell: `echo 'git push' | bash`, `bash <(…)`
-- [ ] Check the command after `xargs`, `su -c` and `ssh`
-- [ ] Never let the conductor run a script nested too deep to check
-- [ ] Decide on `python3 -c` (see *Open questions*)
+- [x] Check text piped to a shell: `echo 'git push' | bash`, `bash <(…)`
+- [x] Check the command after `xargs`, `su -c` and `ssh`
+- [x] Never let the conductor run a script nested too deep to check
+- [x] Decide on `python3 -c` (see *Open questions*)
 
 ### Acceptance criteria
-- [ ] Each form with `git push` is denied, for the conductor and for specialists
-- [ ] Harmless uses (`echo x | grep y`, `ls | xargs wc -l`) are still allowed
-- [ ] The README says which forms the guard can't see
+- [x] Each form with `git push` is denied, for the conductor and for specialists
+- [x] Harmless uses (`echo x | grep y`, `ls | xargs wc -l`) are still allowed
+- [x] The README says which forms the guard can't see
 
 ---
 
@@ -580,7 +580,7 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 1. **F02 (decided):** `npm ci` and other installs of what is locked don't ask; `pip install -r` does.
 2. **F02 (decided):** pnpm, yarn, bun, uv and poetry are covered too.
 3. **F05:** which mode? Suggested: one builder at a time in plan order, with tester and reviewer as in team mode.
-4. **F10:** `python3 -c` can't be checked reliably. Suggested: say so in the README and leave it.
+4. **F10 (decided):** `python3 -c` can't be checked reliably; the README says so.
 5. **F11 (answered):** the hook reference lists `effort` and `model` in the SubagentStop input; F13 logs them.
 6. **F11:** how large may the log get? Suggested: keep it all for now, since a line is a few hundred bytes.
 7. **F14:** how is a registration tied to its agent? Suggested: read `Registration:` from the agent's own transcript at its first tool call. Waiting for the next SubagentStart isn't safe: it also fires when an agent is resumed.

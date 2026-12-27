@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -399,6 +400,56 @@ class ShellParsing(GuardCase):
     def test_continued_lines_are_one_command(self) -> None:
         self.check("test-author", "deny", "git \\\n  push", "bash -c 'git \\\n  push'")
         self.check("test-author", "allow", "echo a \\\n  git push")
+
+    HIDDEN_PUSH = (
+        # text piped to a shell, or read by one
+        "echo 'git push' | bash", 'echo "git push" | sh -s', "echo -n git push | sudo bash", "printf 'git push\\n' | bash",
+        "printf 'git %s' push | bash", "printf '%s\\n' ls 'git push' | bash -", "echo 'ls\ngit push' | bash -s -- a b",
+        "echo 'git push' | tee /dev/null | bash", "(echo ls; echo 'git push') | bash", "c='git push'; echo $c | bash",
+        "bash <(echo 'git push')", "source <(echo 'git push')", ". <(printf 'git push')", "bash < <(echo 'git push')",
+        'bash -c "$(echo git push)"', 'eval "$(echo git push)"', "$(echo git push)", "eval `echo git push`",
+        "bash -s x <<< 'git push'", "echo 'git push' | ssh host",
+        # xargs, su and ssh
+        "ls | xargs git push", "ls | xargs -n1 -I {} git push {}", "ls | xargs -0rn 1 git push", "xargs -a f git push",
+        "ls | xargs --max-args 1 git push", "echo push | xargs git", "echo push | xargs -I{} git {}",
+        "ls | sudo xargs git push", "ls | xargs env A=1 git push", "ls | xargs bash -c 'git push'",
+        "su -c 'git push'", "su root -c 'git push'", "su - root -c 'git push'", "su --command='git push' root", "su -lc 'git push'",
+        "ssh host git push", "ssh -p 22 -i key user@host 'cd app && git push'", "ssh -tt host -- git push",
+        "ssh -oBatchMode=yes host \"bash -c 'git push'\"",
+    )
+
+    def test_commands_handed_to_something_else(self) -> None:
+        self.start_run()
+        for role in (None, "test-author", "reviewer"):
+            self.check(role, "deny", *self.HIDDEN_PUSH)
+
+    def test_handed_commands_follow_every_rule(self) -> None:
+        self.start_run()
+        self.check("test-author", "deny", "ls | xargs rm", "echo src/a.py | xargs rm", "echo 'rm -rf src' | bash",
+                   "ls | xargs vendor/bin/phpunit", "ls | xargs -I{} cp {} src/")
+        self.check("reviewer", "deny", "ls | xargs rm", "ssh host 'rm x'", "echo 'echo x > a' | bash")
+        self.check(None, "deny", "ls vendor | xargs -I{} rm vendor/{}")
+        self.check(None, "ask", "git ls-files -m | xargs git add", "echo x | xargs composer require",
+                   "su -c 'npm install x'", "ssh host 'php artisan migrate'")
+
+    def test_harmless_handed_commands(self) -> None:
+        self.start_run()
+        for role in (None, "test-author", "reviewer"):
+            self.check(role, "allow", "echo x | grep y", "ls | xargs wc -l", "ls | xargs", "ls | xargs -0 -n 1 grep -l x",
+                       "echo 'git push' | grep push", "echo 'git push' | cat", "echo 'ls -la' | bash",
+                       "echo 'git push'; ls | wc -l", "ls | xargs echo git push", "bash <(echo ls)", "ssh host uptime",
+                       "ssh host", "su", "su root", 'echo "$(echo git push)"', "diff <(echo 'git push') <(ls)",
+                       "bash x.sh; echo 'git push'")
+        self.check("test-author", "allow", "echo tests/a.txt | xargs rm", "echo 'rm tests/a.txt' | bash")
+
+    def test_script_nested_too_deep_to_check(self) -> None:
+        self.start_run()
+        cmd = "git push"
+        for _ in range(8):
+            cmd = f"bash -c {shlex.quote(cmd)}"
+        subst = "$(" * 9 + "git push" + ")" * 9
+        for role in (None, "test-author"):
+            self.check(role, "deny", cmd, f"echo {subst}")
 
     def test_known_variables_are_checked_by_value(self) -> None:
         self.check("test-author", "allow", "for f in tests/a tests/b; do sed -i s/x/y/ $f; done",

@@ -101,8 +101,10 @@ folder from git locally).
 | An agent the conductor stopped is gone for good (`.claude/orchestra/stopped.txt`) | during a run: messages to it are refused and its commands and edits denied; its files and test lock are released for a new agent |
 | Every report ends with a deciding check | the report is sent back once if `Deciding check:` is missing (SubagentStop, or SubagentHandback in auto mode) |
 
-**Quoted scripts.** The guard also checks the script in `bash -c '…'`, `bash <<< '…'` and `eval '…'`,
-with the same rules as a command typed directly.
+**Handed-over commands.** The guard also checks a command that is given to something else to run, with
+the same rules as one typed directly: `bash -c '…'`, `bash <<< '…'`, `eval '…'`, `su -c '…'`,
+`ssh host …`, `… | xargs <command>`, and text from `echo` or `printf` that a shell runs
+(`echo '…' | bash`, `bash <(echo '…')`). A command nested too deep to check is denied.
 
 **Dependencies.** Composer, npm, pnpm, yarn, bun, pip, uv, poetry and cargo are covered: the commands
 that add, update or remove packages, and their manifest and lock files. Installing exactly what is
@@ -123,8 +125,9 @@ commands that restore a file, such as `git restore composer.json`.
 It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` as text, not as
 commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
 line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` are checked too.
-It does not see a command handed over in other ways, such as `echo 'git push' | bash`,
-`xargs git push` or `ssh`.
+It can't see what is inside a script file or a download (`bash deploy.sh`, `cat x.sh | bash`,
+`curl … | bash`), what another language runs (`python3 -c`, `node -e`), or a command after `find -exec`
+that isn't a shell.
 The test lock is released when the command ends, whether it passes or fails
 (PostToolUse and PostToolUseFailure). Background test commands release it as soon as they start. When agent teams are on, a
 teammate is recognised by its `agent_type`. A session started with `--agent conductor` is the
