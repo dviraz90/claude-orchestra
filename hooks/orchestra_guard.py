@@ -4,7 +4,7 @@
 Enforces the conductor operation schema:
 
 - No agent runs `git push`, `git merge` or `git pull`.
-- Only the conductor stages and commits, and only on the user's OK (asks).
+- Only the conductor stages and commits, and commits only on the user's OK (asks).
 - Only `tester` and the conductor run tests, one at a time (lock file).
 - Nobody edits a real `vendor/` directory.
 - Only the conductor edits `CLAUDE.md`.
@@ -168,7 +168,7 @@ SSH_TAKES_VALUE = re.compile(r"-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSW
 BESIDE_ASK = BLOCK_OPEN | BLOCK_CLOSE | {
     ":", "[", "cat", "cd", "date", "echo", "exit", "export", "false", "grep", "head", "ls",
     "printf", "pwd", "set", "tail", "test", "true", "wc"}
-BESIDE_ASK_GIT = {"branch", "checkout", "diff", "log", "ls-files", "reset", "rev-parse", "show", "status", "switch"}
+BESIDE_ASK_GIT = {"add", "branch", "checkout", "diff", "log", "ls-files", "reset", "rev-parse", "show", "stage", "status", "switch"}
 LOCK_STALE_SECONDS = 30 * 60
 
 # ---------------------------------------------------------------- helpers
@@ -667,6 +667,11 @@ def split_segments(toks: list[str]) -> list[Segment]:
     return out
 
 
+def rough_segments(cmd: str) -> list[Segment]:
+    """The commands in text that can't be parsed, split at every separator, quoted or not."""
+    return [("", part.split(), "") for part in re.split(r"&&|\|\||[;|\n]|(?<![<>])&(?!>)", cmd) if part.strip()]
+
+
 def heredocs_only_copied(segs: list[Segment]) -> bool:
     """True if every heredoc feeds cat, tee or git commit and nothing in the command could run its text."""
     cmds = []
@@ -839,7 +844,7 @@ def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True,
         if parts is None:
             if sure and strict:
                 return None
-            parts = [[("", sub.split(), "")]]
+            parts = [rough_segments(sub)]
         out += parts
     return out
 
@@ -1088,7 +1093,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     if parts is None:
         if role is not None and role != "other":
             return "deny", "orchestra guard: could not parse this command; split it into simpler commands."
-        parts = segments(cmd, strict=False) or [[("", cmd.split(), "")]]
+        parts = segments(cmd, strict=False) or [rough_segments(cmd)]
         beside = ["has a part that could not be parsed"]
     else:
         beside = []  # what else the command does that may write a file
@@ -1133,8 +1138,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 decisions.append(("deny", f"orchestra guard: only the conductor stages and commits (git {sub})."))
             elif role is not None and sub in GIT_MUTATING:
                 decisions.append(("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
-            elif role is None and sub in GIT_COMMIT:
-                decisions.append(("ask", f"orchestra guard: git {sub} needs the user's commit OK."))
+            elif role is None and sub == "commit":
+                decisions.append(("ask", "orchestra guard: git commit needs the user's commit OK."))
         if name == "gh" and len(words) > 2 and words[1] == "pr" and words[2] == "merge":
             decisions.append(("deny", "orchestra guard: no agent merges."))
 

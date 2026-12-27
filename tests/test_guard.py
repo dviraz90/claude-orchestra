@@ -429,7 +429,7 @@ class ShellParsing(GuardCase):
                    "ls | xargs vendor/bin/phpunit", "ls | xargs -I{} cp {} src/")
         self.check("reviewer", "deny", "ls | xargs rm", "ssh host 'rm x'", "echo 'echo x > a' | bash")
         self.check(None, "deny", "ls vendor | xargs -I{} rm vendor/{}")
-        self.check(None, "ask", "git ls-files -m | xargs git add", "echo x | xargs composer require",
+        self.check(None, "ask", "git ls-files -m | xargs git commit -m x", "echo x | xargs composer require",
                    "su -c 'npm install x'", "ssh host 'php artisan migrate'")
 
     def test_harmless_handed_commands(self) -> None:
@@ -500,6 +500,15 @@ class GitRules(GuardCase):
         self.assertEqual(self.bash(None, "git add a.py && git commit -m x"), "ask")
         self.assertEqual(self.bash("auditor", "git status && git diff --stat"), "allow")
 
+    def test_staging_does_not_ask_the_conductor(self) -> None:
+        self.start_run()
+        for cmd in ("git add new.py", "git add -A", "git stage a.py", "echo x > a.py && git add a.py",
+                    "git ls-files -mo | xargs git add", "git add -N src 2>/dev/null; git diff --stat; git reset -q"):
+            self.assertEqual(self.bash(None, cmd), "allow", cmd)
+            self.assertEqual(self.bash("builder", cmd), "deny", cmd)
+        for cmd in ("git commit -m x", "git add a.py && git commit -m x", "git ls-files -m | xargs git add; git commit -m x"):
+            self.assertEqual(self.bash(None, cmd), "ask", cmd)
+
     def test_approval_is_not_mixed_with_writes(self) -> None:
         self.start_run()
         commit = "git add a.py && git commit -m x"
@@ -514,8 +523,10 @@ class GitRules(GuardCase):
                     f"{commit} 2>&1 | tail -3; git log --oneline -1", "git commit -F .claude/orchestra/m.txt",
                     "if git diff --quiet; then echo none; else git commit -am x; fi",
                     "git add a.py && git commit -F - <<'E'\nAdd x -> y; rm the old one\n\nIt's done\nE",
-                    "cat <<'E' | git commit -F -\nAdd x\nE", "cd server && alembic upgrade head", "git add -N src 2>/dev/null; git diff --stat; git reset -q"):
+                    "cat <<'E' | git commit -F -\nAdd x\nE", "cd server && alembic upgrade head"):
             self.assertEqual(self.bash(None, cmd), "ask", cmd)
+        for cmd in ("git add a.py; git commit -m it's", "git add a.py && git push; echo it's", "ls\ngit push; echo it's"):
+            self.assertEqual(self.bash(None, cmd), "deny", cmd)  # can't be parsed: every command in it still counts
         self.assertEqual(self.bash(None, "git commit -F - <<'E' | sh\ngit push\nE"), "deny")
         self.assertEqual(self.bash(None, "sed -i s/a/b/ .claude/orchestra/state.md; git status"), "allow")
 

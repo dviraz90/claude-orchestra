@@ -207,8 +207,8 @@ apply to orchestra agents; conductor rules apply while
 `.claude/orchestra/run.json` exists.
 
 - No agent runs `git push` or `git merge` (nor `git pull`, which merges).
-- Only the conductor stages and commits, and only on the user's OK (the hook
-  asks the user at `git add` / `git commit`).
+- Only the conductor stages and commits, and commits only on the user's OK (the
+  hook asks the user at `git commit`, not at `git add`).
 - Only `tester` and the conductor run tests, one at a time (a lock file).
 - Nobody edits a real `vendor/` directory.
 - Only the conductor writes sensitive files: `CLAUDE.md`, dependency and migration
@@ -216,7 +216,7 @@ apply to orchestra agents; conductor rules apply while
   agent is denied, even a builder whose owner line matches.
 - Migrations, dependency changes (Composer, npm, pip, cargo…) and destructive
   suites stop for the user's approval, also when a shell command writes the file.
-- A command that needs approval runs on its own. Don't combine `git add`,
+- A command that needs approval runs on its own. Don't combine
   `git commit`, migrations or dependency changes with file writes (such as
   `state.md`) in one call; the hook denies it.
 - Every write outside a role's scope in the table above is denied.

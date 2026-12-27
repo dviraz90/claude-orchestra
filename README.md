@@ -90,7 +90,7 @@ folder from git locally).
 | Rule | How it is enforced |
 |---|---|
 | No agent runs `git push` / `git merge` (or `git pull`) | denied |
-| Only the conductor stages and commits, only on your OK | denied for specialists; `git add`/`git commit` by the conductor **asks you** |
+| Only the conductor stages and commits, and commits only on your OK | denied for specialists; `git commit` by the conductor **asks you**, `git add` doesn't |
 | Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
 | Nobody edits a real `vendor/` directory | denied (a symlinked `vendor` is not a real one) |
 | Only the conductor writes sensitive files: `CLAUDE.md`, dependency and migration files, `.claude/orchestra*`, `.claude/settings*.json`, `.git/` | denied for every other agent during a run, specialists always |
