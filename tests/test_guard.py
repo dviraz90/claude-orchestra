@@ -645,6 +645,91 @@ class Config(GuardCase):
         self.assertEqual(self.bash(None, "pip install x"), "allow")
 
 
+class StoppedAgents(GuardCase):
+    """F24: an agent the conductor stopped with TaskStop is gone for good."""
+
+    write_as = WriteScope.write_as
+    REPORT = "Result: done\nDeciding check: ls → x"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.start_run()
+
+    def task_stop(self, agent_id: str, task_type: str = "local_agent") -> None:
+        self.run_guard("PostToolUse", tool_name="TaskStop", tool_input={"task_id": agent_id},
+                       tool_response={"message": "Successfully stopped", "task_id": agent_id, "task_type": task_type})
+
+    def message(self, to: str, **ti: object) -> str:
+        return self.decision(None, "SendMessage", to=to, message="go on", **ti)
+
+    def test_new_builder_takes_over_at_once(self) -> None:
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "allow")
+        self.assertEqual(self.write_as("b2", "src/app/x.py"), "deny")
+        self.task_stop("b1")
+        self.assertEqual(self.write_as("b2", "src/app/x.py"), "allow")
+
+    def test_stopped_agent_can_do_nothing(self) -> None:
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "allow")
+        self.task_stop("b1")
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "deny")  # nobody took its files yet
+        for role, tool, ti in (("builder", "Bash", {"command": "ls"}),
+                               ("builder", "SendMessage", {"to": "main", "message": "x"}),
+                               ("builder", "SubagentHandback", {"message": self.REPORT})):
+            out = self.run_guard("PreToolUse", role, agent_id="b1", tool_name=tool, tool_input=ti)
+            self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny", tool)
+        out = self.run_guard("PreToolUse", agent_type="Explore", agent_id="b1", tool_name="Bash",
+                             tool_input={"command": "ls"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_stopped_agent_gets_no_messages(self) -> None:
+        self.assertEqual(self.message("b1"), "allow")
+        self.task_stop("b1")
+        self.assertEqual(self.message("b1"), "deny")
+        self.assertEqual(self.message("builder", recipient="b1"), "deny")  # a name for the same agent
+        self.assertEqual(self.message("b2"), "allow")
+        self.assertEqual(self.message("b11"), "allow")
+
+    def test_conductor_can_list_an_agent_that_already_finished(self) -> None:
+        """Claude Code refuses TaskStop for it, and runs no hook."""
+        listing = "echo b1 >> .claude/orchestra/stopped.txt"
+        self.assertEqual(self.bash("builder", listing), "deny")
+        self.assertEqual(self.bash(None, listing), "allow")
+        (self.root / ".claude" / "orchestra" / "stopped.txt").write_text("b1\n")
+        self.assertEqual(self.message("b1"), "deny")
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "deny")
+
+    def test_stopped_agent_that_wakes_up_is_told_to_end(self) -> None:
+        self.assertEqual(self.run_guard("SubagentStart", "builder", agent_id="b1"), {})
+        self.task_stop("b1")
+        out = self.run_guard("SubagentStart", "builder", agent_id="b1")["hookSpecificOutput"]
+        self.assertEqual(out["hookEventName"], "SubagentStart")
+        self.assertIn("stopped for good", out["additionalContext"])
+        self.assertEqual(self.run_guard("SubagentStop", "builder", agent_id="b1", last_assistant_message="ok"), {})
+        self.assertEqual(self.run_guard("SubagentStart", "builder", agent_id="b2"), {})
+
+    def test_stopped_tester_frees_the_test_lock(self) -> None:
+        def pytest(agent: str) -> dict:
+            return self.run_guard("PreToolUse", "tester", agent_id=agent, tool_name="Bash",
+                                  tool_input={"command": "pytest -q"})
+        self.assertEqual(pytest("t1"), {})
+        self.assertNotEqual(pytest("t2"), {})
+        self.task_stop("t1")
+        self.assertEqual(pytest("t2"), {})
+
+    def test_only_agents_stopped_during_a_run(self) -> None:
+        self.task_stop("sh1", task_type="local_bash")
+        self.assertEqual(self.message("sh1"), "allow")
+        (self.root / ".claude" / "orchestra" / "run.json").unlink()
+        self.task_stop("b1")
+        self.assertEqual(self.write_as("b1", "src/app/x.py"), "allow")
+        self.assertFalse((self.root / ".claude" / "orchestra" / "stopped.txt").exists())
+
+    def test_hooks_receive_the_calls(self) -> None:
+        hooks = json.loads((GUARD.parent / "hooks.json").read_text())["hooks"]
+        for event, tool in (("PreToolUse", "SendMessage"), ("PostToolUse", "TaskStop")):
+            self.assertTrue(any(tool in h["matcher"].split("|") for h in hooks[event]), tool)
+
+
 class DecidingCheck(GuardCase):
     def stop(self, msg: str, active: bool = False) -> dict:
         return self.run_guard("SubagentStop", "builder", last_assistant_message=msg,
