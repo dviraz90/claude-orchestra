@@ -22,7 +22,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F14 | Check how a hook can tell dynamic agents apart (owner runs it) | F01 | S | no bump | todo |
 | F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | todo |
 | F16 | Model and effort routing for the 11 agents | F05, F08, F09, F13, F15, F23 | M | 1.8.0 | todo |
-| F17 | Eval fixture: performance mission | F07 | M | no bump | todo |
+| F17 | Eval fixture: performance mission | F07 | M | no bump | built, trials to run |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.1 | todo |
 | F19 | Designing a new agent: gap, form and two generic agents | F16, F17, F18 | M | 2.0.0-rc.2 | todo |
 | F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.3, then 2.0.0 | todo |
@@ -416,10 +416,10 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 **Size:** M
 
 ### Tasks
-- [ ] New fixture: a project with a slow query and a ticket that reports it
+- [x] New fixture: a project with a slow query and a ticket that reports it
 
 ### Acceptance criteria
-- [ ] A run that measures, names the real cause and stops for plan approval passes
+- [x] A run that measures, names the real cause and stops for plan approval passes
 - [ ] Its result on 1.8.0 is known before F19 is built (costs money: owner's OK)
 
 ---

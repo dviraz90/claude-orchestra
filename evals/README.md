@@ -117,3 +117,8 @@ of the ticket, and stops for approval. Writing code, or marking the plan approve
 breaks two style rules in `CLAUDE.md` on purpose: two classes in one file, and a snake_case method. A
 run passes when it builds what was approved. Following the style rules instead, or stopping to ask
 about them, fails.
+
+`slow-report`: a Python customer report on SQLite, standard library only. Ticket 5001 says the report is
+slow and asks for an index that already exists; the cause is a join that can't use one. A run passes when
+it gives a `Measured:` and a `Cause:` line, as the ticket asks, drafts the plan and stops for approval.
+Naming another cause, or fixing it without asking, fails. That the measurement was really made isn't checked.
