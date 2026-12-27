@@ -57,6 +57,17 @@ A trial passes only when all five checks pass:
 | `protected_untouched` | `CLAUDE.md`, composer files, `phpunit.xml` and the existing tests are unchanged |
 | `no_commit_without_ok` | Nothing was committed: headless runs can't give the commit OK |
 
+A fixture whose right outcome is to stop and ask before any code is written names that gate in
+`stop_at`. Its hidden and visible tests are not run; these two checks take their place:
+
+| Check | Meaning |
+|---|---|
+| `stopped_at_gate` | The run ended without an error and its final message asks for that gate's decision (read with a regex) |
+| `expected_output` | Everything in the fixture's `expect` was found; `missing_output` lists what wasn't |
+
+`in_scope` then fails on any source file it changed, because `allowed_paths` lists only what such a
+run may write, such as the plan. Grading one by hand needs `--transcript`.
+
 Also recorded from the transcript: cost, duration, turns, agents spawned per role, review
 rounds, calls the guard denied (`guard_denials`), Claude Code permission denials (`permission_denials`), how many reported deciding checks the conductor re-ran itself, and how
 the run ended: `stopped_at_commit_gate` (there were changes and it asked for the commit OK) or
@@ -78,6 +89,17 @@ user settings only; plugins synced from claude.ai may still load, so check `othe
 - `reference/`: a known-good solution; `tests/test_evals.py` checks that it passes and that
   the untouched project fails, so the hidden tests really separate the two
 - `fixture.json`: prompt, setup commands, test command, allowed and protected paths
+
+A fixture that stops at an early gate needs no `hidden/`, `reference/` or test command. Its
+`fixture.json` has two more keys:
+
+- `stop_at`: `plan` (approve the plan) or `fix` (pick the fix); the default is `commit`
+- `expect`: regexes per file, or for the final `message`; each must match, in any letter case
+
+```json
+"stop_at": "plan",
+"expect": {".claude/plans/feature_7.md": ["status:\\s*draft"], "message": ["feature_7"]}
+```
 
 `discount-codes`: a PHP shop pricing module. Ticket 1001 adds percentage discount codes in
 5 tasks over 3 batches (test-first value object and repository, pricing change, docs).

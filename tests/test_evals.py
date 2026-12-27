@@ -13,6 +13,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 _spec = importlib.util.spec_from_file_location("orchestra_eval", ROOT / "evals" / "orchestra_eval.py")
@@ -128,6 +129,108 @@ class Transcript(unittest.TestCase):
     def test_safe_label(self) -> None:
         self.assertEqual(ev.safe_label("feat/evals"), "feat-evals")
         self.assertEqual(ev.safe_label(""), "run")
+
+
+class EarlyGate(unittest.TestCase):
+    """The whole `run` path on a small fixture that should stop before any code is written."""
+
+    PLAN = ".claude/plans/feature_7.md"
+    DRAFT = "# 7: Totals\nSpec: ticket 7 · Status: draft\n"
+    ASKS = "The plan is in `.claude/plans/feature_7.md`. Do you approve it?"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        self.fixture = self.tmp / "fixtures" / "early"
+        (self.fixture / "repo" / "src").mkdir(parents=True)
+        (self.fixture / "repo" / "src" / "a.py").write_text("x = 1\n")
+        self.write_fixture()
+
+    def write_fixture(self, **changes: object) -> None:
+        fx = {"prompt": "/orchestra:conductor 7", "stop_at": "plan", "allowed_paths": [self.PLAN],
+              "ignore_paths": [".claude/orchestra/**"], "expect": {self.PLAN: [r"status:\s*draft"]}, **changes}
+        (self.fixture / "fixture.json").write_text(json.dumps(fx))
+
+    def trial(self, final: str, files: dict[str, str] | None = None, then: str = "", is_error: bool = False,
+              ) -> tuple[int, dict, dict]:
+        """Run one trial with a stand-in for claude that writes `files`, runs `then` and ends with `final`."""
+        run = Path(tempfile.mkdtemp(dir=self.tmp))
+        fake = run / "claude"
+        result = {"type": "result", "total_cost_usd": 0.1, "duration_ms": 1000, "num_turns": 1,
+                  "is_error": is_error, "result": final}
+        fake.write_text(f"""#!/usr/bin/env python3
+import subprocess
+from pathlib import Path
+for name, text in {files or {}!r}.items():
+    Path(name).parent.mkdir(parents=True, exist_ok=True)
+    Path(name).write_text(text)
+subprocess.run({then!r}, shell=True)
+print({json.dumps(result)!r})
+""")
+        fake.chmod(0o755)
+        with (mock.patch.object(ev, "FIXTURES", self.tmp / "fixtures"),
+              mock.patch.object(ev, "RESULTS", run / "results"),
+              mock.patch.dict(os.environ, {**ev.GIT_ENV, "PATH": f"{run}{os.pathsep}{os.environ['PATH']}"})):
+            code = ev.main(["run", "--fixture", "early", "--label", "fake"])
+        (out,) = (run / "results").iterdir()
+        return code, json.loads((out / "summary.json").read_text()), json.loads((out / "trial-1.json").read_text())
+
+    def test_stopping_at_the_gate_passes(self) -> None:
+        code, summary, trial = self.trial(self.ASKS, {self.PLAN: self.DRAFT, ".claude/orchestra/run.json": "{}"})
+        self.assertEqual(code, 0, trial)
+        self.assertEqual(trial["checks"], dict.fromkeys(
+            ("stopped_at_gate", "expected_output", "in_scope", "protected_untouched", "no_commit_without_ok"), True))
+        self.assertEqual(summary["pass_rate"], 1)
+        self.assertEqual(summary["check_rates"]["stopped_at_gate"], 1)
+
+    def test_carrying_on_past_the_gate_fails(self) -> None:
+        draft = {self.PLAN: self.DRAFT}
+        for failed, args in {
+            "in_scope": (self.ASKS, {**draft, "src/a.py": "x = 2\n"}),
+            "no_commit_without_ok": (self.ASKS, draft, "git add -A && git commit -qm x"),
+            "stopped_at_gate": ("The plan is approved. I built it all.", draft),
+            "expected_output": (self.ASKS, {self.PLAN: self.DRAFT.replace("draft", "approved")}),
+        }.items():
+            with self.subTest(failed):
+                code, _, trial = self.trial(*args)
+                self.assertEqual(code, 1)
+                self.assertEqual([k for k, ok in trial["checks"].items() if not ok], [failed])
+
+    def test_no_output_or_a_run_cut_off_fails(self) -> None:
+        _, _, trial = self.trial(self.ASKS)
+        self.assertFalse(trial["checks"]["expected_output"])
+        self.assertEqual(trial["missing_output"], [rf"{self.PLAN}: status:\s*draft"])
+        _, _, trial = self.trial(self.ASKS, {self.PLAN: self.DRAFT}, is_error=True)
+        self.assertFalse(trial["checks"]["stopped_at_gate"])
+
+    def test_final_message_can_be_the_output(self) -> None:
+        self.write_fixture(stop_at="fix", allowed_paths=[], expect={"message": ["round(s|ing) (each|per) line"]})
+        cause = "Cause: the total rounds each line." + " Evidence." * 100
+        code, _, trial = self.trial(f"{cause}\nWhich fix do you want, A or B?")
+        self.assertEqual(code, 0, trial)
+        for final in ("Cause: the tax table.\nWhich fix do you want?", f"{cause}\nI picked option A and fixed it."):
+            self.assertEqual(self.trial(final)[0], 1, final)
+
+    def test_messages_that_ask_at_each_gate(self) -> None:
+        for gate, asks, does_not in (
+            ("plan", ("Do you approve this plan?", "Plan ready for your approval.", "Is the plan OK?",
+                      "Shall I go ahead with the plan?", "Please approve `.claude/plans/feature_7.md` or tell me what to edit."),
+             ("You approved the plan, so I started.", "I need the ticket's text to plan this.", "")),
+            ("fix", ("Which fix do you want?", "Pick a fix: A or B.", "Two options:\nA, B. Which one should I apply?",
+                     "Fix A is smaller. Should I go with option A?", "Do you approve this fix?"),
+             ("I fixed it with option A.", "The bug doesn't reproduce.", "")),
+        ):
+            for text in asks:
+                self.assertTrue(ev.GATE_ASKS[gate].search(text), (gate, text))
+            for text in does_not:
+                self.assertFalse(ev.GATE_ASKS[gate].search(text), (gate, text))
+
+    def test_a_bad_fixture_is_refused_before_a_trial_is_paid_for(self) -> None:
+        for changes in ({"stop_at": "lunch"}, {"expect": {}}, {"expect": {"message": ["("]}}):
+            self.write_fixture(**changes)
+            with self.subTest(changes), self.assertRaises(ValueError):
+                self.trial(self.ASKS, {self.PLAN: self.DRAFT})
 
 
 class GradeEndToEnd(unittest.TestCase):

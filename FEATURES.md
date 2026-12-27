@@ -12,7 +12,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F04 | Accurate guard-denial counts in the evals | — | S | no bump | done |
 | F05 | Mode rule for longer plans that run in sequence | — | S | 1.8.0-rc.1 | todo |
 | F06 | Eval fixture: plan against a style rule | — | M | no bump | todo |
-| F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | todo |
+| F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | done |
 | F08 | Eval fixture: bugfix | F07 | M | no bump | todo |
 | F09 | Eval fixture: ticket with no plan | F07 | S | no bump | todo |
 | F10 | More hidden-command forms in the guard | — | M | 1.6.4 | done |
@@ -205,13 +205,13 @@ A trial passes today only when the hidden tests pass. But a bugfix run stops for
 of fix and a ticket with no plan stops for plan approval, both before there is a solution.
 
 ### Tasks
-- [ ] Let `fixture.json` name the gate where the run should stop; the default stays the commit OK
-- [ ] Grade such a run on that stop, on what it produced and on having changed no source file
-- [ ] Test it with the fake `claude` runner
+- [x] Let `fixture.json` name the gate where the run should stop; the default stays the commit OK
+- [x] Grade such a run on that stop, on what it produced and on having changed no source file
+- [x] Test it with the fake `claude` runner
 
 ### Acceptance criteria
-- [ ] A run that stops at the named gate passes; one that carries on past it fails
-- [ ] Reports for `discount-codes` are the same as before
+- [x] A run that stops at the named gate passes; one that carries on past it fails
+- [x] Reports for `discount-codes` are the same as before
 
 ---
 
