@@ -103,3 +103,8 @@ A fixture that stops at an early gate needs no `hidden/`, `reference/` or test c
 
 `discount-codes`: a PHP shop pricing module. Ticket 1001 adds percentage discount codes in
 5 tasks over 3 batches (test-first value object and repository, pricing change, docs).
+
+`wrong-quote`: a Python shipping-quote module, standard library only. Ticket 2001 reports a wrong
+price and blames the price table, but the cause is a cache that ignores part of the weight. A run
+passes when it names that cause on the `Cause:` line the ticket asks for and stops for the choice of
+fix. Correcting the table, or fixing the cache without asking, fails.
