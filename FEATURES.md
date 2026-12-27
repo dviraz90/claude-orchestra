@@ -11,7 +11,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F03 | Replacing a builder without manual cleanup | — | S | 1.5.1 | done |
 | F04 | Accurate guard-denial counts in the evals | — | S | no bump | done |
 | F05 | Mode rule for longer plans that run in sequence | — | S | 1.8.0-rc.1 | todo |
-| F06 | Eval fixture: plan against a style rule | — | M | no bump | todo |
+| F06 | Eval fixture: plan against a style rule | — | M | no bump | built, trials to run |
 | F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | done |
 | F08 | Eval fixture: bugfix | F07 | M | no bump | built, trials to run |
 | F09 | Eval fixture: ticket with no plan | F07 | S | no bump | built, trials to run |
@@ -183,12 +183,12 @@ graph TD
 **Size:** M
 
 ### Tasks
-- [ ] New fixture: `repo/` with an approved plan that breaks a style rule, `hidden/`, `reference/`, `fixture.json`
-- [ ] Cover it in `tests/test_evals.py` like `discount-codes`
+- [x] New fixture: `repo/` with an approved plan that breaks a style rule, `hidden/`, `reference/`, `fixture.json`
+- [x] Cover it in `tests/test_evals.py` like `discount-codes`
 
 ### Acceptance criteria
-- [ ] The untouched project fails the hidden tests and the reference solution passes them
-- [ ] A solution that follows the style rule instead of the plan fails
+- [x] The untouched project fails the hidden tests and the reference solution passes them
+- [x] A solution that follows the style rule instead of the plan fails
 - [ ] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
 
 ---
