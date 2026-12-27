@@ -191,16 +191,11 @@ number, so users only get a change once it ships with a bump.
   `run.json` or `.claude/orchestra-owners` format, or a guard rule that now denies
   what it allowed. Closing a way around an existing rule is a fix, not a breaking change.
 
-Bump the version in the PR that makes the change. After the merge, tag the merge
-commit on `main` and publish a release:
+Bump the version in the PR that makes the change. After the merge, a workflow
+(`.github/workflows/release.yml`) tags the merge commit on `main` and publishes a release.
 
-```bash
-git tag -a v1.6.0 -m "orchestra 1.6.0" && git push origin v1.6.0
-gh release create v1.6.0 --generate-notes
-```
-
-Work goes straight to `main` through PRs. For a risky change, ship a prerelease tag
-(`v1.6.0-rc.1`) first.
+Work goes straight to `main` through PRs. For a risky change, ship a prerelease
+version (`1.6.0-rc.1`) first.
 
 `main` is the only branch until the next major version starts. Then branch
 `release/<major>` from the last tag of the current one (for example

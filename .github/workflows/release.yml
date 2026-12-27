@@ -1,0 +1,35 @@
+name: Release
+
+# Tags the merge commit and publishes a release when a merge to main changes the version.
+on:
+  push:
+    branches: [main]
+    paths: [.claude-plugin/plugin.json]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag and release the version, unless already done
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(jq -er .version .claude-plugin/plugin.json)
+          tag="v$version"
+          if [ -z "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "$tag" -m "orchestra $version"
+            git push origin "$tag"
+          fi
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already released"
+            exit 0
+          fi
+          prerelease=false
+          case "$version" in *-*) prerelease=true ;; esac
+          gh release create "$tag" --verify-tag --title "orchestra $version" --generate-notes --prerelease="$prerelease"
