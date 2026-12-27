@@ -474,10 +474,13 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ### Tasks
 - [ ] Needs and promises for the 11 agents and for registered ones
+- [ ] The plan sets each task's check (command and expected result) before the work starts, and the brief passes it on; the agent doesn't choose its own
 - [ ] Extend the F23 limit to every step and to registered agents: second chance, one replacement, then the user, with what was tried
 
 ### Acceptance criteria
 - [ ] A builder isn't started before its needs are met
+- [ ] A task without a check in the plan isn't started
+- [ ] A report whose deciding check isn't the one from the plan isn't accepted
 - [ ] A step whose replacement agent fails too stops and asks
 - [ ] The last rc passes at least as often as 1.8.0 on every fixture (costs money: owner's OK)
 
