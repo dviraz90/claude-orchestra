@@ -15,12 +15,12 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | todo |
 | F08 | Eval fixture: bugfix | F07 | M | no bump | todo |
 | F09 | Eval fixture: ticket with no plan | F07 | S | no bump | todo |
-| F10 | More hidden-command forms in the guard | — | M | 1.6.3 | todo |
+| F10 | More hidden-command forms in the guard | — | M | 1.6.4 | todo |
 | F11 | Spawn log: what each agent ran on, cost and returned | — | M | 1.6.0 | done |
 | F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | done |
-| F13 | Effort level in the spawn log | — | S | 1.6.2 | todo |
+| F13 | Effort level in the spawn log | — | S | 1.6.3 | todo |
 | F14 | Check how a hook can tell dynamic agents apart (owner runs it) | F01 | S | no bump | todo |
-| F15 | Guard rules in files, same behaviour | F10, F12 | L | 1.7.0 | todo |
+| F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | todo |
 | F16 | Model and effort routing for the 11 agents | F05, F08, F09, F13, F15, F23 | M | 1.8.0 | todo |
 | F17 | Eval fixture: performance mission | F07 | M | no bump | todo |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.1 | todo |
@@ -28,14 +28,15 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.3, then 2.0.0 | todo |
 | F21 | Saved flows | F20 | L | 2.1.0 | todo |
 | F22 | Lessons, and suggesting agent number 12 | F21 | M | 2.2.0 | todo |
-| F23 | Second chance, then a fresh agent | — | M | 1.8.0-rc.2 | todo |
+| F23 | Second chance, then a fresh agent | F24 | S | 1.8.0-rc.2 | todo |
+| F24 | A stopped agent is gone for good | — | S | 1.6.2 | done |
 
 ## Release order
 
 | Step | Version | Features | Move on when |
 |---|---|---|---|
 | 1 | — | F01, F14 | a whole ticket ran live, and the binding method for F18 is chosen |
-| 2 | 1.6.1 → 1.6.3 | F12, F13, F10, in that order | each is merged and tagged |
+| 2 | 1.6.1 → 1.6.4 | F12, F24, F13, F10, in that order | each is merged and tagged |
 | 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
 | 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
 | 5 | 1.8.0-rc.1 → 1.8.0 | F05, F23, F16, in that order | no fixture passes less often than the baseline |
@@ -59,7 +60,8 @@ graph TD
   F12[F12 auto-mode reports] --> F15
   F05[F05 mode rule] --> F16
   F13[F13 effort in log] --> F16
-  F23[F23 second chance] --> F16
+  F24[F24 stopped agents] --> F23[F23 second chance] --> F16
+  F24 --> F15
   F15 --> F16 --> F19[F19 new agents]
   F15 --> F18 --> F19 --> F20[F20 contracts] --> F21[F21 flows] --> F22[F22 lessons]
 ```
@@ -370,7 +372,7 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 ## F15 — Guard rules in files, same behaviour
 
 **Goal:** one engine loads named guards from `guards/*.json`, and each of the 11 agents is a set of guards.
-**Depends on:** F10, F12
+**Depends on:** F10, F12, F24
 **Modules / areas:** `hooks/orchestra_guard.py`, `tests/test_guard.py`, `guards/`
 **Rules that apply:** standard library only; ships alone
 **Size:** L
@@ -519,10 +521,10 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 ## F23 — Second chance, then a fresh agent
 
 **Goal:** an agent that makes the same task fail twice is replaced by a new one that knows why, before the run stops for the user.
-**Depends on:** —
-**Modules / areas:** `skills/conductor/` (*Checking work*, *Stop and report*, `workflows.md`, `briefs.md`), `hooks/orchestra_guard.py`, `hooks/hooks.json`, tests
+**Depends on:** F24
+**Modules / areas:** `skills/conductor/` (*Checking work*, *Stop and report*, `workflows.md`, `briefs.md`), `tests/test_plugin.py`
 **Rules that apply:** no user gate is skipped; a replacement gets the same role, files and rules, never more
-**Size:** M
+**Size:** S
 
 A mistake is reported by the user's feedback, a reviewer's blocking finding or a failed check
 (a test, or a deciding check that gives another result). The conductor first decides whose fault
@@ -536,9 +538,7 @@ it is, with evidence:
 
 ### Tasks
 - [ ] First mistake: the same agent gets the feedback and a second chance
-- [ ] Second mistake on the same task: stop the agent with `TaskStop` if it still runs, and start a new agent, with a new `agent_id`. Don't use a shell `kill`: a subagent has no process of its own
-- [ ] Guard: when `TaskStop` stops an agent, release its builder claim. SubagentStop doesn't fire then, so today the claim stays and the new builder is denied
-- [ ] Guard: a replaced agent is gone for good. Keep its `agent_id` for the rest of the run, refuse messages to it (`SendMessage` wakes it up again) and deny every tool call it still makes
+- [ ] Second mistake on the same task: stop the agent with `TaskStop`, or list it if it already finished (gone for good, F24), and start a new agent, with a new `agent_id`
 - [ ] Brief for the new agent: the original brief, the feedback word for word, what was tried and why it failed, and the files that hold unfinished work
 - [ ] The new agent fails too: stop and ask the user; there is no third agent
 - [ ] Replace today's "second mismatch is a design problem" and the 2 fix rounds of the code review with this rule
@@ -548,9 +548,30 @@ it is, with evidence:
 - [ ] A test that is red on purpose, before the code is written, is not a mistake
 - [ ] A fault in the brief or the plan never costs an agent its chance
 - [ ] The user is told when an agent is replaced, and why
-- [ ] A replacement builder can write the files of the one it replaces, also when that one was stopped midway
 - [ ] The new agent has another `agent_id` and none of the old one's conversation
-- [ ] A replaced agent can't be woken up by its id or name, and can do nothing if it wakes up some other way
+
+---
+
+## F24 — A stopped agent is gone for good
+
+**Goal:** an agent the conductor stops never comes back, and a new one can take over its work at once.
+**Depends on:** —
+**Modules / areas:** `hooks/orchestra_guard.py`, `hooks/hooks.json`, `tests/test_guard.py`, `SKILL.md`, README
+**Rules that apply:** applies during a run, to every agent stopped with `TaskStop`
+**Size:** S
+
+Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it up again.
+
+### Tasks
+- [x] After `TaskStop`, release the agent's builder claim and test lock, and keep its `agent_id` for the rest of the run
+- [x] An agent that already finished can't be stopped with `TaskStop`: the conductor adds its id to `stopped.txt`
+- [x] Refuse messages to it, and deny the commands and edits it still tries
+- [x] Conductor: stop agents with `TaskStop`, never with a shell `kill`; a subagent has no process of its own
+
+### Acceptance criteria
+- [x] A replacement builder can write the files of one that was stopped midway
+- [x] A stopped agent can't be woken up by a message; if it starts some other way, it is told to end and can change nothing
+- [x] Stopping a shell command, or an agent outside a run, blocks nobody
 
 ---
 

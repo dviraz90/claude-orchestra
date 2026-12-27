@@ -119,11 +119,11 @@ An OK covers exactly what was shown (that diff, that commit message).
    mkdir -p .claude/orchestra .claude/plans
    printf '{"workflow":"%s","ticket":"%s","mode":"%s","started":"%s"}\n' \
      <workflow> <ticket> <mode> "$(date -u +%FT%TZ)" > .claude/orchestra/run.json
-   rm -f .claude/orchestra/claims.json
+   rm -f .claude/orchestra/claims.json .claude/orchestra/stopped.txt
    grep -qx '.claude/orchestra/' .git/info/exclude 2>/dev/null || echo '.claude/orchestra/' >> .git/info/exclude
    ```
    `.claude/orchestra/` holds run state only; it is excluded locally, never committed.
-   Removing `claims.json` clears the previous run's builder claims.
+   Removing the two files clears the previous run's builder claims and stopped agents.
 3. Pick the mode (for `deliver` and `bugfix`; the other workflows are fixed in
    `references/workflows.md`):
 
@@ -188,9 +188,17 @@ owner label in the brief.
 The guard enforces the labels. The first builder that writes a path of a label
 claims that label, and from then on only that builder may write the label's
 paths; each builder holds one label. Claims are in `.claude/orchestra/claims.json`
-(`{"builder-1": "<agent_id>"}`). To replace a builder mid-run, stop it first: the
-new builder then takes over its label with its first write. If the guard still
-denies that write, delete the label from the file.
+(`{"builder-1": "<agent_id>"}`). To replace a builder mid-run, stop it first with
+`TaskStop`: the new builder then takes over its label with its first write. If the
+guard still denies that write, delete the label from the file.
+
+An agent stopped with `TaskStop` is gone for good: the guard refuses messages to it
+and denies what it still tries. To go on with its work, start a new agent and put
+what it needs to know in its brief. `TaskStop` fails for an agent that has already
+finished; to retire that one, add its id to the same list:
+`echo <agent_id> >> .claude/orchestra/stopped.txt`. Claude Code may ask the user to
+allow that write; until it is done, don't message the agent. Never stop an agent with
+a shell `kill`: it has no process of its own.
 
 ## Rules the guard hook enforces
 
@@ -280,8 +288,8 @@ that choosing it changes the plan.
 ## Ending a run
 
 When the workflow is done (or the user stops it): shut down the teammates,
-release the test lock if you hold it, delete `.claude/orchestra/run.json` and
-`.claude/orchestra/claims.json`, and
+release the test lock if you hold it, delete `run.json`, `claims.json` and
+`stopped.txt` in `.claude/orchestra/`, and
 leave `state.md` with the final status. Final message: what was done, the
 deciding checks you re-ran with their results, departures from `CLAUDE.md`
 style rules that the plan required, open items, the next gate.

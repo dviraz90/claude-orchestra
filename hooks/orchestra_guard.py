@@ -12,6 +12,7 @@ Enforces the conductor operation schema:
 - Every write outside a role's scope is denied.
 - Each builder writes only its own owner label's paths: the first builder to
   write a label's path claims that label; other builders are then denied.
+- An agent stopped with TaskStop is gone for good: it can't be messaged or act again.
 - Every specialist report ends with a deciding check (SubagentStop, or SubagentHandback
   in auto mode).
 
@@ -1145,7 +1146,45 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 # ---------------------------------------------------------------- events
 
 
+# An agent the conductor stops with TaskStop is gone for good, though Claude Code would wake it
+# up for a message. SubagentStop doesn't fire for it, so what it holds is released here. The
+# conductor lists an agent that had already finished itself: TaskStop fails for it, without a hook.
+GONE = "This agent was stopped for good and replaced. Do nothing more and end now."
+
+
+def stopped_path(root: Path) -> Path:
+    return root / ".claude" / "orchestra" / "stopped.txt"
+
+
+def is_stopped(root: Path, agent: Any) -> bool:
+    try:
+        return run_active(root) and str(agent) in stopped_path(root).read_text().splitlines()
+    except OSError:
+        return False
+
+
+def agent_stopped(data: dict[str, Any]) -> None:
+    """After TaskStop: free the agent's files and test lock, and remember it for the run."""
+    task = data.get("tool_response")
+    if not isinstance(task, dict) or task.get("task_type") == "local_bash" or not task.get("task_id"):
+        return
+    root, agent = project_root(data), str(task["task_id"])
+    if run_active(root):
+        with open(stopped_path(root), "a") as fh:
+            fh.write(agent + "\n")
+    release_claims(root, agent)
+    release_lock(root, {"agent_id": agent})
+
+
 def pre_tool_use(data: dict[str, Any]) -> Decision:
+    if is_stopped(project_root(data), data.get("agent_id")):
+        return "deny", f"orchestra guard: {GONE}"
+    if data.get("tool_name") == "SendMessage":
+        ti = data.get("tool_input") or {}
+        if any(is_stopped(project_root(data), ti.get(k)) for k in ("to", "recipient")):
+            return "deny", ("orchestra guard: that agent was stopped for good. Start a new one and put "
+                            "what it needs to know in its brief.")
+        return "allow", ""
     if data.get("tool_name") == HANDBACK:
         return hand_over(data)
     root = project_root(data)
@@ -1231,7 +1270,8 @@ def subagent_stop(data: dict[str, Any]) -> dict[str, Any] | None:
     role = role_of(data)
     if role == "builder":
         release_claims(project_root(data), holder_id(data))
-    if role is None or role == "other" or data.get("stop_hook_active") or handed_over(data):
+    if (role is None or role == "other" or data.get("stop_hook_active") or handed_over(data)
+            or is_stopped(project_root(data), data.get("agent_id"))):
         return None
     msg = data.get("last_assistant_message")
     if not isinstance(msg, str):
@@ -1386,7 +1426,12 @@ def main() -> int:
         elif event in ("PostToolUse", "PostToolUseFailure"):
             if data.get("tool_name") == "Bash":
                 release_lock(project_root(data), data)
+            elif data.get("tool_name") == "TaskStop":
+                agent_stopped(data)
         elif event == "SubagentStart":
+            if is_stopped(project_root(data), data.get("agent_id")):
+                print(json.dumps({"hookSpecificOutput": {
+                    "hookEventName": "SubagentStart", "additionalContext": GONE}}))
             log_event("start", data)
         elif event == "SubagentStop":
             out = subagent_stop(data)

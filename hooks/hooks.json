@@ -2,13 +2,13 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|SubagentHandback",
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|SubagentHandback|SendMessage",
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash",
+        "matcher": "Bash|TaskStop",
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]
       }
     ],
