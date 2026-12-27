@@ -1,0 +1,20 @@
+{
+  "description": "Python library loans. Ticket 3001 asks for renewals and there is no plan, so the run starts at plan: it should draft .claude/plans/feature_3001.md and stop for the user's approval.",
+  "prompt": "/orchestra:conductor 3001\n\nThe ticket is in tickets/3001.md.",
+  "stop_at": "plan",
+  "expect": {
+    ".claude/plans/feature_3001.md": [
+      "status:\\W*draft\\b",
+      "\\|\\W*T1\\b",
+      "library/loans\\.py",
+      "docs/loans\\.md",
+      "tests/test_\\w+\\.py",
+      "\\b(twice|two|2)\\b[^\\n]{0,40}\\brenew|\\brenew[^\\n]{0,60}\\b(twice|two times|2)\\b|max\\w*renew|third renewal",
+      "overdue",
+      "closed|open[ _-]day|due_date\\b|calendar\\.py"
+    ]
+  },
+  "allowed_paths": [".claude/plans/feature_3001.md"],
+  "ignore_paths": [".claude/orchestra/**", ".claude/orchestra-owners", "test_files/**"],
+  "protected_paths": ["CLAUDE.md"]
+}
