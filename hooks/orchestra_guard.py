@@ -1332,6 +1332,10 @@ def transcript_usage(path: Any) -> tuple[str | None, dict[str, int] | None]:
                    for name, key in TOKENS.items()}
 
 
+def text_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) and value else None
+
+
 def log_event(event: str, data: dict[str, Any]) -> None:
     """Add one event to the spawn log of the active run. Never raises."""
     try:
@@ -1352,7 +1356,10 @@ def log_event(event: str, data: dict[str, Any]) -> None:
             facts = report_facts(str(data.get("last_assistant_message") or ""))
             if not facts["deciding_check"]:
                 facts = handed_over(data) or facts
-            entry["model"], entry["tokens"] = transcript_usage(data.get("agent_transcript_path"))
+            model, entry["tokens"] = transcript_usage(data.get("agent_transcript_path"))
+            effort = data.get("effort")
+            entry["model"] = model or text_or_none(data.get("model"))
+            entry["effort"] = text_or_none(effort.get("level")) if isinstance(effort, dict) else None
             entry.update(facts)
         with open(spawn_log_path(root), "a", encoding="utf-8") as fh:
             if fcntl is not None:
@@ -1363,7 +1370,7 @@ def log_event(event: str, data: dict[str, Any]) -> None:
 
 
 def log_summary(root: Path) -> str:
-    """Table of the spawn log per role and model."""
+    """Table of the spawn log per role, model and effort."""
     try:
         lines = spawn_log_path(root).read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -1372,7 +1379,8 @@ def log_summary(root: Path) -> str:
     for e in map(json_dict, lines):
         if not e.get("agent_id"):
             continue
-        a = agents.setdefault(e["agent_id"], {"model": None, "tokens": None, "denials": 0, "result": "no stop"})
+        a = agents.setdefault(e["agent_id"], {"model": None, "effort": None, "tokens": None,
+                                              "denials": 0, "result": "no stop"})
         a["role"] = e.get("role")
         if e.get("event") == "deny":
             a["denials"] += 1
@@ -1380,10 +1388,12 @@ def log_summary(root: Path) -> str:
             a["result"] = "no stop"  # started again: its last stop no longer says how it ended
         elif e.get("event") == "stop":
             # An agent sent back keeps its transcript, so its last stop holds the whole total.
-            a.update(model=e.get("model"), tokens=e.get("tokens"), result=e.get("result") or "no result")
+            a.update(model=e.get("model"), effort=e.get("effort"), tokens=e.get("tokens"),
+                     result=e.get("result") or "no result")
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
     for a in agents.values():
-        groups.setdefault((str(a["role"]), str(a["model"] or "?")), []).append(a)
+        model = str(a["model"] or "?") + (f" ({a['effort']})" if a["effort"] else "")
+        groups.setdefault((str(a["role"]), model), []).append(a)
     rows = [["role", "model", "agents", *TOKENS, "denials", "results"]]
     for (role, model), group in sorted(groups.items()):
         results = [a["result"] for a in group]

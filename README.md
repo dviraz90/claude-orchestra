@@ -140,9 +140,9 @@ joined by `agent_id`:
 |---|---|---|
 | `start` | the agent starts | `ticket`, `workflow`, `mode` |
 | `deny` | the guard denies one of its calls | `tool` |
-| `stop` | its report is accepted | `model`, `tokens`, `result`, `deciding_check` |
+| `stop` | its report is accepted | `model`, `effort`, `tokens`, `result`, `deciding_check` |
 
-Print a table per role and model, from the project folder:
+Print a table per role, model and effort, from the project folder:
 
 ```bash
 python3 <path to the plugin>/hooks/orchestra_guard.py --log-summary
