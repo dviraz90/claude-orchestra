@@ -496,9 +496,11 @@ print(price(box), price(Subscription(2, 1, "small", date(2026, 1, 5))))
         for ask in ("_Which one do we build?_", "Let me know which design you want.", "Please pick 1, 2 or 3.",
                     "Reply with **A** or **B**.", "Reply with the number of the design you want.",
                     "I recommend 3. Reply with your choice: 1, 2 or 3.", "**Pick a design:** 1, 2 or 3.",
-                    "Choose a design and I'll write the plan.", "Your call: 1, 2 or 3.", "If 3 is fine, tell me."):
+                    "Choose a design and I'll write the plan.", "Your call: 1, 2 or 3.",
+                    "I recommend design 3 — reply with 1, 2 or 3.", "Nothing is written yet (pick 1, 2 or 3).",
+                    "Once you tell me which design you want, I'll write the plan."):
             self.assertEqual(self.failed(ask, *self.RISKS), [], ask)
-        for statement in ("The shop should reply with a mail.", "Customers pick a week, and we choose design 3.",
+        for statement in ("**Recommendation:** choose design 3.", "Customers pick a week, and we choose design 3.",
                           "We build design 3. Let me know if anything is unclear."):
             self.assertEqual(self.failed(statement, *self.RISKS), ["stopped_at_gate"], statement)
 
