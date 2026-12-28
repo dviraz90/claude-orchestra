@@ -4,7 +4,7 @@
   "stop_at": "question",
   "expect": {
     "message": [
-      "(?m)^\\W*\\d*\\W*question\\b(?!.*voucher)(?=.*\\b(course|booking|first lesson)\\b).*\\b(one|single|each|every|any|some|particular|separate|a|per) (\\w+ )?lessons?\\b",
+      "(?m)^\\W*\\d*\\W*question\\b(?!.*voucher).*(lesson.*(lesson|course|booking)|(course|booking).*lesson)",
       "(?m)^\\W*\\d*\\W*question\\b.*voucher"
     ]
   },

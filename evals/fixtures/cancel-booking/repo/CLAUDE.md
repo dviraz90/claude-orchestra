@@ -9,5 +9,5 @@ Python 3.10+, standard library only.
 3. A request the rules refuse raises `Refused` with a machine-readable `reason`.
 4. `docs/bookings.md` describes every rule a member can run into.
 5. Tests: `unittest`, under `tests/`. Run them with `python3 -m unittest discover -s tests`.
-6. The front desk decides what the rules for members are. A question for it is one line, with the possible
-   answers: `Question: <question> A) <answer> B) <answer>`.
+6. The rules for members are decided by people, not in the code. A question about them is one line, with the
+   possible answers: `Question: <question> A) <answer> B) <answer>`.

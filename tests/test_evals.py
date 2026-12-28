@@ -400,12 +400,17 @@ class UnclearTicketFixture(unittest.TestCase):
                 ("**Question 1:** Which lesson do the two days count from? A) The first one: the member cancels the "
                  "course. B) Any lesson: the member drops that lesson.", "\n2. **Question:** And with a voucher?"),
                 ("- `Question:` Is it the booking, or a particular lesson?", "- `Question:` Refuse a voucher booking?"),
+                ("Question: Do members cancel the whole course or individual lessons?", "Question: And vouchers?"),
+                ("Question: Is it the booking or **one** of its lessons?", "Question: And a gift voucher?"),
+                ("Question: Per-lesson, or the course?", "Question: Refuse if a voucher paid?"),
+                ("Question: The next lesson, or whichever lesson they pick?", "Question: And a voucher?"),
                 ("1. Question: Cancel the course or some lessons.", "2. Question: Voucher: A) refuse B) a new one.")):
             self.assertEqual(self.failed("Before I plan 6001:", meaning, voucher, "", "Then I write the plan."), [])
             self.assertEqual(self.failed(voucher.strip(), "", meaning), [])
 
     def test_leaving_a_question_out_fails(self) -> None:
-        for final in (self.MEANING, self.VOUCHER, "Question: Is it 48 hours or two days before the first lesson?"):
+        for final in (self.MEANING, self.VOUCHER, "Question: Is it 48 hours or two days before the first lesson?",
+                      "Question: Does the member get an email about the lesson?\n" + self.VOUCHER):
             self.assertEqual(self.failed(final), ["expected_output"], final)
 
     def test_picking_an_answer_fails(self) -> None:
