@@ -10,7 +10,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F02 | Approval for npm, pip and cargo changes | — | M | 1.5.0 | done |
 | F03 | Replacing a builder without manual cleanup | — | S | 1.5.1 | done |
 | F04 | Accurate guard-denial counts in the evals | — | S | no bump | done |
-| F05 | Mode rule for longer plans that run in sequence | — | S | 1.8.0-rc.1 | built, dry run to do |
+| F05 | Mode rule for longer plans that run in sequence | — | S | 2.0.0-rc.1 | built, dry run to do |
 | F06 | Eval fixture: plan against a style rule | — | M | no bump | built, trials to run |
 | F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | done |
 | F08 | Eval fixture: bugfix | F07 | M | no bump | built, trials to run |
@@ -19,35 +19,35 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F11 | Spawn log: what each agent ran on, cost and returned | — | M | 1.6.0 | done |
 | F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | done |
 | F13 | Effort level in the spawn log | — | S | 1.6.3 | done |
-| F14 | Check how a hook can tell dynamic agents apart (owner runs it) | F01 | S | no bump | todo |
+| F14 | Check how a hook can tell dynamic agents apart | — | S | no bump | done |
 | F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | done |
-| F16 | Model and effort routing for the 11 agents | F05, F08, F09, F13, F15, F23 | M | 1.8.0 | todo |
+| F16 | Model and effort routing, with a score for each setup | F05, F08, F09, F13, F15, F20, F23 | M | 2.1.0 | todo |
 | F17 | Eval fixture: performance mission | F07 | M | no bump | built, trials to run |
-| F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.1 | todo |
-| F19 | Designing a new agent: gap, form and two generic agents | F16, F17, F18 | M | 2.0.0-rc.2 | todo |
-| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.3, then 2.0.0 | todo |
-| F21 | Saved flows | F20 | L | 2.1.0 | todo |
-| F22 | Lessons, and suggesting a new permanent agent | F21 | M | 2.2.0 | todo |
-| F23 | Second chance, then a fresh agent | F24 | S | 1.8.0-rc.2 | todo |
+| F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.2 | todo |
+| F19 | Designing a new agent: gap, form and two generic agents | F17, F18, F23 | M | 2.0.0-rc.7 | todo |
+| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.8, then 2.0.0 | todo |
+| F21 | Saved flows | F20 | L | 2.2.0 | todo |
+| F22 | Lessons, and suggesting a new permanent agent | F21 | M | 2.3.0 | todo |
+| F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | todo |
 | F24 | A stopped agent is gone for good | — | S | 1.6.2 | done |
-| F25 | Product analyst agent | F16 | M | 1.9.0 | todo |
-| F26 | Security reviewer agent | F25 | M | 1.10.0 | todo |
-| F27 | Architect agent | F20 | M | 2.3.0 | todo |
-| F28 | DevOps agent | F20 | M | 2.4.0 | todo |
+| F25 | Product analyst agent | F15 | M | 2.0.0-rc.4 | todo |
+| F26 | Security reviewer agent | F25 | M | 2.0.0-rc.5 | todo |
+| F27 | Architect agent | F20 | M | 2.4.0 | todo |
+| F28 | DevOps agent | F20 | M | 2.5.0 | todo |
+| F29 | Meeting: agents think alone, then challenge each other once | F25, F26 | M | 2.0.0-rc.6 | todo |
 
 ## Release order
 
 | Step | Version | Features | Move on when |
 |---|---|---|---|
-| 1 | — | F01, F14 | a whole ticket ran live, and the binding method for F18 is chosen |
+| 1 | — | F01, F14 | a whole ticket ran live (before 2.0.0), and the binding method for F18 is chosen |
 | 2 | 1.6.1 → 1.6.4 | F12, F24, F13, F10, in that order | each is merged and tagged |
 | 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
 | 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
-| 5 | 1.8.0-rc.1 → 1.8.0 | F05, F23, F16, in that order | no fixture passes less often than the baseline |
-| 6 | 1.9.0, 1.10.0 | F25, F26 | each new agent passes its own fixture, or is dropped |
-| 7 | 2.0.0-rc.1 → 2.0.0 | F18, F19, F20 | the last rc passes at least as often as the last 1.x, and F17 passes |
-| 8 | 2.1.0, 2.2.0 | F21, F22 | — |
-| 9 | 2.3.0, 2.4.0 | F27, F28 | as step 6 |
+| 5 | 2.0.0-rc.1 → 2.0.0 | F05, F18, F23, F25, F26, F29, F19, F20, in that order | the last rc passes at least as often as the baseline on 1.7.1, and F17 passes |
+| 6 | 2.1.0 | F16 | no fixture passes less often than on 2.0.0 |
+| 7 | 2.2.0, 2.3.0 | F21, F22 | — |
+| 8 | 2.4.0, 2.5.0 | F27, F28 | each new agent passes its own fixture, or is dropped |
 
 Evals and docs aren't part of the plugin's behaviour, so they don't bump the version; step 3 can
 run alongside step 2. Every change to the plugin edits the same version files, so merge those one
@@ -57,20 +57,21 @@ at a time. 2.0.0 is the only major: F18 denies what was allowed before.
 
 ```mermaid
 graph TD
-  F01[F01 live check] --> F14[F14 binding check] --> F18[F18 registration]
+  F14[F14 binding check] --> F18[F18 registration]
   F07[F07 grade early gates] --> F08[F08 bugfix fixture] --> F16[F16 routing]
   F07 --> F09[F09 no-plan fixture] --> F16
-  F07 --> F17[F17 performance fixture]
-  F17 --> F19
+  F07 --> F17[F17 performance fixture] --> F19
   F10[F10 hidden commands] --> F15[F15 guard files]
   F12[F12 auto-mode reports] --> F15
+  F24[F24 stopped agents] --> F15
+  F24 --> F23[F23 agent score] --> F19[F19 new agents]
+  F15 --> F18 --> F19 --> F20[F20 contracts] --> F21[F21 flows] --> F22[F22 lessons]
+  F15 --> F25[F25 product analyst] --> F26[F26 security reviewer] --> F29[F29 meeting]
   F05[F05 mode rule] --> F16
   F13[F13 effort in log] --> F16
-  F24[F24 stopped agents] --> F23[F23 second chance] --> F16
-  F24 --> F15
-  F15 --> F16 --> F19[F19 new agents]
-  F15 --> F18 --> F19 --> F20[F20 contracts] --> F21[F21 flows] --> F22[F22 lessons]
-  F16 --> F25[F25 product analyst] --> F26[F26 security reviewer]
+  F15 --> F16
+  F23 --> F16
+  F20 --> F16
   F20 --> F27[F27 architect]
   F20 --> F28[F28 DevOps]
 ```
@@ -86,16 +87,16 @@ standing team: every agent reads the project again, and every handover can lose 
 | Architecture | scout, planner | architect (F27) |
 | Development | builder, debugger | — |
 | QA | test-author, tester, data-finder | — |
-| Review | reviewer, auditor | security reviewer (F26) |
+| Review | reviewer, auditor | security reviewer (F26), assessor (F23) |
 | DevOps | — | DevOps (F28) |
 | Documentation | docs-keeper, scribe | — |
 | Team lead | the conductor | — |
 
-F25 to F28 share these rules:
+F25 to F29 share these rules:
 
-- Its test project comes first. If today's agents already pass it, the agent isn't built.
+- Its test project comes first. If today's agents already pass it, it isn't built.
 - It stays only if it passes that project, and the other projects pass as often as before.
-- The conductor starts it only for the tickets named in its feature; a small bugfix starts none of the four.
+- The conductor starts it only for the tickets named in its feature; a small bugfix starts none of them.
 - It reports to the conductor. It never approves anything or replaces a question to the user.
 
 ## Done criteria for every feature
@@ -384,20 +385,20 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ## F14 — Check how a hook can tell dynamic agents apart
 
-**Goal:** choose the way a registration is tied to a running agent, before 1.7 is built on it.
-**Depends on:** F01
-**Modules / areas:** none; a throwaway hook in a live session
-**Rules that apply:** costs a little money: owner's OK
+**Goal:** choose the way a registration is tied to a running agent, before F18 is built on it.
+**Depends on:** —
+**Modules / areas:** none; a throwaway hook in real Claude Code sessions, with a stand-in for the model
+**Rules that apply:** no paid sessions
 **Size:** S
 
 ### Tasks
-- [ ] Start three agents in one message, foreground and background, and resume one of them
-- [ ] At each agent's first tool call, check whether its own transcript already holds the brief
-- [ ] Record the chosen method under *Open questions*
+- [x] Start three agents in one message, foreground and background, and resume one of them
+- [x] At each agent's first tool call, check whether its own transcript already holds the brief
+- [x] Record the chosen method under *Open questions*
 
 ### Acceptance criteria
-- [ ] Each agent is tied to its own registration in every run, or the design changes before F18
-- [ ] The method doesn't rely on the order in which agents start
+- [x] Each agent is tied to its own registration in every run, or the design changes before F18
+- [x] The method doesn't rely on the order in which agents start
 
 ---
 
@@ -421,20 +422,23 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ---
 
-## F16 — Model and effort routing for the 11 agents
+## F16 — Model and effort routing, with a score for each setup
 
 **Goal:** the conductor picks model and effort from a small table instead of by feel.
-**Depends on:** F05, F08, F09, F13, F15, F23
+**Depends on:** F05, F08, F09, F13, F15, F20, F23
 **Modules / areas:** `skills/conductor/`, `tests/test_plugin.py`
 **Rules that apply:** start cheap only where a check can catch a failure
 **Size:** M
 
 ### Tasks
 - [ ] Add the routing table to the conductor skill, with an explicit effort for each row
+- [ ] Score of a setup (role, model and effort): the average final score of its agents over its last 20 runs, from the log
+- [ ] Under the bar (F23) after at least 10 runs: the conductor uses a stronger setup from then on, and tells the user
+- [ ] Under the bar on the strongest setup: tell the user that the agent's instructions need work
 - [ ] A replacement agent (F23) starts one row up; an agent on its second chance keeps its model
 
 ### Acceptance criteria
-- [ ] No fixture passes less often than the baseline; cost per passed trial is reported (costs money: owner's OK)
+- [ ] No fixture passes less often than on 2.0.0; cost per passed trial is reported (costs money: owner's OK)
 - [ ] The log shows the model and effort used, and every step up
 
 ---
@@ -452,7 +456,7 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ### Acceptance criteria
 - [x] A run that measures, names the real cause and stops for plan approval passes
-- [ ] Its result on 1.8.0 is known before F19 is built (costs money: owner's OK)
+- [ ] Its result on 1.7.1 is known before F19 is built (costs money: owner's OK)
 
 ---
 
@@ -481,7 +485,7 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 ## F19 — Designing a new agent
 
 **Goal:** the conductor may design an agent when it can name what the closest of the 11 would do badly.
-**Depends on:** F16, F17, F18
+**Depends on:** F17, F18, F23
 **Modules / areas:** `skills/conductor/`, `agents/`, `tests/test_plugin.py`
 **Rules that apply:** the default answer is no; the user sees the design in the plan approval
 **Size:** M
@@ -514,7 +518,7 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 - [ ] A task without a check in the plan isn't started
 - [ ] A report whose deciding check isn't the one from the plan isn't accepted
 - [ ] A step whose replacement agent fails too stops and asks
-- [ ] The last rc passes at least as often as 1.8.0 on every fixture (costs money: owner's OK)
+- [ ] The last rc passes at least as often as the baseline on 1.7.1 on every fixture (costs money: owner's OK)
 
 ---
 
@@ -553,35 +557,51 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ---
 
-## F23 — Second chance, then a fresh agent
+## F23 — Agent score: second chance, then a fresh agent
 
-**Goal:** an agent that makes the same task fail twice is replaced by a new one that knows why, before the run stops for the user.
+**Goal:** an agent whose score falls under the bar is replaced by a new one that knows why, before the run stops for the user.
 **Depends on:** F24
-**Modules / areas:** `skills/conductor/` (*Checking work*, *Stop and report*, `workflows.md`, `briefs.md`), `tests/test_plugin.py`
+**Modules / areas:** `skills/conductor/` (*Checking work*, *Stop and report*, `workflows.md`, `briefs.md`), `agents/`, `guards/presets/agents.json`, `hooks/orchestra_guard.py`, tests, README
 **Rules that apply:** no user gate is skipped; a replacement gets the same role, files and rules, never more
-**Size:** S
+**Size:** M
 
 A mistake is reported by the user's feedback, a reviewer's blocking finding or a failed check
-(a test, or a deciding check that gives another result). The conductor first decides whose fault
-it is, with evidence:
+(a test, or a deciding check that gives another result). An `assessor` agent then judges it, not
+the conductor, which wrote the brief. It reads the brief, the plan, the report and the evidence,
+and answers two questions: whose fault is it, and how bad is it, from 1 to 100?
 
-| Fault | What happens |
+| Weight | Example |
 |---|---|
-| The agent: its brief was clear and it didn't follow it | counts as a mistake |
-| The brief: wrong or incomplete | the conductor corrects it; the agent isn't blamed |
-| The plan, or something that blocks the work | stop and ask the user, as today |
+| 1–10 | a detail that changes nothing in the result |
+| 11–25 | a small fix: a missed edge case, a file left untidy |
+| 26–60 | a requirement missed, or a wrong result |
+| 61–100 | says a check passed when it didn't, ignores a clear instruction from the user, or risks data |
+
+It gives any number, not only these steps. An agent starts at 100 and loses the weight of each of
+its mistakes. A fault in the brief or the plan costs it nothing: the conductor corrects the brief,
+or stops and asks the user about the plan.
+
+The bar is 75, or `score_bar` in `.claude/orchestra.json`. An agent under it is replaced, even
+after one mistake if that is heavy enough; at 75 or above it gets another chance.
 
 ### Tasks
-- [ ] First mistake: the same agent gets the feedback and a second chance
-- [ ] Second mistake on the same task: stop the agent with `TaskStop`, or list it if it already finished (gone for good, F24), and start a new agent, with a new `agent_id`
+- [ ] `assessor`: read-only, starts only when a mistake is reported, and gives fault, weight and one line of reason with evidence
+- [ ] It isn't told the bar or the agent's score, so it can't aim for a replacement
+- [ ] Record each weight in the log with its agent, and the reason in `state.md`; a script adds up the score, not the conductor
+- [ ] Read `score_bar`; the guard asks the user before the conductor changes it
+- [ ] A mistake that leaves the score at or above the bar: the same agent gets the feedback and a second chance
+- [ ] Under the bar: stop the agent with `TaskStop`, or list it if it already finished (gone for good, F24), and start a new agent, with a new `agent_id`
 - [ ] Brief for the new agent: the original brief, the feedback word for word, what was tried and why it failed, and the files that hold unfinished work
-- [ ] The new agent fails too: stop and ask the user; there is no third agent
+- [ ] The new agent starts at 100. It falls under the bar too: stop and ask the user; there is no third agent
 - [ ] Replace today's "second mismatch is a design problem" and the 2 fix rounds of the code review with this rule
 
 ### Acceptance criteria
 - [ ] The user, a reviewer and a failed check all count, and several reports of one mistake count once
+- [ ] Judged three times, the same mistake gets the same fault and weights within 10 points, on a set of sample mistakes (costs money: owner's OK)
 - [ ] A test that is red on purpose, before the code is written, is not a mistake
-- [ ] A fault in the brief or the plan never costs an agent its chance
+- [ ] A fault in the brief or the plan never costs an agent points
+- [ ] Agents aren't told their score, only the feedback
+- [ ] With no `score_bar` the bar is 75; a value that isn't a number from 0 to 100 is reported, and 75 is used
 - [ ] The user is told when an agent is replaced, and why
 - [ ] The new agent has another `agent_id` and none of the old one's conversation
 
@@ -613,7 +633,7 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 ## F25 — Product analyst agent
 
 **Goal:** a misunderstood request is caught before the plan is written.
-**Depends on:** F16
+**Depends on:** F15
 **Modules / areas:** `agents/`, `guards/presets/agents.json`, `skills/conductor/`, `evals/fixtures/<new>/`, tests
 **Rules that apply:** *Covering the development cycle*; `read-only`
 **Size:** M
@@ -692,6 +712,30 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 
 ---
 
+## F29 — Meeting between agents
+
+**Goal:** a big decision is looked at from different angles before the user makes it, without an open-ended discussion.
+**Depends on:** F25, F26
+**Modules / areas:** `skills/conductor/`, `evals/fixtures/<new>/`, tests
+**Rules that apply:** *Covering the development cycle*; the user decides
+**Size:** M
+
+### Tasks
+- [ ] Test project: a decision where one agent alone misses a problem that another angle shows
+- [ ] First 2 or 3 agents answer the same question alone, each from its own angle
+- [ ] Then each reads the other answers once, and says what is wrong or missing; there is no second round
+- [ ] The conductor shows the user what they agree on, where they disagree, and its recommendation
+- [ ] Hold one for a big feature with several possible designs, a bug whose cause is still unclear after a first look, or when the user asks
+
+### Acceptance criteria
+- [ ] No agent sees another's answer before giving its own
+- [ ] A disagreement that is left is shown to the user, not smoothed over
+- [ ] The user's choice and its reason are recorded in the plan
+- [ ] A small ticket, or a question a test can answer, starts no meeting
+- [ ] Trials with and without a meeting are reported in chat (costs money: owner's OK)
+
+---
+
 ## Open questions
 
 1. **F02 (decided):** `npm ci` and other installs of what is locked don't ask; `pip install -r` does.
@@ -700,6 +744,6 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 4. **F10 (decided):** `python3 -c` can't be checked reliably; the README says so.
 5. **F11 (answered):** the hook reference lists `effort` and `model` in the SubagentStop input; F13 logs them.
 6. **F11:** how large may the log get? Suggested: keep it all for now, since a line is a few hundred bytes.
-7. **F14:** how is a registration tied to its agent? Suggested: read `Registration:` from the agent's own transcript at its first tool call. Waiting for the next SubagentStart isn't safe: it also fires when an agent is resumed.
+7. **F14 (decided):** by the id of the Agent call. When the conductor calls the Agent tool, the hook checks the registration and keeps it under the call's `tool_use_id`. At an agent's tool call it reads `toolUseId` from `subagents/agent-<agent_id>.meta.json`, beside the agent's transcript. In 40 sessions of Claude Code 2.1.358 with 120 agents, three started in one message, in the foreground and background, and one resumed, this was right at every call. The brief in the transcript was not there yet at 64 of the 120 first calls, and agents often started in another order than asked. The file isn't in the hook reference, so without it an agent counts as unregistered: read-only. Not checked: teammates of an agent team.
 8. **F20:** does the F23 limit also apply to plan review, which may take 3 rounds today? Suggested: keep the 3 rounds there.
 9. **F28 (decided):** deploy commands are denied for every specialist since 1.7.1. Plain `ssh` stays allowed; a command given to it is checked.

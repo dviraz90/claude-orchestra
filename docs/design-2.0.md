@@ -133,15 +133,17 @@ The guard must know which rules *this* agent has, not only its role name. Entrie
 
 | Moment | Hook | What the engine does |
 |---|---|---|
-| Conductor starts the agent | `PreToolUse` on `Agent` | Reads `Registration: perf-1` from the brief's first line. Denies the start if the entry is missing, a guard is unknown, guards conflict, or paths are missing, sensitive or owned by another agent |
-| Agent starts | `SubagentStart` | Binds `perf-1` to the new `agent_id`, and adds the guards' `prompt` text to its context |
-| Agent uses a tool | `PreToolUse` | Looks up the guards by `agent_id` and allows, asks or denies |
+| Conductor starts the agent | `PreToolUse` on `Agent` | Reads `Registration: perf-1` from the brief's first line, and keeps it under the call's `tool_use_id`. Denies the start if the entry is missing, a guard is unknown, guards conflict, or paths are missing, sensitive or owned by another agent |
+| Agent uses a tool | `PreToolUse` | Finds the call that started it (`toolUseId` in the agent's `.meta.json`), and from that its guards; then allows, asks or denies |
 | Agent finishes | `SubagentStop` | Sends the report back once if the deciding check is missing; writes the spawn log line |
 
-`SubagentStart` receives the agent's id and type, but not its brief, and it can't block. So:
+Agents that start together don't start in the order they were asked for, and `SubagentStart` doesn't
+say which call started an agent, so binding by order isn't safe. The check of this is in
+`FEATURES.md`, open question 7.
 
-- Only one registration may be waiting to bind. A second start is denied until the first binds.
-- An agent that never got bound is **read-only**. A missed step fails safely.
+- Several agents may start at once.
+- An agent whose registration can't be found is **read-only**. A missed step fails safely.
+- The guards' `prompt` text goes into the brief. F18 confirms how the hook can add it.
 
 ### Two generic agent files
 
@@ -303,11 +305,13 @@ and gives the conductor the top three, so the token cost stays flat as the libra
 |---|---|---|
 | 1.6 | Spawn log; evals F04, F07, F08 | No |
 | 1.7 | Guard engine and guard files, same behaviour | No |
-| 1.8 | Model and effort routing for the 11 | No |
-| 1.9, 1.10 | Product analyst and security reviewer agents (F25, F26 in `FEATURES.md`) | No |
-| **2.0** | Dynamic agents: assessment, form, registration, contracts, circuit breaker | **Yes** |
-| 2.1 | Saved flows | No |
-| 2.2 | Lessons; suggesting a new permanent agent | No |
+| **2.0** | Dynamic agents: assessment, form, registration, contracts, circuit breaker; agent score, product analyst, security reviewer, meeting | **Yes** |
+| 2.1 | Model and effort routing, with a score for each setup | No |
+| 2.2 | Saved flows | No |
+| 2.3 | Lessons; suggesting a new permanent agent | No |
+| 2.4, 2.5 | Architect and DevOps agents | No |
+
+`FEATURES.md` has the current order.
 
 **Why 2.0 is the only major:** during a run, unregistered agents become read-only and must end
 with a deciding check. The guard then denies what it allowed, which the README defines as breaking.
@@ -324,10 +328,6 @@ with a deciding check. The guard then denies what it allowed, which the README d
 - [ ] A new guard using existing checks needs only a JSON file and tests
 - [ ] Existing `.claude/orchestra.json` overrides still work
 
-**1.8**
-- [ ] Eval pass rate is not lower than 1.7, and mean cost per passed trial is lower
-- [ ] The log shows which row was used and every step up
-
 **2.0**
 - [ ] An unregistered agent can't write, run tests or skip the deciding check
 - [ ] A start with missing, unknown or conflicting guards is denied with a clear reason
@@ -336,16 +336,20 @@ with a deciding check. The guard then denies what it allowed, which the README d
 - [ ] On the old fixtures, the conductor creates no new agent
 - [ ] A step that fails twice stops and asks the user
 - [ ] A builder isn't started before its contract's needs are met
-- [ ] `v2.0.0-rc.1` passes at least as often as 1.8, at similar or lower cost per passed trial
+- [ ] The last 2.0.0 rc passes at least as often as 1.7.1, at similar or lower cost per passed trial
 
 **2.1**
+- [ ] Eval pass rate is not lower than 2.0, and mean cost per passed trial is lower
+- [ ] The log shows which row was used and every step up
+
+**2.2**
 - [ ] A repeated mission reuses its flow and still stops at both user gates
 - [ ] A failed flow drops back to `candidate`
 
-**2.2**
+**2.3**
 - [ ] A lesson from one run is offered in a later run and can be deleted by the user
 
-If 2.0 misses its gate, 1.8 remains a complete product. Paid eval trials need the owner's OK.
+If 2.0 misses its gate, 1.7.1 remains a complete product. Paid eval trials need the owner's OK.
 
 ---
 
@@ -384,8 +388,7 @@ from guards; there is no agent inheritance.
 
 ## 10. Open questions
 
-1. **Binding under load.** Does one-at-a-time binding hold when several agents start in parallel
-   or in the background? Test this first in 2.0; the design depends on it.
+1. **Binding under load (answered).** Yes, by the id of the Agent call: `FEATURES.md`, open question 7.
 2. **Effort per call.** The docs describe a per-call `effort`, but the hook reference lists only
    `model` among the Agent tool's inputs. Confirm that it works and can be logged.
 3. **Agent teams.** Do teammates trigger `SubagentStart` with an `agent_id`? Until proven, dynamic
