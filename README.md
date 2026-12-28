@@ -62,7 +62,7 @@ To run only one step, name it:
 
 ```
 /orchestra:conductor plan 1234
-/orchestra:conductor deliver 1234          # mode picked automatically: lite or team
+/orchestra:conductor deliver 1234          # mode picked automatically: lite, team or sequence
 /orchestra:conductor bugfix 1240 --lite
 /orchestra:conductor ready 1234
 /orchestra:conductor close 1234

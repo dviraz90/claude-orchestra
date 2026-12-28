@@ -10,7 +10,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F02 | Approval for npm, pip and cargo changes | — | M | 1.5.0 | done |
 | F03 | Replacing a builder without manual cleanup | — | S | 1.5.1 | done |
 | F04 | Accurate guard-denial counts in the evals | — | S | no bump | done |
-| F05 | Mode rule for longer plans that run in sequence | — | S | 1.8.0-rc.1 | todo |
+| F05 | Mode rule for longer plans that run in sequence | — | S | 1.8.0-rc.1 | built, dry run to do |
 | F06 | Eval fixture: plan against a style rule | — | M | no bump | built, trials to run |
 | F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | done |
 | F08 | Eval fixture: bugfix | F07 | M | no bump | built, trials to run |
@@ -197,11 +197,11 @@ F25 to F28 share these rules:
 **Size:** S
 
 ### Tasks
-- [ ] Add the missing rule next to Lite mode and Team mode
-- [ ] Check `references/workflows.md` and `references/briefs.md` agree with it
+- [x] Add the missing rule next to Lite mode and Team mode
+- [x] Check `references/workflows.md` and `references/briefs.md` agree with it
 
 ### Acceptance criteria
-- [ ] Every combination of task count, file count and parallel or not leads to exactly one mode
+- [x] Every combination of task count, file count and parallel or not leads to exactly one mode
 - [ ] A dry run on a plan with more than 3 sequential tasks picks the new mode (costs money: owner's OK)
 
 ---
@@ -696,7 +696,7 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 
 1. **F02 (decided):** `npm ci` and other installs of what is locked don't ask; `pip install -r` does.
 2. **F02 (decided):** pnpm, yarn, bun, uv and poetry are covered too.
-3. **F05:** which mode? Suggested: one builder at a time in plan order, with tester and reviewer as in team mode.
+3. **F05 (decided):** sequence mode: one builder does the tasks in plan order, with tester and reviewer as in team mode.
 4. **F10 (decided):** `python3 -c` can't be checked reliably; the README says so.
 5. **F11 (answered):** the hook reference lists `effort` and `model` in the SubagentStop input; F13 logs them.
 6. **F11:** how large may the log get? Suggested: keep it all for now, since a line is a few hundred bytes.

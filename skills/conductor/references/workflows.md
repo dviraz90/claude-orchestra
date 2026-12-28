@@ -88,6 +88,17 @@ builder ⇄ tester (green) → reviewer ⇄ builder (fix loop)
    table; if not, stop and report instead. Show the diff stat, the tests run and the message. On
    OK, the conductor stages exactly the files in the diff and commits.
 
+## deliver (sequence mode)
+
+The steps, roles and gates of team mode, except:
+
+- **One builder** (opus) owns all the plan's tasks under one label. It does them in plan
+  order and keeps what it learned from one task to the next.
+- **One task at a time.** The `tester` confirms a task's tests red just before that task
+  is built, since they may need the code of earlier tasks. The builder starts the next
+  task once this one is green.
+- The `reviewer` reviews the full diff once, after the last task.
+
 ## deliver (lite mode)
 
 The conductor implements and runs the tests itself (red first, then green),
