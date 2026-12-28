@@ -1542,7 +1542,8 @@ def pre_tool_use(data: dict[str, Any]) -> Decision:
                             "what it needs to know in its brief.")
         root = project_root(data)
         bar = score_bar(load_config(root))[0]
-        if run_active(root) and any(a["score"] < bar for i, a in scores(root).items() if i in (ti.get("to"), ti.get("recipient"))):
+        to = (ti.get("to"), ti.get("recipient"))
+        if run_active(root) and any(a["score"] < bar for agent, a in scores(root).items() if agent in to):
             return "deny", f"orchestra guard: that agent's score is under the bar ({bar}). Stop it and start a new one."
         return "allow", ""
     if data.get("tool_name") == HANDBACK:
@@ -1579,8 +1580,8 @@ NEEDS_CHECK = (
     "as the last line: 'Deciding check: <one command> → <expected result>'.")
 
 
-ASSESSMENT = {key: re.compile(rf"^\W*{key}\W*:\W*{value}", re.IGNORECASE | re.MULTILINE) for key, value in
-              {"assessed": r"([\w-]+)", "fault": r"(agent|brief|plan)\b", "weight": r"(?<!-)(\d+)\b"}.items()}
+ASSESSMENT = {key: re.compile(rf"^\W*{key}\W*:[^\w<]*{value}", re.IGNORECASE | re.MULTILINE) for key, value in
+              {"assessed": r"([\w-]+)", "fault": r"(agent|brief|plan)\b(?!.*\|)", "weight": r"(?<!-)(\d+)\b"}.items()}
 NEEDS_ASSESSMENT = (
     "orchestra guard: your report needs these three lines: 'Assessed: <agent id from your brief>', "
     "'Fault: agent | brief | plan' and 'Weight: <a number from 1 to 100>'.")
@@ -1692,7 +1693,8 @@ def json_dict(text: str) -> dict[str, Any]:
 def log_lines(root: Path) -> list[dict[str, Any]]:
     """The spawn log, without lines that can't be read."""
     try:
-        return [e for e in map(json_dict, spawn_log_path(root).read_text(encoding="utf-8").splitlines()) if e]
+        lines = spawn_log_path(root).read_text(encoding="utf-8").splitlines()
+        return [e for e in map(json_dict, lines) if isinstance(e.get("agent_id"), str)]
     except OSError:
         return []
 
@@ -1750,9 +1752,9 @@ def log_event(event: str, data: dict[str, Any]) -> None:
         elif event == "stop":
             report = str(data.get("last_assistant_message") or "")
             facts = report_facts(report)
-            if facts["deciding_check"] and assesses(role_of(data)):
-                facts["assessment"] = assessment(report, root)
-            if not facts["deciding_check"]:
+            if assesses(role_of(data)):
+                facts = handed_over(data) or {**facts, "assessment": assessment(report, root)}
+            elif not facts["deciding_check"]:
                 facts = handed_over(data) or facts
             model, entry["tokens"] = transcript_usage(data.get("agent_transcript_path"))
             effort = data.get("effort")
@@ -1826,10 +1828,13 @@ def scores(root: Path) -> dict[str, dict[str, Any]]:
         started = ""
     lines = [e for e in log_lines(root) if str(e.get("time")) >= started]
     roles = {e.get("agent_id"): e.get("role") for e in lines if e.get("event") == "start"}
-    last = {e.get("agent_id"): e.get("assessment") for e in lines if e.get("event") == "stop"}  # one per assessor
+    # The last one of each assessor counts; an answer without an assessment takes nothing back.
+    last = {e["agent_id"]: e["assessment"] for e in lines if e.get("event") == "stop" and e.get("assessment")}
     found: dict[str, dict[str, Any]] = {}
     for a in last.values():
-        if isinstance(a, dict) and a.get("fault") == "agent":
+        if not (isinstance(a, dict) and isinstance(a.get("assessed"), str) and isinstance(a.get("weight"), int)):
+            continue  # not written by the guard
+        if a.get("fault") == "agent":
             agent = found.setdefault(a["assessed"], {"role": roles.get(a["assessed"]), "score": 100, "mistakes": 0})
             agent["score"] = max(0, agent["score"] - a["weight"])
             agent["mistakes"] += 1

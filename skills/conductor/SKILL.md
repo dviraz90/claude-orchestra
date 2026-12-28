@@ -250,7 +250,8 @@ apply to orchestra agents; conductor rules apply while
   `state.md`) in one call; the hook denies it.
 - Every write outside a role's scope in the table above is denied.
 - Each builder writes only the paths of the owner label it holds.
-- An agent under the score bar gets no more messages: replace it.
+- An agent under the score bar gets no more messages: replace it. The guard knows agents by their id, so send
+  messages to the id, not to a name.
 - Changes to `.claude/orchestra.json` and to the log ask the user.
 - An agent that isn't orchestra's is read-only, unless you registered it with guards.
 - Every specialist report ends with a deciding check that you re-run
@@ -275,11 +276,12 @@ A mistake is work an agent reported as done, and then a check fails (a test, or 
 another result), the `reviewer` has a blocking finding, or the user says it is wrong. A test that is red
 on purpose isn't one. You don't judge the mistake: you wrote the brief.
 
-1. Start a new `assessor`. Its brief holds the agent's id, the brief you gave that agent word for word, the plan
-   task, the agent's report, and the evidence. Don't add your opinion, the score or the bar. One review or one
-   test run is one mistake per agent, also with several findings; several reports of one mistake count once.
+1. Start a new `assessor`. Its brief holds the agent's id (not its name: see `.claude/orchestra/log.jsonl`),
+   the brief you gave that agent word for word, the plan task, the agent's report, and the evidence. Don't add your
+   opinion, the score or the bar. One review or one test run is one mistake per agent, also with several findings;
+   several reports of one mistake count once.
 2. Fault `brief`: correct the brief and send it to the agent. Fault `plan`: stop and report (below).
-3. Fault `agent`: run `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py" --scores`. An agent starts at 100 and
+3. Fault `agent`: run, from the project folder, `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py" --scores`. An agent starts at 100 and
    loses the weight of each mistake. The verdict decides, not you:
    - `keep`: send the same agent the feedback word for word. Never tell it its score.
    - `replace`: stop it for good (see *Ownership file*) and start a new agent of the same role, with the same files
@@ -326,7 +328,8 @@ review fixes stay inside those files.
 ## Stop and report
 
 Stop and report to the user (problem, evidence, options with a recommendation)
-when: an agent and its replacement both fell under the bar; the plan has a conflict that
+when: an agent and its replacement both fell under the bar; the same class of defect returns
+after a corrected brief, or after your own fix (lite mode); the plan has a conflict that
 needs a stop (see above); a guard denial blocks the plan; or the approach cannot
 meet the acceptance criteria. Do not try further workarounds until the user
 decides.

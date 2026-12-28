@@ -145,7 +145,8 @@ and dry runs are allowed. So is `ssh`, but a command given to it is checked. Cha
 can only read. The conductor can register one in `.claude/orchestra/agents.json` with guards from the table
 above, except `owned` and `judge`; it then gets those rules, and `core`. The guard ties a registration to its agent
 through a file that Claude Code keeps beside the agent's transcript. If it isn't there, the agent stays
-read-only. Only starts made with the Agent tool are checked. That also goes for teammates of an agent team, which can't be registered.
+read-only. That also goes for teammates of an agent team, which can't be registered. Only starts made with the
+Agent tool are checked.
 
 **When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
 Conductor rules, and rules for other subagents, apply only while
@@ -177,7 +178,7 @@ joined by `agent_id`:
 |---|---|---|
 | `start` | the agent starts | `ticket`, `workflow`, `mode` |
 | `deny` | the guard denies one of its calls | `tool` |
-| `stop` | its report is accepted | `model`, `effort`, `tokens`, `result`, `deciding_check` |
+| `stop` | its report is accepted | `model`, `effort`, `tokens`, `result`, `deciding_check`; of an assessor also `assessment` |
 
 Print a table per role, model and effort, from the project folder:
 

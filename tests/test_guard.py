@@ -952,6 +952,8 @@ class Scores(GuardCase):
 
     def test_an_assessment_must_be_complete(self) -> None:
         bad = [self.report(w) for w in ("", 0, 101, "high", -5)]
+        bad += [self.report(w) for w in ("<1 to 100>", "<34>")]
+        bad += [self.report(fault=f) for f in ("agent | brief | plan", "agent | **brief** | plan")]
         bad += [self.report(fault="unknown"), self.report(assessed="b9"), "Result: done\nDeciding check: ls → a"]
         for n, msg in enumerate(bad):
             with self.subTest(msg=msg):
@@ -970,14 +972,37 @@ class Scores(GuardCase):
         self.assess(10)
         self.assertIn("b1 builder 90 1 keep", self.scores())
 
+    def test_a_later_answer_does_not_take_a_mistake_back(self) -> None:
+        self.assess(34)
+        for msg in ("Yes, I am sure.", "Yes.\nDeciding check: ls → a"):
+            for again in ({}, {"stop_hook_active": True}):
+                self.run_guard("SubagentStop", "assessor", agent_id="j1", last_assistant_message=msg, **again)
+            self.assertIn("b1 builder 66 1 replace", self.scores())
+
+    def test_broken_lines_in_the_log_are_skipped(self) -> None:
+        self.assess(34)
+        with open(self.folder / "log.jsonl", "a") as log:
+            for line in ("[1]", "{", '{"agent_id": ["x"], "event": "stop", "time": "2999"}',
+                         '{"agent_id": "j7", "event": "stop", "time": "2999", "assessment": {"fault": "agent"}}',
+                         '{"agent_id": "j8", "event": "stop", "time": "2999", "assessment": '
+                         '{"fault": "agent", "assessed": "b1", "weight": "9"}}'):
+                log.write(line + "\n")
+        self.assertIn("b1 builder 66 1 replace", self.scores())
+        self.assertEqual(self.message("b1"), "deny")
+        self.assertEqual(self.message("b2"), "allow")
+
     def test_assessment_handed_over_in_auto_mode(self) -> None:
-        def hand_over(message: str) -> dict:
-            return self.run_guard("PreToolUse", "assessor", agent_id="j1", tool_name="SubagentHandback",
+        def hand_over(message: str, by: str = "j1") -> dict:
+            return self.run_guard("PreToolUse", "assessor", agent_id=by, tool_name="SubagentHandback",
                                   tool_input={"message": message})
         self.assertIn("Weight", json.dumps(hand_over("Result: done\nDeciding check: ls → a")))
         self.assertEqual(hand_over(self.report(40)), {})
         self.assertEqual(self.run_guard("SubagentStop", "assessor", agent_id="j1", last_assistant_message="Bye."), {})
         self.assertIn("b1 builder 60 1 replace", self.scores())
+        self.assertEqual(hand_over(self.report(10), by="j2"), {})
+        closing = "Handed over.\nDeciding check: ls → a"  # not the report, though it has a deciding check
+        self.assertEqual(self.run_guard("SubagentStop", "assessor", agent_id="j2", last_assistant_message=closing), {})
+        self.assertIn("b1 builder 50 2 replace", self.scores())
 
     def test_mistakes_of_an_earlier_run_do_not_count(self) -> None:
         self.assess(40)
