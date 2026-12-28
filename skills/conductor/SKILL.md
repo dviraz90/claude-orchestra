@@ -119,11 +119,11 @@ An OK covers exactly what was shown (that diff, that commit message).
    mkdir -p .claude/orchestra .claude/plans
    printf '{"workflow":"%s","ticket":"%s","mode":"%s","started":"%s"}\n' \
      <workflow> <ticket> <mode> "$(date -u +%FT%TZ)" > .claude/orchestra/run.json
-   rm -f .claude/orchestra/claims.json .claude/orchestra/stopped.txt
+   rm -f .claude/orchestra/{claims.json,stopped.txt,agents.json,registered.jsonl}
    grep -qx '.claude/orchestra/' .git/info/exclude 2>/dev/null || echo '.claude/orchestra/' >> .git/info/exclude
    ```
    `.claude/orchestra/` holds run state only; it is excluded locally, never committed.
-   Removing the two files clears the previous run's builder claims and stopped agents.
+   Removing the four files clears the previous run's builder claims, stopped agents and registrations.
 3. Pick the mode (for `deliver` and `bugfix`; the other workflows are fixed in
    `references/workflows.md`). Take the first row that fits:
 
@@ -175,6 +175,25 @@ conductor, the main session.
 | docs-keeper | Updates the project's docs to match the diff, from the docs index in its CLAUDE.md | `docs/**/*.md` | sonnet |
 | data-finder | Finds existing local records for each acceptance test step with SELECTs | nothing | sonnet |
 | scribe | Drafts commit messages, Redmine notes and replies | nothing | sonnet |
+
+### Agents that aren't orchestra's
+
+During a run, any other agent (`Explore`, `general-purpose`, another plugin's) is **read-only**: it
+can't write or run tests, and its report needs a deciding check. Use one of the agents above when
+one fits. To let another agent do more, register it before you start it, in `.claude/orchestra/agents.json`:
+
+```json
+{ "perf-1": { "role": "query-optimizer", "guards": { "scoped-writer": { "paths": ["src/db/**"] } } } }
+```
+
+- `role` is one word that says what it does. `guards` is one or more of `read-only`, `scoped-writer`
+  (needs `paths`), `select-only` and `test-runner`.
+- The first line of its brief is `Registration: perf-1`. The guard denies the start, with the reason,
+  if the entry has a mistake or its paths belong to a builder or to another entry.
+- Write `.claude/orchestra-owners` first. When the agent is done, remove its entry.
+- An agent keeps the guards it started with; editing its entry changes nothing. To change them, stop
+  it and start a new one.
+- Only you start orchestra's agents and registered ones. Agents run as subagents, not as teammates.
 
 ## Ownership file: `.claude/orchestra-owners`
 
@@ -229,6 +248,7 @@ apply to orchestra agents; conductor rules apply while
   `state.md`) in one call; the hook denies it.
 - Every write outside a role's scope in the table above is denied.
 - Each builder writes only the paths of the owner label it holds.
+- An agent that isn't orchestra's is read-only, unless you registered it with guards.
 - Every specialist report ends with a deciding check that you re-run
   (the hook sends a report back if the line is missing).
 
@@ -296,8 +316,8 @@ that choosing it changes the plan.
 ## Ending a run
 
 When the workflow is done (or the user stops it): shut down the teammates,
-release the test lock if you hold it, delete `run.json`, `claims.json` and
-`stopped.txt` in `.claude/orchestra/`, and
+release the test lock if you hold it, delete `run.json`, `claims.json`,
+`stopped.txt`, `agents.json` and `registered.jsonl` in `.claude/orchestra/`, and
 leave `state.md` with the final status. Final message: what was done, the
 deciding checks you re-ran with their results, departures from `CLAUDE.md`
 style rules that the plan required, open items, the next gate.

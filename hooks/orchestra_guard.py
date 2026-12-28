@@ -13,6 +13,7 @@ Enforces the conductor operation schema:
 - Each builder writes only its own owner label's paths: the first builder to
   write a label's path claims that label; other builders are then denied.
 - An agent stopped with TaskStop is gone for good: it can't be messaged or act again.
+- During a run, any other agent is read-only unless the conductor registered it with guards.
 - Every specialist report ends with a deciding check (SubagentStop, or SubagentHandback
   in auto mode).
 
@@ -67,8 +68,11 @@ class Rules:
         self.writes = "write" in self.grants and "no-writes" not in self.checks
 
 
-def load_rules() -> dict[str, Rules]:
-    """The rules of each agent in guards/presets/agents.json. A mistake in any file is an error."""
+Guard = tuple[set[str], set[str], set[str]]  # grants, checks, settings
+
+
+def load_guards() -> dict[str, Guard]:
+    """The guards in guards/*.json. A mistake in any file is an error."""
     def names(guard: dict[str, Any], key: str, known: set[str]) -> set[str]:
         found = guard.get(key, [])
         if not isinstance(found, list) or not set(found) <= known:
@@ -82,30 +86,46 @@ def load_rules() -> dict[str, Rules]:
             raise ValueError(f"unknown key in {path.name}")
         guards[path.stem] = (names(guard, "grants", GRANTS), names(guard, "checks", CHECKS),
                              names(guard, "settings", {"paths", "owned"}))
-    rules = {}
-    for agent, attached in json.loads((PLUGIN / "guards" / "presets" / "agents.json").read_text()).items():
-        grants, checks, settings = set(), set(), {}
-        for name, given in {ALWAYS: {}, **attached}.items():
-            guard_grants, guard_checks, known = guards[name]
-            if set(given) - known:
-                raise ValueError(f"{agent}: {name} has no such setting")
-            grants, checks, settings = grants | guard_grants, checks | guard_checks, {**settings, **given}
-        if not isinstance(settings.get("paths", []), list):
-            raise ValueError(f"{agent}: paths must be a list")
-        rules[agent] = Rules(grants, checks, **settings)
-    return rules
+    return guards
+
+
+def put_together(attached: dict[str, Any], guards: dict[str, Guard]) -> Rules:
+    """The rules of an agent with these guards. A mistake is a ValueError that says what is wrong."""
+    if not isinstance(attached, dict):
+        raise ValueError("guards must be an object")
+    grants, checks, settings = set(), set(), {}
+    for name, given in {ALWAYS: {}, **attached}.items():
+        if name not in guards:
+            raise ValueError(f"unknown guard {name}")
+        guard_grants, guard_checks, known = guards[name]
+        if not isinstance(given, dict) or set(given) - known:
+            raise ValueError(f"{name} has no such setting: {given}")
+        grants, checks, settings = grants | guard_grants, checks | guard_checks, {**settings, **given}
+    paths = settings.get("paths", [])
+    if not isinstance(paths, list) or not all(isinstance(p, str) and p.strip() for p in paths):
+        raise ValueError("paths must be a list of texts")
+    return Rules(grants, checks, **settings)
+
+
+def load_rules(guards: dict[str, Guard]) -> dict[str, Rules]:
+    """The rules of each agent in guards/presets/agents.json."""
+    presets = json.loads((PLUGIN / "guards" / "presets" / "agents.json").read_text())
+    return {agent: put_together(attached, guards) for agent, attached in presets.items()}
 
 
 # Hooks that crash are ignored, so a broken guard file must not raise here: it makes every
 # specialist's call an error later, and those are denied.
 try:
-    AGENT_RULES, RULES_ERROR = load_rules(), None
+    GUARDS = load_guards()
+    AGENT_RULES, UNREGISTERED_RULES, RULES_ERROR = load_rules(GUARDS), put_together({"read-only": {}}, GUARDS), None
 except Exception as exc:
-    AGENT_RULES, RULES_ERROR = {}, exc
+    GUARDS, AGENT_RULES, UNREGISTERED_RULES, RULES_ERROR = {}, {}, Rules(), exc
 ROLES = set(AGENT_RULES)
 READ_ONLY = {role for role, rules in AGENT_RULES.items() if not rules.writes}
 TEST_RUNNERS = " and ".join(sorted(role for role, rules in AGENT_RULES.items() if "tests" in rules.grants))
-OTHER = Rules(checks={"git", "sensitive-files", "dependencies", "deploy"})  # agents that aren't orchestra's
+# During a run, every agent that isn't orchestra's and that the conductor didn't register.
+UNREGISTERED = "unregistered agent"
+AGENT_RULES[UNREGISTERED] = UNREGISTERED_RULES
 
 DEFAULT_TEST_PATTERNS = [
     r"^(\S*/)?pytest\b", r"^python[0-9.]*\s+-m\s+(pytest|unittest)\b",
@@ -145,7 +165,7 @@ DEFAULT_APPROVAL_PATHS = DEPENDENCY_FILES + ["**/" + f for f in DEPENDENCY_FILES
 # Run control and settings: only the conductor writes them (CLAUDE.md, dependency and
 # migration files are conductor-only too, see conductor_only()).
 DEFAULT_CONDUCTOR_ONLY_PATHS = [
-    ".claude/orchestra-owners", ".claude/orchestra/**", ".claude/orchestra.json",
+    ".claude/orchestra-owners", ".claude/orchestra/**", ".claude/orchestra.json", ".claude/orchestra-flows/**",
     ".claude/settings.json", ".claude/settings.local.json", ".git/**",
 ]
 DEFAULT_COMPOSER_COMMANDS = [
@@ -222,7 +242,6 @@ GIT_MUTATING = {
     "worktree", "update-index", "update-ref", "notes", "submodule", "fetch", "gc",
     "prune", "filter-branch", "replace", "init", "clone", "config",
 }
-GIT_COMMIT = {"add", "stage", "commit"}
 WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "ionice", "command", "builtin", "exec"}
 WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown",
               "truncate", "dd", "install", "patch", "rsync", "unlink", "shred"}
@@ -262,30 +281,32 @@ def is_specialist(name: str) -> bool:
 
 
 def rules_for(role: str | None) -> Rules | None:
-    """The rules of a role; None for the conductor, whose rules are the questions to the user."""
-    if role is None:
+    """The rules of a role; None for the conductor, whose rules are the questions to the user, and
+    for other agents outside a run."""
+    if role in (None, "other"):
         return None
-    if role == "other":
-        return OTHER
     if RULES_ERROR is not None:
         raise RuntimeError(f"guard files: {RULES_ERROR}")
     return AGENT_RULES[role]
 
 
+def preset_of(agent_type: str) -> str | None:
+    """The orchestra role of an agent type, or None if it isn't one of orchestra's specialists."""
+    prefix, name = agent_type.split(":", 1) if ":" in agent_type else ("orchestra", agent_type)
+    return name if prefix == "orchestra" and is_specialist(name) else None
+
+
 def role_of(data: dict[str, Any]) -> str | None:
-    """Orchestra role of the caller, or None for the main session / other agents."""
-    raw = data.get("agent_type") or os.environ.get("ORCHESTRA_ROLE") or ""
-    raw = str(raw)
-    if not raw:
-        return None
+    """Role of the caller: None for the main session, an orchestra role, or for another agent "other"
+    outside a run, and during one what it is registered as, or UNREGISTERED."""
+    raw = str(data.get("agent_type") or os.environ.get("ORCHESTRA_ROLE") or "")
     # A session started with `--agent conductor` is the main session. A subagent always
-    # has an agent_id, so one spawned as orchestra:conductor stays "other".
-    if raw in ("orchestra:conductor", "conductor") and not data.get("agent_id"):
+    # has an agent_id, so one spawned as orchestra:conductor isn't the conductor.
+    if not raw or (raw in ("orchestra:conductor", "conductor") and not data.get("agent_id")):
         return None
-    if ":" in raw:
-        prefix, name = raw.split(":", 1)
-        return name if prefix == "orchestra" and is_specialist(name) else "other"
-    return raw if is_specialist(raw) else "other"
+    if preset := preset_of(raw):
+        return preset
+    return (registered_role(data) or UNREGISTERED) if run_active(project_root(data)) else "other"
 
 
 def load_config(root: Path) -> dict[str, Any]:
@@ -516,9 +537,137 @@ def check_claim(root: Path, rel: str, agent: str) -> Decision:
     return "allow", ""
 
 
-# ---------------------------------------------------------------- decisions
+# ---------------------------------------------------------------- registration
+#
+# The conductor may give an agent that isn't orchestra's its own guards. It registers the agent in
+# agents.json and names the entry in the first line of the brief. The guards are checked when it
+# calls the Agent tool, and kept in registered.jsonl under the id of that call. Claude Code writes
+# the same id beside the agent's transcript, before the agent's first tool call: that ties the two
+# together. An order of starting would not, since agents start in any order.
 
 Decision = tuple[str, str]  # ("allow"|"ask"|"deny", reason)
+REGISTRATION = re.compile(r"\s*Registration:[ \t]*(\S+)[ \t]*(\n|$)")
+
+
+def registered_path(root: Path) -> Path:
+    return root / ".claude" / "orchestra" / "registered.jsonl"
+
+
+def registered_role(data: dict[str, Any]) -> str | None:
+    """Role of a registered agent, with its rules in AGENT_RULES; None if anything is missing."""
+    try:
+        beside = Path(os.path.expanduser(data["transcript_path"])).with_suffix("") / "subagents"
+        agent = re.sub(r"[^\w-]", "_", str(data["agent_id"]))
+        call = json.loads((beside / f"agent-{agent}.meta.json").read_text())["toolUseId"]
+        for line in registered_path(project_root(data)).read_text().splitlines():
+            entry = json_dict(line)
+            if call and entry.get("call") == call:
+                role = f"{entry['role']} {entry['name']}"  # with a space, so it is never a preset or a config key
+                AGENT_RULES[role] = put_together(entry["guards"], GUARDS)
+                return role
+    except Exception:  # no registration, so read-only
+        pass
+    return None
+
+
+def overlap(a: str, b: str) -> bool:
+    """True if a path could match both globs. When unsure, true."""
+    stars = ("*", "**", "**/")
+
+    def parts(glob: str) -> list[str]:
+        glob = glob.strip().removeprefix("./")
+        return re.findall(r"\*\*/|\*\*|.", glob + "**" if glob.endswith("/") else glob, re.S)
+
+    def star_moves(p: list[str], i: int, q: list[str], j: int) -> Iterable[tuple[int, int]]:
+        if i < len(p) and p[i] in stars:
+            yield i + 1, j  # it matches nothing more
+            if j < len(q) and q[j] not in stars and (p[i] != "*" or q[j] != "/"):
+                yield i, j + 1
+
+    x, y = parts(a), parts(b)
+    todo, seen = [(0, 0)], set()
+    while todo:
+        i, j = todo.pop()
+        if (i, j) in seen:
+            continue
+        seen.add((i, j))
+        if i == len(x) and j == len(y):
+            return True
+        todo += star_moves(x, i, y, j)
+        todo += [(m, n) for n, m in star_moves(y, j, x, i)]
+        if i < len(x) and j < len(y) and x[i] not in stars and y[j] not in stars:
+            if x[i] == y[j] or ("?" in (x[i], y[j]) and "/" not in (x[i], y[j])):
+                todo.append((i + 1, j + 1))
+    return False
+
+
+def check_registration(root: Path, cfg: dict[str, Any], name: str, agents: dict[str, Any]) -> dict[str, Any]:
+    """The entry `name`, if it can be used. Otherwise a ValueError that says what is wrong."""
+    entry = agents.get(name)
+    if not isinstance(entry, dict):
+        raise ValueError(f"agents.json has no entry {name}")
+    role = entry.get("role")
+    if not isinstance(role, str) or not re.fullmatch(r"[\w-]+", role) or role in ROLES:
+        raise ValueError("role must be one word, and not one of orchestra's own roles")
+    if not entry.get("guards"):
+        raise ValueError("it has no guards")
+    rules = put_together(entry["guards"], GUARDS)
+    if rules.owned:
+        raise ValueError("owned is only for builders; give it paths")
+    if "write" in rules.grants and "no-writes" in rules.checks:
+        raise ValueError("its guards conflict: one lets it write and another forbids it")
+    if "write" in rules.grants and not rules.paths:
+        raise ValueError("it may write, so it needs paths")
+    for path in rules.paths:
+        if path.startswith(("/", "~")) or ".." in Path(path).parts:
+            raise ValueError(f"{path} is not a path inside the project")
+        if deny_conductor_only(root, path, cfg) or is_real_vendor(root, path):
+            raise ValueError(f"{path} is only for the conductor, or for nobody")
+        for glob, label in owners(root):
+            if overlap(path, glob):
+                raise ValueError(f"{path} belongs to {label} in .claude/orchestra-owners")
+        for other, its in agents.items():
+            try:
+                shared = other != name and any(overlap(path, p) for p in put_together(its["guards"], GUARDS).paths)
+            except (KeyError, TypeError, ValueError):
+                continue  # an entry with a mistake is denied when it is used
+            if shared:
+                raise ValueError(f"{path} is also given to {other}; remove that entry if its agent is done")
+    return {"name": name, "role": role, "guards": entry["guards"]}
+
+
+def start_agent(data: dict[str, Any]) -> Decision:
+    """The Agent tool is called. An agent without a registration may start: it will be read-only."""
+    root, ti = project_root(data), data.get("tool_input") or {}
+    if not run_active(root):
+        return "allow", ""
+    preset = preset_of(str(ti.get("subagent_type") or ""))
+    found = REGISTRATION.match(str(ti.get("prompt") or ""))
+    if (preset or found) and role_of(data) is not None:
+        return "deny", "orchestra guard: only the conductor starts orchestra's agents and registered ones."
+    if not found:
+        return "allow", ""
+    name = found.group(1)
+    if preset:
+        return "deny", f"orchestra guard: {preset} already has its guards; leave out the Registration line."
+    try:
+        if RULES_ERROR is not None:
+            raise ValueError(f"guard files: {RULES_ERROR}")
+        try:
+            agents = json.loads((root / ".claude" / "orchestra" / "agents.json").read_text())
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"can't read .claude/orchestra/agents.json ({exc})")
+        if not isinstance(agents, dict):
+            raise ValueError("agents.json must be an object")
+        entry = check_registration(root, load_config(root), name, agents)
+        with open(registered_path(root), "a") as fh:
+            fh.write(json.dumps({"call": data["tool_use_id"], **entry}) + "\n")
+    except Exception as exc:
+        return "deny", f"orchestra guard: {name} can't start: {exc}."
+    return "allow", ""
+
+
+# ---------------------------------------------------------------- decisions
 
 
 def combine(decisions: list[Decision]) -> Decision:
@@ -1183,7 +1332,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     except TooDeep:
         return "deny", "orchestra guard: this command is nested too deep to check; split it into simpler commands."
     if parts is None:
-        if role is not None and role != "other":
+        if role is not None:
             return "deny", "orchestra guard: could not parse this command; split it into simpler commands."
         parts = segments(cmd, strict=False) or [rough_segments(cmd)]
         beside = ["has a part that could not be parsed"]
@@ -1227,8 +1376,6 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
             sub = git_sub(words)
             if sub in DENY_GIT_ALL:
                 decisions.append(("deny", f"orchestra guard: no agent runs git {sub}; the user does that."))
-            elif role == "other" and sub in GIT_COMMIT:
-                decisions.append(("deny", f"orchestra guard: only the conductor stages and commits (git {sub})."))
             elif rules is not None and "git" in rules.checks and sub in GIT_MUTATING:
                 decisions.append(("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
             elif role is None and sub == "commit":
@@ -1277,8 +1424,6 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                     # if they can make Claude Code drop the question: see the end of this function.
                     rest = [t for t in rest if re.search(r"(^|/)\.(?!\.?(/|$))", t)]
                 beside += [f"writes {t}" for t in rest]
-            elif role == "other":
-                beside.append(f"writes {targets[0]}")
         elif name == "xargs" or ((script := shell_script(seg)) is not None and "$" not in script):
             pass  # what it runs is checked as commands of its own
         elif not any(d[0] == "ask" for d in decisions[earlier:]):
@@ -1288,16 +1433,6 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
         if rules is None:
             continue
-        if role == "other":
-            # non-orchestra agents: no vendor, no conductor-only files
-            for t, rel in ((t, rel_path(root, t, d)) for w in targets
-                           for t in variables.expand(w) for d in dirs):
-                if rel is not None and is_real_vendor(root, rel):
-                    decisions.append(("deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."))
-                elif rel is not None and (denied := deny_conductor_only(root, rel, cfg)):
-                    decisions.append(denied)
-            continue
-
         if "select-only" in rules.checks and DB_CLIENT.search(line):
             if SQL_WRITE.search(cmd):
                 decisions.append(("deny", f"orchestra guard: {role} may run SELECT queries only."))
@@ -1323,7 +1458,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
             if decisions[-1][0] != "ask":
                 beside.append(f"writes {t}")
 
-    if not active and role in (None, "other"):
+    if not active and role is None:
         return "allow", ""  # no run: the plugin stays out of the way
     result = combine(decisions)
     if result[0] == "ask" and beside:
@@ -1382,6 +1517,8 @@ def pre_tool_use(data: dict[str, Any]) -> Decision:
         return "allow", ""
     if data.get("tool_name") == HANDBACK:
         return hand_over(data)
+    if data.get("tool_name") == "Agent":
+        return start_agent(data)
     root = project_root(data)
     role = role_of(data)
     if role in (None, "other") and not run_active(root):
@@ -1396,13 +1533,6 @@ def pre_tool_use(data: dict[str, Any]) -> Decision:
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = ti.get("file_path") or ti.get("notebook_path") or ""
         if not path:
-            return "allow", ""
-        if role == "other":
-            rel = rel_path(root, path, cwd)
-            if rel is not None and is_real_vendor(root, rel):
-                return "deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."
-            if rel is not None and (denied := deny_conductor_only(root, rel, cfg)):
-                return denied
             return "allow", ""
         return check_path_write(role, root, rel_path(root, path, cwd), cfg, path, holder_id(data))
     return "allow", ""
@@ -1446,7 +1576,7 @@ def handed_over(data: dict[str, Any]) -> dict[str, Any] | None:
 def hand_over(data: dict[str, Any]) -> Decision:
     """Send a report without a deciding check back once. A guard problem never loses a report."""
     role = role_of(data)
-    if role is None or (role == "other" and not run_active(project_root(data))):
+    if role in (None, "other"):
         return "allow", ""
     try:
         facts = report_facts(str((data.get("tool_input") or {}).get("message") or ""))
@@ -1539,8 +1669,9 @@ def log_event(event: str, data: dict[str, Any]) -> None:
         root = project_root(data)
         if role is None or not run_active(root):
             return
-        if role == "other":
+        if role == UNREGISTERED:
             role = f"other:{data.get('agent_type')}"
+        role = role.split()[0]  # a registered agent's role, without its name
         entry: dict[str, Any] = {"time": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                                  "event": event, "agent_id": holder_id(data), "role": role}
         if event == "start":
@@ -1647,7 +1778,7 @@ def main() -> int:
                 log_event("stop", data)
                 if handed_over(data):
                     handback_path(data).unlink(missing_ok=True)
-    except Exception as exc:  # fail closed for orchestra specialists, open otherwise
+    except Exception as exc:  # fail closed for specialists, and for every agent during a run
         role = role_of(data)
         if event == "PreToolUse" and role not in (None, "other"):
             print(json.dumps({"hookSpecificOutput": {
