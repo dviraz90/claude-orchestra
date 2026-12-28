@@ -19,6 +19,9 @@ Enforces the conductor operation schema:
 It also keeps the spawn log of a run, `.claude/orchestra/log.jsonl`: what each agent
 ran on, used and returned. `orchestra_guard.py --log-summary` prints a table of it.
 
+What each specialist may do is in `guards/`: named guards (`*.json`), and which of them
+each agent has (`presets/agents.json`). This file is the engine that applies them.
+
 Role rules apply whenever an orchestra specialist runs. Conductor rules (main
 session) apply only while `.claude/orchestra/run.json` exists, so the plugin
 does nothing in sessions that are not running the conductor.
@@ -46,20 +49,63 @@ except ImportError:  # Windows: claims still work, without the file lock
 from pathlib import Path
 from typing import Any, Iterable
 
-ROLES = {
-    "scout", "planner", "test-author", "builder", "tester", "reviewer",
-    "auditor", "debugger", "docs-keeper", "data-finder", "scribe",
-}
-READ_ONLY = {"scout", "reviewer", "auditor", "data-finder", "scribe"}
+PLUGIN = Path(__file__).resolve().parent.parent
+# What a guard file may open for an agent, and what it may check. An agent starts with nothing open.
+GRANTS = {"write", "tests", "migrations"}  # a granted migration still asks the user
+CHECKS = {"no-writes", "select-only", "git", "sensitive-files", "dependencies", "deciding-check"}
+ALWAYS = "core"  # the guard every agent has
 
-DEFAULT_SCOPES: dict[str, list[str]] = {
-    "planner": [".claude/plans/feature_*.md"],
-    "test-author": ["tests/**", "**/tests/**"],
-    "tester": ["test_files/**"],
-    "debugger": ["test_files/**"],
-    "docs-keeper": ["docs/**/*.md"],
-    # builder: paths from .claude/orchestra-owners
-}
+
+class Rules:
+    """What one agent may do: its guards put together."""
+
+    def __init__(self, grants: Iterable[str] = (), checks: Iterable[str] = (), paths: Iterable[str] = (),
+                 owned: bool = False) -> None:
+        self.grants, self.checks = set(grants), set(checks)
+        self.paths = list(paths)  # where it may write
+        self.owned = owned  # also the paths of the owner label it holds
+        self.writes = "write" in self.grants and "no-writes" not in self.checks
+
+
+def load_rules() -> dict[str, Rules]:
+    """The rules of each agent in guards/presets/agents.json. A mistake in any file is an error."""
+    def names(guard: dict[str, Any], key: str, known: set[str]) -> set[str]:
+        found = guard.get(key, [])
+        if not isinstance(found, list) or not set(found) <= known:
+            raise ValueError(f"unknown {key}: {found}")
+        return set(found)
+
+    guards = {}
+    for path in (PLUGIN / "guards").glob("*.json"):
+        guard = json.loads(path.read_text())
+        if set(guard) - {"grants", "checks", "settings"}:
+            raise ValueError(f"unknown key in {path.name}")
+        guards[path.stem] = (names(guard, "grants", GRANTS), names(guard, "checks", CHECKS),
+                             names(guard, "settings", {"paths", "owned"}))
+    rules = {}
+    for agent, attached in json.loads((PLUGIN / "guards" / "presets" / "agents.json").read_text()).items():
+        grants, checks, settings = set(), set(), {}
+        for name, given in {ALWAYS: {}, **attached}.items():
+            guard_grants, guard_checks, known = guards[name]
+            if set(given) - known:
+                raise ValueError(f"{agent}: {name} has no such setting")
+            grants, checks, settings = grants | guard_grants, checks | guard_checks, {**settings, **given}
+        if not isinstance(settings.get("paths", []), list):
+            raise ValueError(f"{agent}: paths must be a list")
+        rules[agent] = Rules(grants, checks, **settings)
+    return rules
+
+
+# Hooks that crash are ignored, so a broken guard file must not raise here: it makes every
+# specialist's call an error later, and those are denied.
+try:
+    AGENT_RULES, RULES_ERROR = load_rules(), None
+except Exception as exc:
+    AGENT_RULES, RULES_ERROR = {}, exc
+ROLES = set(AGENT_RULES)
+READ_ONLY = {role for role, rules in AGENT_RULES.items() if not rules.writes}
+TEST_RUNNERS = " and ".join(sorted(role for role, rules in AGENT_RULES.items() if "tests" in rules.grants))
+OTHER = Rules(checks={"git", "sensitive-files", "dependencies"})  # agents that aren't orchestra's
 
 DEFAULT_TEST_PATTERNS = [
     r"^(\S*/)?pytest\b", r"^python[0-9.]*\s+-m\s+(pytest|unittest)\b",
@@ -178,6 +224,23 @@ def project_root(data: dict[str, Any]) -> Path:
     return Path(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or os.getcwd()).resolve()
 
 
+def is_specialist(name: str) -> bool:
+    if RULES_ERROR is not None:
+        return name != "conductor" and name in {p.stem for p in (PLUGIN / "agents").glob("*.md")}
+    return name in ROLES
+
+
+def rules_for(role: str | None) -> Rules | None:
+    """The rules of a role; None for the conductor, whose rules are the questions to the user."""
+    if role is None:
+        return None
+    if role == "other":
+        return OTHER
+    if RULES_ERROR is not None:
+        raise RuntimeError(f"guard files: {RULES_ERROR}")
+    return AGENT_RULES[role]
+
+
 def role_of(data: dict[str, Any]) -> str | None:
     """Orchestra role of the caller, or None for the main session / other agents."""
     raw = data.get("agent_type") or os.environ.get("ORCHESTRA_ROLE") or ""
@@ -190,8 +253,8 @@ def role_of(data: dict[str, Any]) -> str | None:
         return None
     if ":" in raw:
         prefix, name = raw.split(":", 1)
-        return name if prefix == "orchestra" and name in ROLES else "other"
-    return raw if raw in ROLES else "other"
+        return name if prefix == "orchestra" and is_specialist(name) else "other"
+    return raw if is_specialist(raw) else "other"
 
 
 def load_config(root: Path) -> dict[str, Any]:
@@ -276,11 +339,9 @@ def owners(root: Path) -> list[tuple[str, str]]:
 
 
 def scope_for(role: str, root: Path, cfg: dict[str, Any]) -> list[str]:
-    scopes = dict(DEFAULT_SCOPES)
-    scopes.update({k: list(v) for k, v in (cfg.get("scopes") or {}).items()})
-    if role == "builder":
-        return [g for g, _ in owners(root)] + list(scopes.get("builder", []))
-    return list(scopes.get(role, []))
+    rules = AGENT_RULES[role]
+    paths = list((cfg.get("scopes") or {}).get(role, rules.paths))
+    return [g for g, _ in owners(root)] + paths if rules.owned else paths
 
 
 def dir_in_scope(rel: str, scope: Iterable[str]) -> bool:
@@ -440,24 +501,24 @@ def combine(decisions: list[Decision]) -> Decision:
 def check_path_write(role: str | None, root: Path, rel: str | None, cfg: dict[str, Any],
                      shown: str, agent: str = "") -> Decision:
     """Decision for writing one path. role None = conductor."""
-    who = role or "conductor"
+    who, rules = role or "conductor", rules_for(role)
     if rel is None:
         if role is None:
             return "allow", ""
         return "deny", f"orchestra guard: {who} may not write outside the project ({shown})."
     if is_real_vendor(root, rel):
         return "deny", f"orchestra guard: nobody edits a vendor/ directory ({rel})."
-    if role is not None and (denied := deny_conductor_only(root, rel, cfg)):
+    if rules is not None and "sensitive-files" in rules.checks and (denied := deny_conductor_only(root, rel, cfg)):
         return denied
-    if role is not None:
-        if role in READ_ONLY:
+    if role is not None and rules is not None:
+        if not rules.writes:
             return "deny", f"orchestra guard: {role} is read-only and may write nothing ({rel})."
         scope = scope_for(role, root, cfg)
         if not matches(rel, scope):
             where = ", ".join(scope) if scope else "nothing (no paths assigned)"
             return "deny", (f"orchestra guard: {rel} is outside {role}'s write scope ({where}). "
                             "Report it to the conductor as blocked.")
-        if role == "builder":
+        if rules.owned:
             claim = check_claim(root, rel, agent)
             if claim[0] == "deny":
                 return claim
@@ -1084,7 +1145,7 @@ def release_lock(root: Path, data: dict[str, Any]) -> None:
 def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str, Any]) -> Decision:
     cmd = str((data.get("tool_input") or {}).get("command", ""))
     cwd = Path(data.get("cwd") or root)
-    active = run_active(root)
+    active, rules = run_active(root), rules_for(role)
     where, variables = Cwd(cwd), Variables()
     try:
         parts = segments(cmd)
@@ -1136,7 +1197,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 decisions.append(("deny", f"orchestra guard: no agent runs git {sub}; the user does that."))
             elif role == "other" and sub in GIT_COMMIT:
                 decisions.append(("deny", f"orchestra guard: only the conductor stages and commits (git {sub})."))
-            elif role is not None and sub in GIT_MUTATING:
+            elif rules is not None and "git" in rules.checks and sub in GIT_MUTATING:
                 decisions.append(("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
             elif role is None and sub == "commit":
                 decisions.append(("ask", "orchestra guard: git commit needs the user's commit OK."))
@@ -1146,24 +1207,24 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
         # tests
         if any(r.search(line) for r in test_res):
             is_test = True
-            if role is not None and role != "tester":
-                decisions.append(("deny", f"orchestra guard: only tester and the conductor run tests "
-                                          f"({role} asked to run: {line[:80]}). Hand over to the tester."))
+            if rules is not None and "tests" not in rules.grants:
+                decisions.append(("deny", f"orchestra guard: only {TEST_RUNNERS} and the conductor run tests "
+                                          f"({role} asked to run: {line[:80]}). Hand over to the {TEST_RUNNERS}."))
 
         # approval gates
         if any(r.search(line) for r in mig_res):
-            if role is not None and role != "tester":
+            if rules is not None and "migrations" not in rules.grants:
                 decisions.append(("deny", f"orchestra guard: {role} may not run migrations."))
             else:
                 decisions.append(("ask", "orchestra guard: running a migration needs the user's approval."))
         if any(r.search(line) for r in comp_res):
-            if role is not None:
+            if rules is not None and "dependencies" in rules.checks:
                 decisions.append(("deny", "orchestra guard: only the conductor changes composer files."))
             else:
                 decisions.append(("ask", "orchestra guard: composer changes need the user's approval."))
         before_args = line.split(" -- ")[0]  # what follows is no option: npm install x -- --dry-run
         if any(r.search(line) for r in dep_res) and not any(r.search(before_args) for r in LOCKED_INSTALL):
-            if role is not None:
+            if rules is not None and "dependencies" in rules.checks:
                 decisions.append(("deny", "orchestra guard: only the conductor changes dependencies."))
             else:
                 decisions.append(("ask", "orchestra guard: dependency changes need the user's approval."))
@@ -1190,7 +1251,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
             if not harmless or any(w.startswith("--output") for w in words):
                 beside.append(f"runs {name}")
 
-        if role is None:
+        if rules is None:
             continue
         if role == "other":
             # non-orchestra agents: no vendor, no conductor-only files
@@ -1202,13 +1263,14 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                     decisions.append(denied)
             continue
 
-        # read-only roles: no writing commands at all, SELECT-only SQL
-        if role in READ_ONLY:
-            if DB_CLIENT.search(line):
-                if SQL_WRITE.search(cmd):
-                    decisions.append(("deny", f"orchestra guard: {role} may run SELECT queries only."))
-                if re.search(r"(^|\s)(-f|--file)(\s|=|$)", line) or any(op == "<" for op, _ in redirs):
-                    decisions.append(("deny", "orchestra guard: put the SELECT inline (-c / -e) so it can be checked."))
+        if "select-only" in rules.checks and DB_CLIENT.search(line):
+            if SQL_WRITE.search(cmd):
+                decisions.append(("deny", f"orchestra guard: {role} may run SELECT queries only."))
+            if re.search(r"(^|\s)(-f|--file)(\s|=|$)", line) or any(op == "<" for op, _ in redirs):
+                decisions.append(("deny", "orchestra guard: put the SELECT inline (-c / -e) so it can be checked."))
+
+        # read-only roles: no writing commands at all
+        if not rules.writes:
             if name in WRITE_CMDS or (name in {"sed", "perl"} and re.search(r"\s(-i\S*|--in-place)\b", line)):
                 decisions.append(("deny", f"orchestra guard: {role} is read-only ({name})."))
             elif targets:
@@ -1234,7 +1296,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
         # a file it treats as sensitive (.claude/, .git/, .vscode/, ...). A "deny" always holds.
         return "deny", (f"{result[1]} The same command also {beside[0]}, which can skip that approval. "
                         "Run the command that needs approval in a call of its own.")
-    if result[0] != "deny" and is_test and role in (None, "tester"):
+    if result[0] != "deny" and is_test and (rules is None or "tests" in rules.grants):
         lock = acquire_lock(root, data, cmd)
         if lock[0] == "deny":
             return lock
@@ -1287,10 +1349,6 @@ def pre_tool_use(data: dict[str, Any]) -> Decision:
         return hand_over(data)
     root = project_root(data)
     role = role_of(data)
-    if role == "other":
-        role_for_rules: str | None = "other"
-    else:
-        role_for_rules = role
     if role in (None, "other") and not run_active(root):
         return "allow", ""  # outside a run only orchestra specialists are guarded
     cfg = load_config(root)
@@ -1299,7 +1357,7 @@ def pre_tool_use(data: dict[str, Any]) -> Decision:
     cwd = Path(data.get("cwd") or root)
 
     if tool == "Bash":
-        return check_bash(role_for_rules, root, data, cfg)
+        return check_bash(role, root, data, cfg)
     if tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
         path = ti.get("file_path") or ti.get("notebook_path") or ""
         if not path:
@@ -1332,6 +1390,11 @@ def report_facts(report: str) -> dict[str, Any]:
             "deciding_check": bool(DECIDING.search(report))}
 
 
+def needs_check(role: str | None) -> bool:
+    rules = rules_for(role)
+    return rules is not None and "deciding-check" in rules.checks
+
+
 def handback_path(data: dict[str, Any]) -> Path:
     agent = re.sub(r"[^\w-]", "_", holder_id(data))
     return project_root(data) / ".claude" / "orchestra" / f"handback-{agent}.json"
@@ -1356,19 +1419,19 @@ def hand_over(data: dict[str, Any]) -> Decision:
         path = handback_path(data)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(facts))
+        if first and needs_check(role) and not facts["deciding_check"]:
+            return "deny", NEEDS_CHECK
     except Exception as exc:
         print(f"orchestra guard: report not checked ({exc})", file=sys.stderr)
-        return "allow", ""
-    if first and role != "other" and not facts["deciding_check"]:
-        return "deny", NEEDS_CHECK
     return "allow", ""
 
 
 def subagent_stop(data: dict[str, Any]) -> dict[str, Any] | None:
     role = role_of(data)
-    if role == "builder":
+    rules = rules_for(role)
+    if rules is not None and rules.owned:
         release_claims(project_root(data), holder_id(data))
-    if (role is None or role == "other" or data.get("stop_hook_active") or handed_over(data)
+    if (not needs_check(role) or data.get("stop_hook_active") or handed_over(data)
             or is_stopped(project_root(data), data.get("agent_id"))):
         return None
     msg = data.get("last_assistant_message")
