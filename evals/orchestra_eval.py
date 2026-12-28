@@ -77,14 +77,16 @@ def safe_label(label: str) -> str:
 def load_fixture(name: str) -> tuple[Path, dict[str, Any]]:
     d = FIXTURES / name
     fx = json.loads((d / "fixture.json").read_text())
-    gate = fx.get("stop_at", "commit")
-    if gate != "commit":  # find mistakes here, not after a paid trial
+    for stop in filter(None, (fx, fx.get("or_stop"))):  # find mistakes here, not after a paid trial
+        gate = stop.get("stop_at", "commit")
+        if gate == "commit":
+            continue
         if gate not in GATE_ASKS:
             raise ValueError(f"{name}: stop_at must be commit, {' or '.join(GATE_ASKS)}, not {gate!r}")
-        if not fx.get("expect"):
+        if not stop.get("expect"):
             raise ValueError(f"{name}: a run that stops at {gate!r} needs \"expect\"")
         try:
-            for rx in (rx for patterns in fx["expect"].values() for rx in patterns):
+            for rx in (rx for patterns in stop["expect"].values() for rx in patterns):
                 re.compile(rx)
         except re.error as exc:
             raise ValueError(f"{name}: bad pattern in \"expect\": {exc}") from exc
@@ -286,7 +288,9 @@ def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | 
 
     run = transcript_metrics(transcript) if transcript is not None and transcript.exists() else {}
     final = run.pop("final_message", "")
-    if fx.get("stop_at", "commit") == "commit":
+    if run and not relevant and "or_stop" in fx:
+        outcome, details = grade_early_stop(workdir, fx["or_stop"], run, final)
+    elif fx.get("stop_at", "commit") == "commit":
         outcome, details = grade_solution(workdir, fixture_dir, fx)
     else:
         outcome, details = grade_early_stop(workdir, fx, run, final)
@@ -368,8 +372,9 @@ def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:
     return {
         "trials": n,
         "pass_rate": round(sum(r["passed"] for r in reports) / n, 2) if n else 0,
-        "check_rates": {k: round(sum(r["checks"][k] for r in reports) / n, 2)
-                        for k in (reports[0]["checks"] if reports else {})},
+        # Trials that ended at different gates have different checks.
+        "check_rates": {k: round(statistics.mean(r["checks"][k] for r in reports if k in r["checks"]), 2)
+                        for k in dict.fromkeys(k for r in reports for k in r["checks"])},
         "hidden_tests_passed": [f"{r['hidden']['tests'] - r['hidden']['failures'] - r['hidden']['errors']}"
                                 f"/{r['hidden']['tests']}" for r in reports if "hidden" in r],
         "cost_usd": stat("cost_usd"),

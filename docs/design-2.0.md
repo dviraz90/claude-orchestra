@@ -302,7 +302,7 @@ and gives the conductor the top three, so the token cost stays flat as the libra
 |---|---|---|
 | 1.6 | Spawn log; evals F04, F07, F08 | No |
 | 1.7 | Guard engine and guard files, same behaviour | No |
-| **2.0** | Dynamic agents: assessment, form, registration, contracts, circuit breaker; agent score, product analyst, security reviewer, meeting | **Yes** |
+| **2.0** | Dynamic agents: assessment, form, registration, contracts, circuit breaker; agent score, meeting | **Yes** |
 | 2.1 | Model and effort routing, with a score for each setup | No |
 | 2.2 | Saved flows | No |
 | 2.3 | Lessons; suggesting a new permanent agent | No |
