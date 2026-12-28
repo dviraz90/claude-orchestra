@@ -782,6 +782,7 @@ class Registration(GuardCase):
             "no entry": ({}, "no entry"),
             "no guards": ({"perf-1": {"role": "x"}}, "guards"),
             "no role": ({"perf-1": {"guards": {"read-only": {}}}}, "role"),
+            "the conductor's role": ({"perf-1": {"role": "conductor", "guards": {"read-only": {}}}}, "role"),
             "a preset's role": ({"perf-1": {"role": "builder", "guards": {"read-only": {}}}}, "role"),
             "unknown guard": ({"perf-1": {"role": "x", "guards": {"read-onyl": {}}}}, "read-onyl"),
             "conflict": ({"perf-1": {"role": "x", "guards": {"read-only": {}, "scoped-writer": {"paths": ["a"]}}}}, "conflict"),
@@ -823,7 +824,32 @@ class Registration(GuardCase):
         self.assertIn("conductor", self.start("t1", **caller))
         self.assertIn("conductor", self.start("t2", "Task", "orchestra:builder", **caller))
         self.assertIn("conductor", self.start("t3", "Task", "orchestra:builder", agent_id="a2", agent_type="orchestra:scout"))
+        for kind in ("Orchestra:Builder", "ORCHESTRA:BUILDER", "Builder", " orchestra:builder ", "orchestra: Test Author",
+                     "test_author", "testAuthor"):  # Claude Code ignores case and separators
+            self.assertIn("conductor", self.start("t5", "Task", kind, **caller), kind)
         self.assertEqual(self.start("t4", "Just look", **caller), "")  # it will be read-only
+
+    def test_a_misspelled_registration_line_is_denied(self) -> None:
+        self.register(**{"perf-1": self.WRITER})
+        for line in ("registration: perf-1", "**Registration:** perf-1", "Registration: perf-1 please", "Registration:"):
+            self.assertIn("Registration: <name>", self.start("t1", f"{line}\nTask"), line)
+        self.assertEqual(self.start("t1", "Registration: perf-1\r\nTask"), "")
+        self.assertEqual(self.start("t1", "Read the docs.\nregistration: how does it work?"), "")
+
+    def test_claude_codes_own_agents_need_no_check(self) -> None:
+        # In a session started with --agent conductor they carry the conductor's name.
+        for kind in ("orchestra:conductor", "conductor"):
+            self.assertEqual(self.as_agent("i1", "SubagentStop", kind, last_assistant_message="Run the tests next"), {})
+            self.begin("a1", "t1")  # but one that was started with the Agent tool isn't one of those
+            out = self.as_agent("a1", "SubagentStop", kind, last_assistant_message="All done.")
+            self.assertEqual(out.get("decision"), "block")
+            self.assertEqual(self.as_agent("i1", kind=kind, tool_name="Bash", tool_input={"command": "rm a"})
+                             ["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.run_guard("SubagentStop", agent_id="i1", last_assistant_message="Hi"), {})
+
+    def test_an_agent_without_a_type_is_not_the_conductor(self) -> None:
+        out = self.run_guard("PreToolUse", agent_id="a1", tool_name="Bash", tool_input={"command": "echo x > a"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_nothing_is_checked_outside_a_run(self) -> None:
         (self.folder / "run.json").unlink()

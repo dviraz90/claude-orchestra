@@ -290,6 +290,9 @@ def rules_for(role: str | None) -> Rules | None:
     return AGENT_RULES[role]
 
 
+CONDUCTOR = ("orchestra:conductor", "conductor")
+
+
 def preset_of(agent_type: str) -> str | None:
     """The orchestra role of an agent type, or None if it isn't one of orchestra's specialists."""
     prefix, name = agent_type.split(":", 1) if ":" in agent_type else ("orchestra", agent_type)
@@ -300,9 +303,11 @@ def role_of(data: dict[str, Any]) -> str | None:
     """Role of the caller: None for the main session, an orchestra role, or for another agent "other"
     outside a run, and during one what it is registered as, or UNREGISTERED."""
     raw = str(data.get("agent_type") or os.environ.get("ORCHESTRA_ROLE") or "")
+    if not raw and data.get("agent_id") and data.get("hook_event_name") == "PreToolUse":
+        raw = "an agent without a type"
     # A session started with `--agent conductor` is the main session. A subagent always
     # has an agent_id, so one spawned as orchestra:conductor isn't the conductor.
-    if not raw or (raw in ("orchestra:conductor", "conductor") and not data.get("agent_id")):
+    if not raw or (raw in CONDUCTOR and not data.get("agent_id")):
         return None
     if preset := preset_of(raw):
         return preset
@@ -546,19 +551,28 @@ def check_claim(root: Path, rel: str, agent: str) -> Decision:
 # together. An order of starting would not, since agents start in any order.
 
 Decision = tuple[str, str]  # ("allow"|"ask"|"deny", reason)
-REGISTRATION = re.compile(r"\s*Registration:[ \t]*(\S+)[ \t]*(\n|$)")
+REGISTRATION = re.compile(r"\s*Registration:[ \t]*(\S+)[ \t]*(\r?\n|$)")
+LIKE_REGISTRATION = re.compile(r"\W*registration\W*:", re.IGNORECASE)
 
 
 def registered_path(root: Path) -> Path:
     return root / ".claude" / "orchestra" / "registered.jsonl"
 
 
-def registered_role(data: dict[str, Any]) -> str | None:
-    """Role of a registered agent, with its rules in AGENT_RULES; None if anything is missing."""
+def started_by(data: dict[str, Any]) -> str | None:
+    """Id of the Agent call that started this agent, or None if Claude Code doesn't tell."""
     try:
         beside = Path(os.path.expanduser(data["transcript_path"])).with_suffix("") / "subagents"
         agent = re.sub(r"[^\w-]", "_", str(data["agent_id"]))
-        call = json.loads((beside / f"agent-{agent}.meta.json").read_text())["toolUseId"]
+        return str(json.loads((beside / f"agent-{agent}.meta.json").read_text())["toolUseId"] or "") or None
+    except Exception:  # not there, or not as expected
+        return None
+
+
+def registered_role(data: dict[str, Any]) -> str | None:
+    """Role of a registered agent, with its rules in AGENT_RULES; None if anything is missing."""
+    try:
+        call = started_by(data)
         for line in registered_path(project_root(data)).read_text().splitlines():
             entry = json_dict(line)
             if call and entry.get("call") == call:
@@ -607,7 +621,7 @@ def check_registration(root: Path, cfg: dict[str, Any], name: str, agents: dict[
     if not isinstance(entry, dict):
         raise ValueError(f"agents.json has no entry {name}")
     role = entry.get("role")
-    if not isinstance(role, str) or not re.fullmatch(r"[\w-]+", role) or role in ROLES:
+    if not isinstance(role, str) or not re.fullmatch(r"[\w-]+", role) or role in ROLES | {"conductor"}:
         raise ValueError("role must be one word, and not one of orchestra's own roles")
     if not entry.get("guards"):
         raise ValueError("it has no guards")
@@ -641,11 +655,17 @@ def start_agent(data: dict[str, Any]) -> Decision:
     root, ti = project_root(data), data.get("tool_input") or {}
     if not run_active(root):
         return "allow", ""
-    preset = preset_of(str(ti.get("subagent_type") or ""))
-    found = REGISTRATION.match(str(ti.get("prompt") or ""))
+    # Claude Code ignores case and separators in the type: "Test Author" starts test-author.
+    kind = re.sub(r"[\W_]", "", str(ti.get("subagent_type") or "").lower()).removeprefix("orchestra")
+    preset = next((p.stem for p in (PLUGIN / "agents").glob("*.md")
+                   if is_specialist(p.stem) and p.stem.replace("-", "") == kind), None)
+    brief = str(ti.get("prompt") or "")
+    found = REGISTRATION.match(brief)
     if (preset or found) and role_of(data) is not None:
         return "deny", "orchestra guard: only the conductor starts orchestra's agents and registered ones."
     if not found:
+        if LIKE_REGISTRATION.match(brief):
+            return "deny", "orchestra guard: write the first line of the brief exactly as 'Registration: <name>'."
         return "allow", ""
     name = found.group(1)
     if preset:
@@ -1596,6 +1616,8 @@ def subagent_stop(data: dict[str, Any]) -> dict[str, Any] | None:
     rules = rules_for(role)
     if rules is not None and rules.owned:
         release_claims(project_root(data), holder_id(data))
+    if data.get("agent_type") in CONDUCTOR and not started_by(data):
+        return None  # Claude Code's own, such as a prompt suggestion: it carries the name of the session's agent
     if (not needs_check(role) or data.get("stop_hook_active") or handed_over(data)
             or is_stopped(project_root(data), data.get("agent_id"))):
         return None

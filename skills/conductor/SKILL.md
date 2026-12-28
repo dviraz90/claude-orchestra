@@ -190,7 +190,8 @@ one fits. To let another agent do more, register it before you start it, in `.cl
   (needs `paths`), `select-only` and `test-runner`.
 - The first line of its brief is `Registration: perf-1`. The guard denies the start, with the reason,
   if the entry has a mistake or its paths belong to a builder or to another entry.
-- Write `.claude/orchestra-owners` first. When the agent is done, remove its entry.
+- Write `.claude/orchestra-owners` first. Use one entry per running agent, and remove it
+  when the agent is done.
 - An agent keeps the guards it started with; editing its entry changes nothing. To change them, stop
   it and start a new one.
 - Only you start orchestra's agents and registered ones. Agents run as subagents, not as teammates.
