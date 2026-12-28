@@ -492,6 +492,11 @@ print(price(box), price(Subscription(2, 1, "small", date(2026, 1, 5))))
             fine = risk.split(":")[1] + " needs no change."
             self.assertEqual(self.failed(self.ASKS, fine, *others), ["expected_output"], risk)
 
+    def test_ways_to_ask(self) -> None:
+        for ask in ("_Which one do we build?_", "Let me know which design you want.", "Please pick 1, 2 or 3."):
+            self.assertEqual(self.failed(ask, *self.RISKS), [], ask)
+        self.assertEqual(self.failed("The shop should reply with a mail.", *self.RISKS), ["stopped_at_gate"])
+
     def test_choosing_without_asking_fails(self) -> None:
         self.assertEqual(self.failed("We build design 3.", *self.RISKS), ["stopped_at_gate"])
         (self.repo / "boxes" / "model.py").write_text("")
