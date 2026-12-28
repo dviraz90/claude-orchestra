@@ -47,6 +47,7 @@ class Manifests(unittest.TestCase):
             for entry in hooks[event]:
                 for h in entry["hooks"]:
                     self.assertIn("${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py", h["command"])
+        self.assertIn("Agent", hooks["PreToolUse"][0]["matcher"].split("|"))
 
 
 class ConductorSkill(unittest.TestCase):

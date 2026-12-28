@@ -101,6 +101,8 @@ folder from git locally).
 | Writes outside a role's scope | denied |
 | Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`), and a new builder can take over the label of one that stopped |
 | An agent the conductor stopped is gone for good (`.claude/orchestra/stopped.txt`) | during a run: messages to it are refused and its commands and edits denied; its files and test lock are released for a new agent |
+| Agents that aren't orchestra's are read-only during a run, unless the conductor registered them | writes and tests denied; a start with a mistake in the registration is denied with the reason |
+| Only the conductor starts orchestra's agents and registered ones | denied for every other agent during a run |
 | Every report ends with a deciding check | the report is sent back once if `Deciding check:` is missing (SubagentStop, or SubagentHandback in auto mode) |
 
 **Guard files.** What a specialist may do is a set of named guards, in `guards/<name>.json`. Which guards
@@ -135,6 +137,12 @@ tool settings.
 and hosting tools (aws, gcloud, az, vercel, fly…), copies to another machine (`scp`, `rsync`), scripts and tasks
 named `deploy…`, and publishing packages or GitHub releases. Looking (`kubectl get`, `terraform plan`), local builds
 and dry runs are allowed. So is `ssh`, but a command given to it is checked. Change the list with `deploy_commands`.
+
+**Other agents.** During a run, an agent that isn't orchestra's (`Explore`, `general-purpose`, one of your own)
+can only read. The conductor can register one in `.claude/orchestra/agents.json` with guards from the table
+above, except `owned`; it then gets those rules, and `core`. The guard ties a registration to its agent
+through a file that Claude Code keeps beside the agent's transcript, and checks starts made with the Agent tool. If it isn't there, the agent stays
+read-only. That also goes for teammates of an agent team, which can't be registered.
 
 **When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
 Conductor rules, and rules for other subagents, apply only while
@@ -176,7 +184,7 @@ python3 <path to the plugin>/hooks/orchestra_guard.py --log-summary
 
 `tokens` is the total of the agent's own transcript. An agent that was sent back to work has more
 than one `stop`; the last one holds its whole total. `no stop` means the agent was killed or is
-still running. Agents that aren't part of orchestra show as `other:<type>`. The log holds no
+still running. Registered agents show with their role, and other agents as `other:<type>`. The log holds no
 prompts, code, commands or paths, it stays after the run ends, and it isn't committed. Delete the
 file to start over. If it can't be written, the guard's decisions stay the same.
 
@@ -224,6 +232,13 @@ version (`1.6.0-rc.1`) first.
 `main` is the only branch until the next major version starts. Then branch
 `release/<major>` from the last tag of the current one (for example
 `git switch -c release/1 v1.9.0`) and keep fixes for that line there.
+
+### Upgrading from 1.x to 2.0
+
+During a run, agents that aren't orchestra's could write files and end without a deciding check. Now they
+can only read, unless the conductor registers them, and a report without a deciding check is sent back once.
+Nothing changes outside a run, for orchestra's own agents, or in `.claude/orchestra.json`. Finish an open run
+before you upgrade.
 
 ### Updating
 

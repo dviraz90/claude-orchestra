@@ -680,6 +680,211 @@ class DataFinder(GuardCase):
         self.assertEqual(self.bash("data-finder", "psql -f q.sql"), "deny")
 
 
+class Registration(GuardCase):
+    """Agents that aren't orchestra's, during a run: registered ones get their guards, others are read-only."""
+
+    WRITER = {"role": "query-optimizer", "guards": {"scoped-writer": {"paths": ["src/db/**"]}}}
+    READER = {"role": "query-optimizer", "guards": {"read-only": {}}}
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.start_run()
+        self.folder = self.root / ".claude" / "orchestra"
+        self.transcript = self.root / "claude" / "session.jsonl"
+
+    def register(self, **agents: object) -> None:
+        (self.folder / "agents.json").write_text(json.dumps(agents))
+
+    def start(self, call: str, brief: str = "Registration: perf-1\nTask", kind: str = "general-purpose",
+              **extra: object) -> str:
+        """The conductor calls the Agent tool. Returns the reason if that is denied."""
+        out = self.run_guard("PreToolUse", tool_name="Agent", tool_use_id=call,
+                             tool_input={"subagent_type": kind, "prompt": brief}, **extra)
+        decision = out.get("hookSpecificOutput", {})
+        self.assertIn(decision.get("permissionDecision"), (None, "deny"))
+        return str(decision.get("permissionDecisionReason", ""))
+
+    def begin(self, agent: str, call: str) -> None:
+        """Claude Code starts the agent of that call: it writes this file before the agent's first tool call."""
+        folder = self.transcript.with_suffix("") / "subagents"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"agent-{agent}.meta.json").write_text(json.dumps({"toolUseId": call}))
+
+    def as_agent(self, agent: str, event: str = "PreToolUse", kind: str = "general-purpose", **data: object) -> dict:
+        return self.run_guard(event, agent_id=agent, agent_type=kind, transcript_path=str(self.transcript), **data)
+
+    def does(self, agent: str, tool: str, **ti: object) -> str:
+        out = self.as_agent(agent, tool_name=tool, tool_input=ti)
+        return out.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+    def writes(self, agent: str, rel: str) -> str:
+        return self.does(agent, "Write", file_path=str(self.root / rel), content="x")
+
+    def test_a_registered_agent_gets_its_guards(self) -> None:
+        self.register(**{"perf-1": self.WRITER})
+        self.assertEqual(self.start("t1"), "")
+        self.begin("a1", "t1")
+        self.assertEqual(self.writes("a1", "src/db/q.py"), "allow")
+        self.assertEqual(self.does("a1", "Bash", command="echo x > src/db/q.py"), "allow")
+        self.assertEqual(self.writes("a1", "src/api.py"), "deny")
+        for command in ("pytest", "git commit -m x", "npm install x", "docker push x", "php artisan migrate"):
+            self.assertEqual(self.does("a1", "Bash", command=command), "deny", command)
+
+    def test_agents_that_run_together_keep_their_own_guards(self) -> None:
+        self.register(**{"perf-1": self.WRITER, "perf-2": self.READER,
+                         "perf-3": {"role": "bench", "guards": {"test-runner": {}}}})
+        for n in (1, 2, 3):
+            self.assertEqual(self.start(f"t{n}", f"Registration: perf-{n}\nTask"), "")
+        for n in (3, 1, 2):  # they start in another order
+            self.begin(f"a{n}", f"t{n}")
+        for _ in range(2):  # the second time as after a resume
+            self.assertEqual([self.writes(f"a{n}", "src/db/q.py") for n in (1, 2, 3)], ["allow", "deny", "deny"])
+            self.assertEqual([self.does(f"a{n}", "Bash", command="pytest") for n in (1, 2, 3)], ["deny", "deny", "allow"])
+            self.run_guard("PostToolUse", agent_id="a3", agent_type="x", tool_name="Bash", tool_input={"command": "pytest"})
+
+    def test_a_running_agent_keeps_the_guards_it_started_with(self) -> None:
+        self.register(**{"perf-1": self.READER})
+        self.start("t1")
+        self.begin("a1", "t1")
+        self.register(**{"perf-1": self.WRITER})
+        self.assertEqual(self.writes("a1", "src/db/q.py"), "deny")
+
+    def test_a_refused_start_blocks_nobody(self) -> None:
+        self.register(**{"perf-1": self.WRITER})
+        self.assertEqual(self.start("t1"), "")  # the user says no: no agent starts for t1
+        self.assertEqual(self.start("t2"), "")
+        self.begin("a2", "t2")
+        self.assertEqual(self.writes("a2", "src/db/q.py"), "allow")
+
+    def test_unregistered_agents_are_read_only(self) -> None:
+        self.assertEqual(self.start("t1", "Just look"), "")
+        self.begin("a1", "t1")
+        for agent in ("a1", "no-file"):
+            self.assertEqual(self.writes(agent, "src/a.py"), "deny")
+            for command in ("echo x > a", "rm a", "sed -i s/a/b/ a", "pytest", "psql -c 'delete from a'"):
+                self.assertEqual(self.does(agent, "Bash", command=command), "deny", command)
+            self.assertEqual(self.does(agent, "Bash", command="grep -rn x src | head 2>/dev/null"), "allow")
+
+    def test_every_agent_ends_with_a_deciding_check(self) -> None:
+        self.register(**{"perf-1": self.WRITER})
+        self.start("t1")
+        self.begin("a1", "t1")
+        for agent in ("a1", "no-file"):
+            out = self.as_agent(agent, "SubagentStop", last_assistant_message="All done.")
+            self.assertEqual(out.get("decision"), "block", agent)
+            self.assertEqual(self.does(agent, "SubagentHandback", message="Result: done"), "deny", agent)
+
+    def test_bad_registrations_are_denied_with_a_reason(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").write_text("src/api/** builder-1 T1\n")
+        def writer(*paths: object) -> dict:
+            return {"role": "x", "guards": {"scoped-writer": {"paths": list(paths)}}}
+        bad = {
+            "no entry": ({}, "no entry"),
+            "no guards": ({"perf-1": {"role": "x"}}, "guards"),
+            "no role": ({"perf-1": {"guards": {"read-only": {}}}}, "role"),
+            "the conductor's role": ({"perf-1": {"role": "conductor", "guards": {"read-only": {}}}}, "role"),
+            "a preset's role": ({"perf-1": {"role": "builder", "guards": {"read-only": {}}}}, "role"),
+            "unknown guard": ({"perf-1": {"role": "x", "guards": {"read-onyl": {}}}}, "read-onyl"),
+            "conflict": ({"perf-1": {"role": "x", "guards": {"read-only": {}, "scoped-writer": {"paths": ["a"]}}}}, "conflict"),
+            "no paths": ({"perf-1": {"role": "x", "guards": {"scoped-writer": {}}}}, "paths"),
+            "owned": ({"perf-1": {"role": "x", "guards": {"scoped-writer": {"paths": ["a"], "owned": True}}}}, "owned"),
+            "outside": ({"perf-1": writer("../other/**")}, "../other"),
+            "absolute": ({"perf-1": writer("/etc/**")}, "/etc"),
+            "not text": ({"perf-1": writer(1)}, "paths"),
+            "sensitive": ({"perf-1": writer("package.json")}, "package.json"),
+            "run files": ({"perf-1": writer(".claude/orchestra/**")}, ".claude/orchestra"),
+            "a builder's": ({"perf-1": writer("src/**")}, "builder-1"),
+            "another agent's": ({"perf-1": writer("lib/*.py"), "perf-2": writer("lib/a*")}, "perf-2"),
+        }
+        for name, (agents, reason) in bad.items():
+            with self.subTest(name):
+                self.register(**agents)
+                self.assertIn(reason, self.start("t1"))
+        (self.folder / "agents.json").write_text("{")
+        self.assertIn("agents.json", self.start("t1"))
+        (self.folder / "agents.json").unlink()
+        self.assertIn("agents.json", self.start("t1"))
+        self.begin("a1", "t1")
+        self.assertEqual(self.writes("a1", "src/api/a.py"), "deny")
+
+    def test_paths_beside_another_agents_are_fine(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").write_text("src/api/** builder-1 T1\nweb/*.ts builder-2 T2\n")
+        self.register(**{"perf-1": {"role": "x", "guards": {"scoped-writer": {"paths": ["src/db/**", "web/*.js"]}}},
+                         "perf-2": {"role": "x", "guards": {"scoped-writer": {"paths": ["lib/", "web/x/*.ts"]}}}})
+        self.assertEqual(self.start("t1"), "")
+
+    def test_presets_need_no_registration(self) -> None:
+        self.register(**{"perf-1": self.READER})
+        self.assertEqual(self.start("t1", "Task", "orchestra:builder"), "")
+        self.assertIn("builder", self.start("t2", kind="orchestra:builder"))
+
+    def test_only_the_conductor_starts_agents_that_may_do_more(self) -> None:
+        self.register(**{"perf-1": self.WRITER})
+        caller = {"agent_id": "a1", "agent_type": "general-purpose"}
+        self.assertIn("conductor", self.start("t1", **caller))
+        self.assertIn("conductor", self.start("t2", "Task", "orchestra:builder", **caller))
+        self.assertIn("conductor", self.start("t3", "Task", "orchestra:builder", agent_id="a2", agent_type="orchestra:scout"))
+        for kind in ("Orchestra:Builder", "ORCHESTRA:BUILDER", "Builder", " orchestra:builder ", "orchestra: Test Author",
+                     "test_author", "testAuthor"):  # Claude Code ignores case and separators
+            self.assertIn("conductor", self.start("t5", "Task", kind, **caller), kind)
+        self.assertEqual(self.start("t4", "Just look", **caller), "")  # it will be read-only
+
+    def test_a_misspelled_registration_line_is_denied(self) -> None:
+        self.register(**{"perf-1": self.WRITER})
+        for line in ("registration: perf-1", "**Registration:** perf-1", "Registration: perf-1 please", "Registration:"):
+            self.assertIn("Registration: <name>", self.start("t1", f"{line}\nTask"), line)
+        self.assertEqual(self.start("t1", "Registration: perf-1\r\nTask"), "")
+        self.assertEqual(self.start("t1", "Read the docs.\nregistration: how does it work?"), "")
+
+    def test_claude_codes_own_agents_need_no_check(self) -> None:
+        # In a session started with --agent conductor they carry the conductor's name.
+        for kind in ("orchestra:conductor", "conductor"):
+            self.assertEqual(self.as_agent("i1", "SubagentStop", kind, last_assistant_message="Run the tests next"), {})
+            self.begin("a1", "t1")  # but one that was started with the Agent tool isn't one of those
+            out = self.as_agent("a1", "SubagentStop", kind, last_assistant_message="All done.")
+            self.assertEqual(out.get("decision"), "block")
+            self.assertEqual(self.as_agent("i1", kind=kind, tool_name="Bash", tool_input={"command": "rm a"})
+                             ["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.run_guard("SubagentStop", agent_id="i1", last_assistant_message="Hi"), {})
+
+    def test_an_agent_without_a_type_is_not_the_conductor(self) -> None:
+        out = self.run_guard("PreToolUse", agent_id="a1", tool_name="Bash", tool_input={"command": "echo x > a"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_nothing_is_checked_outside_a_run(self) -> None:
+        (self.folder / "run.json").unlink()
+        self.assertEqual(self.start("t1"), "")
+        self.assertEqual(self.writes("a1", "src/a.py"), "allow")
+        self.assertEqual(self.as_agent("a1", "SubagentStop", last_assistant_message="All done."), {})
+
+    def test_project_scopes_do_not_loosen_a_registered_agent(self) -> None:
+        (self.root / ".claude" / "orchestra.json").write_text(json.dumps(
+            {"scopes": {"query-optimizer": ["**"], "perf-1": ["**"], "other": ["**"]}}))
+        self.register(**{"perf-1": self.WRITER})
+        self.start("t1")
+        self.begin("a1", "t1")
+        self.assertEqual(self.writes("a1", "src/a.py"), "deny")
+        self.assertEqual(self.writes("a2", "src/a.py"), "deny")
+
+    def test_the_log_shows_a_registered_agents_role(self) -> None:
+        self.register(**{"perf-1": self.WRITER})
+        self.start("t1")
+        self.begin("a1", "t1")
+        self.as_agent("a1", "SubagentStop", last_assistant_message="Result: done\nDeciding check: ls → a")
+        self.as_agent("a2", "SubagentStop", last_assistant_message="Result: done\nDeciding check: ls → a")
+        events = [json.loads(line) for line in (self.folder / "log.jsonl").read_text().splitlines()]
+        self.assertEqual([e["role"] for e in events], ["query-optimizer", "other:general-purpose"])
+
+    def test_saved_flows_are_the_conductors(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").unlink()
+        self.register(**{"perf-1": {"role": "x", "guards": {"scoped-writer": {"paths": ["**"]}}}})
+        self.assertEqual(self.start("t1"), "")
+        self.begin("a1", "t1")
+        for rel in (".claude/orchestra-flows/a.json", ".claude/orchestra/agents.json", ".claude/orchestra/registered.jsonl"):
+            self.assertEqual(self.writes("a1", rel), "deny", rel)
+            self.assertEqual(self.write(None, rel), "allow", rel)
+
+
 class DeployRules(GuardCase):
     DEPLOYS = (
         "kubectl apply -f k8s/", "kubectl -n prod delete pod x", "kubectl --context=prod rollout restart deploy/api",
@@ -914,7 +1119,8 @@ class SpawnLog(GuardCase):
 
     def test_other_agents_are_logged_by_type(self) -> None:
         self.run_guard("SubagentStart", agent_type="Explore", agent_id="x1")
-        self.run_guard("SubagentStop", agent_type="Explore", agent_id="x1", last_assistant_message="hi")
+        self.run_guard("SubagentStop", agent_type="Explore", agent_id="x1",
+                       last_assistant_message="hi\nDeciding check: ls → a")
         self.assertEqual([(e["event"], e["role"]) for e in self.events()],
                          [("start", "other:Explore"), ("stop", "other:Explore")])
 
@@ -1088,10 +1294,11 @@ class SpawnLog(GuardCase):
         self.stop("Bye.")
         self.assertEqual({p.name for p in folder.iterdir()}, {"run.json", "log.jsonl"})
 
-    def test_other_agents_need_no_check(self) -> None:
-        out = self.run_guard("PreToolUse", agent_type="Explore", agent_id="x1", tool_name="SubagentHandback",
-                             tool_input={"message": "Result: done"})
-        self.assertEqual(out, {})
+    def test_other_agents_need_a_check_too(self) -> None:
+        report = {"agent_type": "Explore", "agent_id": "x1", "tool_name": "SubagentHandback",
+                  "tool_input": {"message": "Result: done"}}
+        self.assertEqual(self.run_guard("PreToolUse", **report)["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.run_guard("PreToolUse", **report), {})  # sent back once
         self.run_guard("SubagentStop", agent_type="Explore", agent_id="x1", last_assistant_message="Bye.")
         self.assertEqual(self.events()[-1]["result"], "done")
 

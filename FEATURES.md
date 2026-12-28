@@ -23,7 +23,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | done |
 | F16 | Model and effort routing, with a score for each setup | F05, F08, F09, F13, F15, F20, F23 | M | 2.1.0 | todo |
 | F17 | Eval fixture: performance mission | F07 | M | no bump | built, trials to run |
-| F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.2 | todo |
+| F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.2 | done |
 | F19 | Designing a new agent: gap, form and two generic agents | F17, F18, F23 | M | 2.0.0-rc.7 | todo |
 | F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.8, then 2.0.0 | todo |
 | F21 | Saved flows | F20 | L | 2.2.0 | todo |
@@ -469,16 +469,16 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 **Size:** L
 
 ### Tasks
-- [ ] Check the registration when the conductor calls the Agent tool, and tie it to the agent as F14 decided
-- [ ] Make agents without a registration read-only, with a deciding check at the end
-- [ ] Reserve `.claude/orchestra-flows/` for the conductor now, so that F21 breaks nothing
-- [ ] README: what changes for a project that upgrades
+- [x] Check the registration when the conductor calls the Agent tool, and tie it to the agent as F14 decided
+- [x] Make agents without a registration read-only, with a deciding check at the end
+- [x] Reserve `.claude/orchestra-flows/` for the conductor now, so that F21 breaks nothing
+- [x] README: what changes for a project that upgrades
 
 ### Acceptance criteria
-- [ ] A start with a missing, unknown or conflicting guard is denied with a clear reason
-- [ ] Agents that run together each keep their own guards, also after one is resumed
-- [ ] A start the user refuses doesn't block the next one
-- [ ] An unregistered agent can't write, run tests or skip the deciding check
+- [x] A start with a missing, unknown or conflicting guard is denied with a clear reason
+- [x] Agents that run together each keep their own guards, also after one is resumed
+- [x] A start the user refuses doesn't block the next one
+- [x] An unregistered agent can't write, run tests or skip the deciding check
 
 ---
 

@@ -52,16 +52,13 @@ YAML parser, and it should stay free of dependencies.
 
 ```json
 {
-  "name": "scoped-writer",
   "grants": ["write"],
-  "params": { "paths": "required" },
-  "conflicts": ["read-only"],
-  "prompt": "You may write only these paths: {paths}. If you need another file, report it as blocked."
+  "settings": ["paths", "owned"]
 }
 ```
 
-`prompt` holds the soft half of the rule: what the agent is told. The other fields are the hard
-half: what the engine enforces. Keeping both in one file stops them drifting apart.
+`grants` is what the guard opens, `checks` what it enforces, and `settings` what the one who attaches
+it fills in.
 
 ### How guards combine
 
@@ -143,7 +140,7 @@ say which call started an agent, so binding by order isn't safe. The check of th
 
 - Several agents may start at once.
 - An agent whose registration can't be found is **read-only**. A missed step fails safely.
-- The guards' `prompt` text goes into the brief. F18 confirms how the hook can add it.
+- The brief tells the agent its paths and limits (`Files you may write`), so guard files have no `prompt` text.
 
 ### Two generic agent files
 
