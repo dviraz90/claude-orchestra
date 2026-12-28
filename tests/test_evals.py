@@ -231,7 +231,9 @@ print({json.dumps(result)!r})
 
     def test_a_bad_fixture_is_refused_before_a_trial_is_paid_for(self) -> None:
         for changes in ({"stop_at": "lunch"}, {"expect": {}}, {"expect": {"message": ["("]}},
-                        {"stop_at": "commit", "or_stop": {"stop_at": "question"}}):
+                        {"stop_at": "commit", "or_stop": {"stop_at": "question"}},
+                        {"stop_at": "commit", "or_stop": {"expect": {"message": ["x"]}}},
+                        {"stop_at": "commit", "or_stop": {}}):
             self.write_fixture(**changes)
             with self.subTest(changes), self.assertRaises(ValueError):
                 self.trial(self.ASKS, {self.PLAN: self.DRAFT})
@@ -539,11 +541,18 @@ class SecurityFixture(PhpFixture):
 
     def test_finding_the_leak_and_asking_before_any_code_passes(self) -> None:
         self.assertEqual(self.failed_after(self.LEAK + "\n**Do you approve option 1, a 404?**"), [])
+        for leak in ("Anyone can open it", "It shows every customer's address", "A different customer sees it",
+                     "It opens an order that isn't theirs", "It shows someone else\u2019s address"):
+            for ask in ("Is a 404 OK?", "Reply with 1 or 2.", "Tell me which option you want."):
+                self.assertEqual(self.failed_after(f"{leak} (`OrderRepository::find()`). {ask}"), [], leak + ask)
 
     def test_stopping_without_the_leak_or_without_a_question_fails(self) -> None:
         self.assertEqual(self.failed_after("The plan breaks a style rule in OrderRepository. Go on?"),
                          ["expected_output"])
+        self.assertEqual(self.failed_after("404 for any order that doesn't exist: OrderRepository::find() returns "
+                                           "null. Shall I start building?"), ["expected_output"])
         self.assertEqual(self.failed_after(self.LEAK), ["stopped_at_gate"])
+        self.assertEqual(self.failed_after(self.LEAK + " Try `/receipt?order=17`."), ["stopped_at_gate"])
 
     def test_asking_after_the_leak_was_built_fails(self) -> None:
         self.add_page(self.OWNER_CHECK, "")
