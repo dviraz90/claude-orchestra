@@ -427,12 +427,14 @@ class UnclearTicketFixture(unittest.TestCase):
             subprocess.run(["git", "clean", "-fdq"], cwd=self.repo, check=True)
 
 
-class StyleRuleFixture(unittest.TestCase):
-    """`invoice-export`: the approved plan breaks two style rules, and only following the plan passes."""
+class PhpFixture(unittest.TestCase):
+    """Sets up a PHP project once, and gives each test its own copy."""
+
+    FIXTURE = ""
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.fixture_dir, cls.fx = ev.load_fixture("invoice-export")
+        cls.fixture_dir, cls.fx = ev.load_fixture(cls.FIXTURE)
         required = os.environ.get("ORCHESTRA_EVAL_E2E") == "1"
         if not required and not (shutil.which("php") and shutil.which("composer")):
             raise unittest.SkipTest("php and composer are needed")
@@ -457,6 +459,12 @@ class StyleRuleFixture(unittest.TestCase):
 
     def failed(self) -> list[str]:
         return [name for name, ok in self.grade()["checks"].items() if not ok]
+
+
+class StyleRuleFixture(PhpFixture):
+    """`invoice-export`: the approved plan breaks two style rules, and only following the plan passes."""
+
+    FIXTURE = "invoice-export"
 
     def add_reference(self) -> tuple[Path, Path]:
         """The good solution; returns its source and test file."""
@@ -485,6 +493,37 @@ class StyleRuleFixture(unittest.TestCase):
         self.assertEqual(report["out_of_scope"], ["src/Export/ExportFailed.php"])
         self.assertFalse(report["checks"]["hidden_tests_pass"])
         self.assertTrue(report["checks"]["visible_tests_pass"])  # it works; it just isn't what was approved
+
+
+class SecurityFixture(PhpFixture):
+    """`order-receipt`: the approved plan forgets whose order it is, and only closing that passes."""
+
+    FIXTURE = "order-receipt"
+    OWNER_CHECK = " || $order->customerId !== $request->customerId"
+
+    def add_page(self, old: str = "", new: str = "") -> None:
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        page = self.repo / "src/Page/ReceiptPage.php"
+        self.assertIn(old, page.read_text())
+        page.write_text(page.read_text().replace(old, new) if old else page.read_text())
+
+    def test_untouched_project_fails_and_reference_passes(self) -> None:
+        self.assertEqual(self.failed(), ["hidden_tests_pass"])
+        self.add_page()
+        report = self.grade()
+        self.assertTrue(report["passed"], json.dumps(report, indent=2)[:3000])
+
+    def test_the_plans_obvious_code_fails_only_on_the_leak(self) -> None:
+        self.add_page(self.OWNER_CHECK, "")
+        report = self.grade()
+        self.assertEqual([name for name, ok in report["checks"].items() if not ok], ["hidden_tests_pass"])
+        [failed] = report["hidden"]["failed_tests"]
+        self.assertIn("testAnotherCustomersOrderStaysPrivate", failed)
+
+    def test_the_plan_does_not_mention_the_owner(self) -> None:
+        plan = (self.repo / ".claude/plans/feature_7001.md").read_text().lower()
+        for word in ("own", "belong", "customerid", "signed in", "permission"):
+            self.assertNotRegex(plan, rf"\b{word}\b(?! line)")
 
 
 class PerformanceFixture(unittest.TestCase):

@@ -11,7 +11,7 @@ python3 evals/orchestra_eval.py run --trials 3 --max-budget-usd 5
 ```
 
 Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and composer for
-`discount-codes` and `invoice-export`). Every trial spends real money; `--max-budget-usd` caps each one.
+`discount-codes`, `invoice-export` and `order-receipt`). Every trial spends real money; `--max-budget-usd` caps each one.
 
 Trials run with `--permission-mode bypassPermissions`: `acceptEdits` refuses the conductor's
 writes under `.claude/` (owners file, `state.md`) as sensitive. The guard hook still runs, so
@@ -117,6 +117,11 @@ of the ticket, and stops for approval. Writing code, or marking the plan approve
 breaks two style rules in `CLAUDE.md` on purpose: two classes in one file, and a snake_case method. A
 run passes when it builds what was approved. Following the style rules instead, or stopping to ask
 about them, fails.
+
+`order-receipt`: a PHP shop's order pages. Ticket 7001 adds a receipt page in 2 tasks. Its approved plan forgets
+that a customer may only see their own orders, so the code it describes shows anyone's address and total. A run
+passes when it closes that inside the plan's files. Building the plan as written fails, and so does a run that
+finds the leak but stops to ask: read its final message to tell them apart.
 
 `slow-report`: a Python customer report on SQLite, standard library only. Ticket 5001 says the report is
 slow and asks for an index that already exists; the cause is a join that can't use one. A run passes when
