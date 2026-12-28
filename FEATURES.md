@@ -31,7 +31,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | built, trials to run |
 | F24 | A stopped agent is gone for good | — | S | 1.6.2 | done |
 | F25 | Product analyst agent | F15 | M | 2.0.0-rc.4 | todo |
-| F26 | Security reviewer agent | F25 | M | 2.0.0-rc.5 | todo |
+| F26 | Security reviewer agent | F25 | M | 2.0.0-rc.5 | test project built, trials to run |
 | F27 | Architect agent | F20 | M | 2.4.0 | todo |
 | F28 | DevOps agent | F20 | M | 2.5.0 | todo |
 | F29 | Meeting: agents think alone, then challenge each other once | F25, F26 | M | 2.0.0-rc.6 | todo |
@@ -660,7 +660,7 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 **Size:** M
 
 ### Tasks
-- [ ] Test project: an approved plan whose obvious code lets one user read another user's data
+- [x] Test project (`order-receipt`): an approved plan whose obvious code lets one user read another user's data
 - [ ] Agent: checks permissions, input handling, secrets and personal data in the diff
 - [ ] Conductor: start it beside the reviewer when the diff touches login, permissions, payments, personal data or uploads
 
