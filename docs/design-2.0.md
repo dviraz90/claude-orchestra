@@ -208,7 +208,7 @@ denied call, and a `stop` with model, tokens and result. Tokens are summed from 
 transcript. It holds no prompts, code or client data. Guards are added in 2.0, and effort once a
 hook or transcript is shown to report it. Details: F11 in `FEATURES.md`.
 
-It comes first because routing, flows and "agent number 12" all depend on it.
+It comes first because routing, flows and suggesting a new permanent agent all depend on it.
 
 ---
 
@@ -293,7 +293,7 @@ and gives the conductor the top three, so the token cost stays flat as the libra
   scatters one-off agents, and it adds Write and Edit to the agent's tools.
 - Each lesson has a date and its source mission, and is deleted when it proves wrong.
 - Never store secrets or client data.
-- When a dynamic role keeps passing, the conductor suggests it as agent number 12. The user decides.
+- When a dynamic role keeps passing, the conductor suggests it as a permanent agent. The user decides.
 
 ---
 
@@ -304,9 +304,10 @@ and gives the conductor the top three, so the token cost stays flat as the libra
 | 1.6 | Spawn log; evals F04, F07, F08 | No |
 | 1.7 | Guard engine and guard files, same behaviour | No |
 | 1.8 | Model and effort routing for the 11 | No |
+| 1.9, 1.10 | Product analyst and security reviewer agents (F25, F26 in `FEATURES.md`) | No |
 | **2.0** | Dynamic agents: assessment, form, registration, contracts, circuit breaker | **Yes** |
 | 2.1 | Saved flows | No |
-| 2.2 | Lessons; suggesting agent number 12 | No |
+| 2.2 | Lessons; suggesting a new permanent agent | No |
 
 **Why 2.0 is the only major:** during a run, unregistered agents become read-only and must end
 with a deciding check. The guard then denies what it allowed, which the README defines as breaking.

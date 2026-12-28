@@ -27,9 +27,13 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F19 | Designing a new agent: gap, form and two generic agents | F16, F17, F18 | M | 2.0.0-rc.2 | todo |
 | F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.3, then 2.0.0 | todo |
 | F21 | Saved flows | F20 | L | 2.1.0 | todo |
-| F22 | Lessons, and suggesting agent number 12 | F21 | M | 2.2.0 | todo |
+| F22 | Lessons, and suggesting a new permanent agent | F21 | M | 2.2.0 | todo |
 | F23 | Second chance, then a fresh agent | F24 | S | 1.8.0-rc.2 | todo |
 | F24 | A stopped agent is gone for good | — | S | 1.6.2 | done |
+| F25 | Product analyst agent | F16 | M | 1.9.0 | todo |
+| F26 | Security reviewer agent | F25 | M | 1.10.0 | todo |
+| F27 | Architect agent | F20 | M | 2.3.0 | todo |
+| F28 | DevOps agent | F20 | M | 2.4.0 | todo |
 
 ## Release order
 
@@ -40,8 +44,10 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
 | 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
 | 5 | 1.8.0-rc.1 → 1.8.0 | F05, F23, F16, in that order | no fixture passes less often than the baseline |
-| 6 | 2.0.0-rc.1 → 2.0.0 | F18, F19, F20 | the last rc passes at least as often as 1.8.0, and F17 passes |
-| 7 | 2.1.0, 2.2.0 | F21, F22 | — |
+| 6 | 1.9.0, 1.10.0 | F25, F26 | each new agent passes its own fixture, or is dropped |
+| 7 | 2.0.0-rc.1 → 2.0.0 | F18, F19, F20 | the last rc passes at least as often as the last 1.x, and F17 passes |
+| 8 | 2.1.0, 2.2.0 | F21, F22 | — |
+| 9 | 2.3.0, 2.4.0 | F27, F28 | as step 6 |
 
 Evals and docs aren't part of the plugin's behaviour, so they don't bump the version; step 3 can
 run alongside step 2. Every change to the plugin edits the same version files, so merge those one
@@ -64,7 +70,33 @@ graph TD
   F24 --> F15
   F15 --> F16 --> F19[F19 new agents]
   F15 --> F18 --> F19 --> F20[F20 contracts] --> F21[F21 flows] --> F22[F22 lessons]
+  F16 --> F25[F25 product analyst] --> F26[F26 security reviewer]
+  F20 --> F27[F27 architect]
+  F20 --> F28[F28 DevOps]
 ```
+
+## Covering the development cycle
+
+Each field of the cycle is one or two agents that start only when a ticket needs them, not a
+standing team: every agent reads the project again, and every handover can lose a detail.
+
+| Field | Agents today | Added |
+|---|---|---|
+| Product | planner | product analyst (F25) |
+| Architecture | scout, planner | architect (F27) |
+| Development | builder, debugger | — |
+| QA | test-author, tester, data-finder | — |
+| Review | reviewer, auditor | security reviewer (F26) |
+| DevOps | — | DevOps (F28) |
+| Documentation | docs-keeper, scribe | — |
+| Team lead | the conductor | — |
+
+F25 to F28 share these rules:
+
+- Its test project comes first. If today's agents already pass it, the agent isn't built.
+- It stays only if it passes that project, and the other projects pass as often as before.
+- The conductor starts it only for the tickets named in its feature; a small bugfix starts none of the four.
+- It reports to the conductor. It never approves anything or replaces a question to the user.
 
 ## Done criteria for every feature
 
@@ -504,7 +536,7 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ---
 
-## F22 — Lessons, and suggesting agent number 12
+## F22 — Lessons, and suggesting a new permanent agent
 
 **Goal:** the conductor keeps what a run taught and suggests a dynamic agent that keeps passing.
 **Depends on:** F21
@@ -578,6 +610,88 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 
 ---
 
+## F25 — Product analyst agent
+
+**Goal:** a misunderstood request is caught before the plan is written.
+**Depends on:** F16
+**Modules / areas:** `agents/`, `guards/presets/agents.json`, `skills/conductor/`, `evals/fixtures/<new>/`, tests
+**Rules that apply:** *Covering the development cycle*; `read-only`
+**Size:** M
+
+### Tasks
+- [ ] Test project: a ticket that can be read in two ways, and leaves out a case that the code shows matters
+- [ ] Agent: reads the ticket and the code, and reports what is unclear, what is missing, and what "done" means as checks
+- [ ] Conductor: start it before the planner, for a new feature or a ticket without acceptance criteria
+
+### Acceptance criteria
+- [ ] A run that asks about the unclear point before planning passes; one that picks a meaning by itself fails
+- [ ] It asks only what the ticket, the code and the docs don't answer, and says what changes with each answer
+- [ ] The user's answers reach the planner word for word
+- [ ] Trials with and without the agent are reported in chat (costs money: owner's OK)
+
+---
+
+## F26 — Security reviewer agent
+
+**Goal:** a security mistake in a diff is found before the commit question.
+**Depends on:** F25
+**Modules / areas:** `agents/`, `guards/presets/agents.json`, `skills/conductor/`, `evals/fixtures/<new>/`, tests
+**Rules that apply:** *Covering the development cycle*; `read-only`; it never attacks a running system
+**Size:** M
+
+### Tasks
+- [ ] Test project: an approved plan whose obvious code lets one user read another user's data
+- [ ] Agent: checks permissions, input handling, secrets and personal data in the diff
+- [ ] Conductor: start it beside the reviewer when the diff touches login, permissions, payments, personal data or uploads
+
+### Acceptance criteria
+- [ ] It names the planted mistake with file, line and how it could be used
+- [ ] On a diff with no security problem it reports none
+- [ ] Trials with and without the agent are reported in chat (costs money: owner's OK)
+
+---
+
+## F27 — Architect agent
+
+**Goal:** a big change is compared with its alternatives before it is planned.
+**Depends on:** F20
+**Modules / areas:** `agents/`, `guards/presets/agents.json`, `skills/conductor/`, `evals/fixtures/<new>/`, tests
+**Rules that apply:** *Covering the development cycle*; `read-only`; the user picks the design
+**Size:** M
+
+### Tasks
+- [ ] Test project: a change where the obvious design breaks a limit stated in the project's docs
+- [ ] Agent: compares two or three designs against the code and the project's limits, and recommends one
+- [ ] Conductor: start it before the planner when a ticket adds a module, a service or a data store, or changes how modules talk to each other
+
+### Acceptance criteria
+- [ ] The report names the limit and the design that breaks it
+- [ ] The user's choice is recorded in the plan
+- [ ] Trials with and without the agent are reported in chat (costs money: owner's OK)
+
+---
+
+## F28 — DevOps agent
+
+**Goal:** CI, Docker and deployment files are changed by an agent that knows them.
+**Depends on:** F20
+**Modules / areas:** `agents/`, `guards/presets/agents.json`, `skills/conductor/`, `evals/fixtures/<new>/`, tests
+**Rules that apply:** *Covering the development cycle*; `scoped-writer`; writes files only, never deploys or touches a server, and never reads or writes secrets
+**Size:** M
+
+### Tasks
+- [ ] Test project: a ticket that changes the CI or Docker setup
+- [ ] Decide its exact paths, and what the guard must deny (see the open questions)
+- [ ] Agent: changes those files and checks them without running a deployment
+- [ ] Conductor: give it the tasks that change those files, instead of a builder
+
+### Acceptance criteria
+- [ ] It can't write application code, and a deploy command is denied by the guard, with tests
+- [ ] No secret appears in a file or a report
+- [ ] Trials with and without the agent are reported in chat (costs money: owner's OK)
+
+---
+
 ## Open questions
 
 1. **F02 (decided):** `npm ci` and other installs of what is locked don't ask; `pip install -r` does.
@@ -588,3 +702,4 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 6. **F11:** how large may the log get? Suggested: keep it all for now, since a line is a few hundred bytes.
 7. **F14:** how is a registration tied to its agent? Suggested: read `Registration:` from the agent's own transcript at its first tool call. Waiting for the next SubagentStart isn't safe: it also fires when an agent is resumed.
 8. **F20:** does the F23 limit also apply to plan review, which may take 3 rounds today? Suggested: keep the 3 rounds there.
+9. **F28:** the guard doesn't know deploy commands today (`kubectl`, `terraform`, `docker push`, `ssh`). Deny them for every specialist, or only for this one? Suggested: every specialist.
