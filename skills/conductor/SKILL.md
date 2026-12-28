@@ -1,6 +1,6 @@
 ---
 name: conductor
-description: "Run a ticket through the conductor operation schema. Given only a ticket, it finds where the ticket stands and carries on to the end; or run one step: plan, deliver, bugfix, ready, close or feedback. The main session is the conductor; it briefs the orchestra specialists (scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe), checks their work by re-running each deciding check, and is the only one that talks to the user. Use when the user says /conductor, 'conduct', 'run the plan/deliver/bugfix/ready/close/feedback workflow', or asks to orchestrate a ticket with the team."
+description: "Run a ticket through the conductor operation schema. Given only a ticket, it finds where the ticket stands and carries on to the end; or run one step: plan, deliver, bugfix, ready, close or feedback. The main session is the conductor; it briefs the orchestra specialists (scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe, assessor), checks their work by re-running each deciding check, and is the only one that talks to the user. Use when the user says /conductor, 'conduct', 'run the plan/deliver/bugfix/ready/close/feedback workflow', or asks to orchestrate a ticket with the team."
 argument-hint: "<ticket> [--lite|--team|--sequence]   or one step only: <workflow> <ticket>   workflow: plan | deliver | bugfix | ready | close | feedback"
 ---
 
@@ -175,6 +175,7 @@ conductor, the main session.
 | docs-keeper | Updates the project's docs to match the diff, from the docs index in its CLAUDE.md | `docs/**/*.md` | sonnet |
 | data-finder | Finds existing local records for each acceptance test step with SELECTs | nothing | sonnet |
 | scribe | Drafts commit messages, Redmine notes and replies | nothing | sonnet |
+| assessor | Judges one mistake: whose fault it is, and how bad from 1 to 100 | nothing | sonnet |
 
 ### Agents that aren't orchestra's
 
@@ -249,6 +250,8 @@ apply to orchestra agents; conductor rules apply while
   `state.md`) in one call; the hook denies it.
 - Every write outside a role's scope in the table above is denied.
 - Each builder writes only the paths of the owner label it holds.
+- An agent under the score bar gets no more messages: replace it.
+- Changes to `.claude/orchestra.json` and to the log ask the user.
 - An agent that isn't orchestra's is read-only, unless you registered it with guards.
 - Every specialist report ends with a deciding check that you re-run
   (the hook sends a report back if the line is missing).
@@ -264,9 +267,28 @@ Every specialist report ends with:
 Deciding check: <one command> → <expected result>
 ```
 
-Re-run that command yourself before accepting the report. If the result differs,
-send the work back once with the actual output; a second mismatch from the same
-class of defect is a design problem (below).
+Re-run that command yourself before accepting the report. If the result differs, that is a mistake.
+
+## Mistakes and scores
+
+A mistake is work an agent reported as done, and then a check fails (a test, or its deciding check gives
+another result), the `reviewer` has a blocking finding, or the user says it is wrong. A test that is red
+on purpose isn't one. You don't judge the mistake: you wrote the brief.
+
+1. Start a new `assessor`. Its brief holds the agent's id, the brief you gave that agent word for word, the plan
+   task, the agent's report, and the evidence. Don't add your opinion, the score or the bar. One review or one
+   test run is one mistake per agent, also with several findings; several reports of one mistake count once.
+2. Fault `brief`: correct the brief and send it to the agent. Fault `plan`: stop and report (below).
+3. Fault `agent`: run `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py" --scores`. An agent starts at 100 and
+   loses the weight of each mistake. The verdict decides, not you:
+   - `keep`: send the same agent the feedback word for word. Never tell it its score.
+   - `replace`: stop it for good (see *Ownership file*) and start a new agent of the same role, with the same files
+     and rules. Its brief is the original one, plus the feedback word for word, what was tried and why it failed, and
+     the files that hold unfinished work. Tell the user in one line who was replaced and why.
+4. The new agent falls under the bar too: stop and report. There is no third agent for the same task.
+
+Keep each mistake in `state.md`: agent, task, fault, weight, the reason, and who replaced whom. The bar is 75, or
+`score_bar` in `.claude/orchestra.json`, which only the user changes.
 
 ## Conflicts with an approved plan
 
@@ -304,7 +326,7 @@ review fixes stay inside those files.
 ## Stop and report
 
 Stop and report to the user (problem, evidence, options with a recommendation)
-when: the same class of defect returns after a fix; the plan has a conflict that
+when: an agent and its replacement both fell under the bar; the plan has a conflict that
 needs a stop (see above); a guard denial blocks the plan; or the approach cannot
 meet the acceptance criteria. Do not try further workarounds until the user
 decides.

@@ -79,7 +79,7 @@ folder from git locally).
 |---|---|
 | `skills/conductor/` | The conductor: modes, gates, roster, routing, workflows, brief/report formats |
 | `agents/conductor.md` | The conductor as the main session: `claude --agent conductor` |
-| `agents/*.md` | 11 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe |
+| `agents/*.md` | 12 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe, assessor |
 | `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop) |
 | `guards/` | What each specialist may do: named guards, and which of them each agent has |
 | `tests/` | Tests: `python3 -m unittest discover -s tests` |
@@ -103,6 +103,8 @@ folder from git locally).
 | An agent the conductor stopped is gone for good (`.claude/orchestra/stopped.txt`) | during a run: messages to it are refused and its commands and edits denied; its files and test lock are released for a new agent |
 | Agents that aren't orchestra's are read-only during a run, unless the conductor registered them | writes and tests denied; a start with a mistake in the registration is denied with the reason |
 | Only the conductor starts orchestra's agents and registered ones | denied for every other agent during a run |
+| An agent whose score is under the bar gets no more messages | denied during a run: the conductor starts a new agent instead |
+| The conductor changes `.claude/orchestra.json` or the log only on your OK | **asks you** |
 | Every report ends with a deciding check | the report is sent back once if `Deciding check:` is missing (SubagentStop, or SubagentHandback in auto mode) |
 
 **Guard files.** What a specialist may do is a set of named guards, in `guards/<name>.json`. Which guards
@@ -115,6 +117,7 @@ each agent has is in `guards/presets/agents.json`; every agent also has `core`.
 | `scoped-writer` | May write to its `paths`; with `owned`, also to the paths of the owner label it holds |
 | `select-only` | SELECT queries only, for an agent that also writes files |
 | `test-runner` | May run tests, one at a time, and migrations, which still ask you |
+| `judge` | For the assessor: its report must name the agent, the fault and the weight of a mistake |
 
 An agent may write, run tests or run migrations only if one of its guards `grants` it, and a guard's
 `checks` win over what another grants. A new guard built from these needs no change to the hook. If a
@@ -140,7 +143,7 @@ and dry runs are allowed. So is `ssh`, but a command given to it is checked. Cha
 
 **Other agents.** During a run, an agent that isn't orchestra's (`Explore`, `general-purpose`, one of your own)
 can only read. The conductor can register one in `.claude/orchestra/agents.json` with guards from the table
-above, except `owned`; it then gets those rules, and `core`. The guard ties a registration to its agent
+above, except `owned` and `judge`; it then gets those rules, and `core`. The guard ties a registration to its agent
 through a file that Claude Code keeps beside the agent's transcript, and checks starts made with the Agent tool. If it isn't there, the agent stays
 read-only. That also goes for teammates of an agent team, which can't be registered.
 
@@ -188,6 +191,22 @@ still running. Registered agents show with their role, and other agents as `othe
 prompts, code, commands or paths, it stays after the run ends, and it isn't committed. Delete the
 file to start over. If it can't be written, the guard's decisions stay the same.
 
+## Agent score
+
+When a check fails, the reviewer finds a blocking problem or you say that something is wrong, the `assessor`
+judges that mistake: whose fault it is, and how bad it is from 1 to 100. An agent starts at 100 and loses the
+weight of its own mistakes; a fault in the brief or the plan costs it nothing. Under the bar, 75, the
+conductor replaces it with a new agent that knows what went wrong. If that one falls under the bar too, the
+conductor stops and asks you. The guard takes the weights from the assessor's own reports. To see the scores
+of a run, from the project folder:
+
+```bash
+python3 <path to the plugin>/hooks/orchestra_guard.py --scores
+```
+
+Set another bar with `"score_bar": 60` in `.claude/orchestra.json`: 0 never replaces an agent, 100 replaces it after
+any mistake.
+
 ## Per-project overrides: `.claude/orchestra.json`
 
 Each list key replaces the default. An `extra_<key>` key adds to the default instead.
@@ -199,6 +218,7 @@ Files under `tests/` and `docs/` are not treated as migrations.
 ```json
 {
   "scopes": { "test-author": ["tests/**", "server/tests/**"], "builder": [] },
+  "score_bar": 75,
   "extra_test_patterns": ["^\\./bin/run-at\\b"],
   "extra_migration_paths": ["server/app/db/migrations/**"],
   "extra_approval_paths": ["go.mod", "go.sum"],

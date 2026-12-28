@@ -18,7 +18,8 @@ Enforces the conductor operation schema:
   in auto mode).
 
 It also keeps the spawn log of a run, `.claude/orchestra/log.jsonl`: what each agent
-ran on, used and returned. `orchestra_guard.py --log-summary` prints a table of it.
+ran on, used and returned. `orchestra_guard.py --log-summary` prints a table of it, and
+`--scores` the score of each agent that made a mistake in this run.
 
 What each specialist may do is in `guards/`: named guards (`*.json`), and which of them
 each agent has (`presets/agents.json`). This file is the engine that applies them.
@@ -53,7 +54,7 @@ from typing import Any, Iterable
 PLUGIN = Path(__file__).resolve().parent.parent
 # What a guard file may open for an agent, and what it may check. An agent starts with nothing open.
 GRANTS = {"write", "tests", "migrations"}  # a granted migration still asks the user
-CHECKS = {"no-writes", "select-only", "git", "sensitive-files", "dependencies", "deploy", "deciding-check"}
+CHECKS = {"no-writes", "select-only", "git", "sensitive-files", "dependencies", "deploy", "deciding-check", "assessment"}
 ALWAYS = "core"  # the guard every agent has
 
 
@@ -628,6 +629,8 @@ def check_registration(root: Path, cfg: dict[str, Any], name: str, agents: dict[
     rules = put_together(entry["guards"], GUARDS)
     if rules.owned:
         raise ValueError("owned is only for builders; give it paths")
+    if "assessment" in rules.checks:
+        raise ValueError("judge is only for the assessor")
     if "write" in rules.grants and "no-writes" in rules.checks:
         raise ValueError("its guards conflict: one lets it write and another forbids it")
     if "write" in rules.grants and not rules.paths:
@@ -727,6 +730,8 @@ def check_path_write(role: str | None, root: Path, rel: str | None, cfg: dict[st
     if (matches(rel, cfg_list(cfg, "migration_paths", DEFAULT_MIGRATION_PATHS))
             and not matches(rel, NOT_MIGRATIONS)):
         return "ask", f"orchestra guard: migration change ({rel}) needs the user's approval."
+    if rel in (".claude/orchestra.json", ".claude/orchestra/log.jsonl"):  # the bar, and the record of the scores
+        return "ask", f"orchestra guard: changing {rel} needs the user's approval."
     return "allow", ""
 
 
@@ -1534,6 +1539,10 @@ def pre_tool_use(data: dict[str, Any]) -> Decision:
         if any(is_stopped(project_root(data), ti.get(k)) for k in ("to", "recipient")):
             return "deny", ("orchestra guard: that agent was stopped for good. Start a new one and put "
                             "what it needs to know in its brief.")
+        root = project_root(data)
+        bar = score_bar(load_config(root))[0]
+        if run_active(root) and any(a["score"] < bar for i, a in scores(root).items() if i in (ti.get("to"), ti.get("recipient"))):
+            return "deny", f"orchestra guard: that agent's score is under the bar ({bar}). Stop it and start a new one."
         return "allow", ""
     if data.get("tool_name") == HANDBACK:
         return hand_over(data)
@@ -1569,6 +1578,27 @@ NEEDS_CHECK = (
     "as the last line: 'Deciding check: <one command> → <expected result>'.")
 
 
+ASSESSMENT = {key: re.compile(rf"^\W*{key}\W*:\W*{value}", re.IGNORECASE | re.MULTILINE) for key, value in
+              {"assessed": r"([\w-]+)", "fault": r"(agent|brief|plan)\b", "weight": r"(?<!-)(\d+)\b"}.items()}
+NEEDS_ASSESSMENT = (
+    "orchestra guard: your report needs these three lines: 'Assessed: <agent id from your brief>', "
+    "'Fault: agent | brief | plan' and 'Weight: <a number from 1 to 100>'.")
+
+
+def assessment(report: str, root: Path) -> dict[str, Any] | None:
+    """The mistake an assessor weighed, or None if the report doesn't say it completely."""
+    found = {key: m.group(1) for key, pattern in ASSESSMENT.items() if (m := pattern.search(report))}
+    if len(found) < 3 or not 1 <= int(found["weight"]) <= 100:
+        return None
+    known = {e.get("agent_id") for e in log_lines(root) if e.get("event") == "start"}
+    return {**found, "fault": found["fault"].lower(), "weight": int(found["weight"])} if found["assessed"] in known else None
+
+
+def assesses(role: str | None) -> bool:
+    rules = rules_for(role)
+    return rules is not None and "assessment" in rules.checks
+
+
 def report_facts(report: str) -> dict[str, Any]:
     found = RESULT.search(report)
     return {"result": found.group(1).lower() if found else None,
@@ -1599,13 +1629,18 @@ def hand_over(data: dict[str, Any]) -> Decision:
     if role in (None, "other"):
         return "allow", ""
     try:
-        facts = report_facts(str((data.get("tool_input") or {}).get("message") or ""))
+        report = str((data.get("tool_input") or {}).get("message") or "")
+        facts = report_facts(report)
+        if assesses(role):
+            facts["assessment"] = assessment(report, project_root(data))
         first = handed_over(data) is None
         path = handback_path(data)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(facts))
         if first and needs_check(role) and not facts["deciding_check"]:
             return "deny", NEEDS_CHECK
+        if first and facts.get("assessment", True) is None:
+            return "deny", NEEDS_ASSESSMENT
     except Exception as exc:
         print(f"orchestra guard: report not checked ({exc})", file=sys.stderr)
     return "allow", ""
@@ -1624,9 +1659,11 @@ def subagent_stop(data: dict[str, Any]) -> dict[str, Any] | None:
     msg = data.get("last_assistant_message")
     if not isinstance(msg, str):
         return None  # field not provided by this Claude Code version
-    if DECIDING.search(msg):
-        return None
-    return {"decision": "block", "reason": NEEDS_CHECK}
+    if not DECIDING.search(msg):
+        return {"decision": "block", "reason": NEEDS_CHECK}
+    if assesses(role) and assessment(msg, project_root(data)) is None:
+        return {"decision": "block", "reason": NEEDS_ASSESSMENT}
+    return None
 
 
 # ---------------------------------------------------------------- spawn log
@@ -1649,6 +1686,14 @@ def json_dict(text: str) -> dict[str, Any]:
     except ValueError:
         return {}
     return value if isinstance(value, dict) else {}
+
+
+def log_lines(root: Path) -> list[dict[str, Any]]:
+    """The spawn log, without lines that can't be read."""
+    try:
+        return [e for e in map(json_dict, spawn_log_path(root).read_text(encoding="utf-8").splitlines()) if e]
+    except OSError:
+        return []
 
 
 def transcript_usage(path: Any) -> tuple[str | None, dict[str, int] | None]:
@@ -1702,7 +1747,10 @@ def log_event(event: str, data: dict[str, Any]) -> None:
         elif event == "deny":
             entry["tool"] = data.get("tool_name")
         elif event == "stop":
-            facts = report_facts(str(data.get("last_assistant_message") or ""))
+            report = str(data.get("last_assistant_message") or "")
+            facts = report_facts(report)
+            if facts["deciding_check"] and assesses(role_of(data)):
+                facts["assessment"] = assessment(report, root)
             if not facts["deciding_check"]:
                 facts = handed_over(data) or facts
             model, entry["tokens"] = transcript_usage(data.get("agent_transcript_path"))
@@ -1750,6 +1798,54 @@ def log_summary(root: Path) -> str:
                      *(str(sum((a["tokens"] or {}).get(t, 0) for a in group)) for t in TOKENS),
                      str(sum(a["denials"] for a in group)),
                      ", ".join(f"{r}:{results.count(r)}" for r in sorted(set(results)))])
+    return as_table(rows)
+
+
+# ---------------------------------------------------------------- scores
+#
+# An assessor weighs each mistake from 1 to 100. An agent starts at 100 and loses the weight of
+# its own mistakes; under the bar it is replaced.
+
+DEFAULT_BAR = 75
+
+
+def score_bar(cfg: dict[str, Any]) -> tuple[float, str]:
+    """The bar, and what is wrong with the project's setting, if anything."""
+    bar = cfg.get("score_bar", DEFAULT_BAR)
+    if isinstance(bar, (int, float)) and not isinstance(bar, bool) and 0 <= bar <= 100:
+        return bar, ""
+    return DEFAULT_BAR, f"score_bar in .claude/orchestra.json must be a number from 0 to 100; {DEFAULT_BAR} is used."
+
+
+def scores(root: Path) -> dict[str, dict[str, Any]]:
+    """Role, score and number of mistakes of each agent that made one in this run."""
+    try:
+        started = str(json_dict((root / ".claude" / "orchestra" / "run.json").read_text()).get("started") or "")
+    except OSError:
+        started = ""
+    lines = [e for e in log_lines(root) if str(e.get("time")) >= started]
+    roles = {e.get("agent_id"): e.get("role") for e in lines if e.get("event") == "start"}
+    last = {e.get("agent_id"): e.get("assessment") for e in lines if e.get("event") == "stop"}  # one per assessor
+    found: dict[str, dict[str, Any]] = {}
+    for a in last.values():
+        if isinstance(a, dict) and a.get("fault") == "agent":
+            agent = found.setdefault(a["assessed"], {"role": roles.get(a["assessed"]), "score": 100, "mistakes": 0})
+            agent["score"] = max(0, agent["score"] - a["weight"])
+            agent["mistakes"] += 1
+    return found
+
+
+def score_table(root: Path) -> str:
+    bar, problem = score_bar(load_config(root))
+    rows = [["agent", "role", "score", "mistakes", "verdict"]]
+    for agent, a in scores(root).items():
+        verdict = "stopped" if is_stopped(root, agent) else "replace" if a["score"] < bar else "keep"
+        rows.append([agent, str(a["role"]), str(a["score"]), str(a["mistakes"]), verdict])
+    table = as_table(rows) if len(rows) > 1 else "No mistakes of an agent in this run."
+    return "\n".join(filter(None, [table, f"The bar is {bar}: an agent under it is replaced.", problem]))
+
+
+def as_table(rows: list[list[str]]) -> str:
     widths = [max(map(len, column)) for column in zip(*rows)]
     return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in rows)
 
@@ -1757,6 +1853,9 @@ def log_summary(root: Path) -> str:
 def main() -> int:
     if sys.argv[1:] == ["--log-summary"]:
         print(log_summary(project_root({})))
+        return 0
+    if sys.argv[1:] == ["--scores"]:
+        print(score_table(project_root({})))
         return 0
     try:
         data = json.loads(sys.stdin.read() or "{}")

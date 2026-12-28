@@ -76,8 +76,8 @@ builder ⇄ tester (green) → reviewer ⇄ builder (fix loop)
    tests are written, and implements a test-first task only after it holds the
    confirmed red for it. Builder ⇄ tester until green. Builders never run tests.
 4. **Review.** `reviewer` reviews the full diff against the plan, the spec and
-   `CLAUDE.md`. Findings go to the owning builder; max 2 fix rounds, then a
-   design problem. Fixes stay inside the files in the plan's task table; a fix
+   `CLAUDE.md`. Blocking findings are a mistake of the owning builder: follow
+   *Mistakes and scores* in `SKILL.md`. Fixes stay inside the files in the plan's task table; a fix
    that needs another file is a plan change (see "Stay inside the plan's files"
    in `SKILL.md`). Non-blocking notes go to the final message, not into fixes.
 5. **Acceptance.** If the plan has auto ATs: `data-finder` finds existing local
