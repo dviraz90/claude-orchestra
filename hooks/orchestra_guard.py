@@ -668,7 +668,8 @@ def start_agent(data: dict[str, Any]) -> Decision:
         return "deny", "orchestra guard: only the conductor starts orchestra's agents and registered ones."
     if not found:
         if LIKE_REGISTRATION.match(brief):
-            return "deny", "orchestra guard: write the first line of the brief exactly as 'Registration: <name>'."
+            return "deny", ("orchestra guard: write the first line of the brief exactly as 'Registration: <name>', "
+                            "or start it with another word if the agent isn't registered.")
         return "allow", ""
     name = found.group(1)
     if preset:

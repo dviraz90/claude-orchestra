@@ -144,8 +144,8 @@ and dry runs are allowed. So is `ssh`, but a command given to it is checked. Cha
 **Other agents.** During a run, an agent that isn't orchestra's (`Explore`, `general-purpose`, one of your own)
 can only read. The conductor can register one in `.claude/orchestra/agents.json` with guards from the table
 above, except `owned` and `judge`; it then gets those rules, and `core`. The guard ties a registration to its agent
-through a file that Claude Code keeps beside the agent's transcript, and checks starts made with the Agent tool. If it isn't there, the agent stays
-read-only. That also goes for teammates of an agent team, which can't be registered.
+through a file that Claude Code keeps beside the agent's transcript. If it isn't there, the agent stays
+read-only. Only starts made with the Agent tool are checked. That also goes for teammates of an agent team, which can't be registered.
 
 **When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
 Conductor rules, and rules for other subagents, apply only while
