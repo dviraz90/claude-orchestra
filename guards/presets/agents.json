@@ -1,0 +1,13 @@
+{
+  "scout": { "read-only": {} },
+  "planner": { "scoped-writer": { "paths": [".claude/plans/feature_*.md"] } },
+  "test-author": { "scoped-writer": { "paths": ["tests/**", "**/tests/**"] } },
+  "builder": { "scoped-writer": { "owned": true } },
+  "tester": { "test-runner": {}, "scoped-writer": { "paths": ["test_files/**"] } },
+  "reviewer": { "read-only": {} },
+  "auditor": { "read-only": {} },
+  "debugger": { "scoped-writer": { "paths": ["test_files/**"] } },
+  "docs-keeper": { "scoped-writer": { "paths": ["docs/**/*.md"] } },
+  "data-finder": { "read-only": {} },
+  "scribe": { "read-only": {} }
+}

@@ -20,7 +20,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | done |
 | F13 | Effort level in the spawn log | — | S | 1.6.3 | done |
 | F14 | Check how a hook can tell dynamic agents apart (owner runs it) | F01 | S | no bump | todo |
-| F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | todo |
+| F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | done |
 | F16 | Model and effort routing for the 11 agents | F05, F08, F09, F13, F15, F23 | M | 1.8.0 | todo |
 | F17 | Eval fixture: performance mission | F07 | M | no bump | todo |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.1 | todo |
@@ -378,14 +378,14 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 **Size:** L
 
 ### Tasks
-- [ ] Guards: `core`, `read-only`, `scoped-writer`, `select-only`, `test-runner`
-- [ ] Keep today's exceptions: a tester's migration still asks the user, and agents that aren't orchestra's still need no deciding check
+- [x] Guards: `core`, `read-only`, `scoped-writer`, `select-only`, `test-runner`
+- [x] Keep today's exceptions: a tester's migration still asks the user, and agents that aren't orchestra's still need no deciding check
 
 ### Acceptance criteria
-- [ ] All existing guard tests pass without edits
-- [ ] No role name is hardcoded in the engine
-- [ ] A new guard that uses existing checks needs only a JSON file and tests
-- [ ] Existing `.claude/orchestra.json` settings still work
+- [x] All existing guard tests pass without edits
+- [x] No role name is hardcoded in the engine
+- [x] A new guard that uses existing checks needs only a JSON file and tests
+- [x] Existing `.claude/orchestra.json` settings still work
 
 ---
 

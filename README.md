@@ -81,7 +81,8 @@ folder from git locally).
 | `agents/conductor.md` | The conductor as the main session: `claude --agent conductor` |
 | `agents/*.md` | 11 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe |
 | `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop) |
-| `tests/test_guard.py` | Tests for the guard: `python3 -m unittest discover -s tests` |
+| `guards/` | What each specialist may do: named guards, and which of them each agent has |
+| `tests/` | Tests: `python3 -m unittest discover -s tests` |
 | `.github/workflows/ci.yml` | CI: guard tests on Python 3.10 and 3.13, manifest and agent checks, eval grader tests |
 | `evals/` | Evals for the conductor: fixture projects with hidden acceptance tests, a runner and a grader (see `evals/README.md`) |
 
@@ -100,6 +101,22 @@ folder from git locally).
 | Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`), and a new builder can take over the label of one that stopped |
 | An agent the conductor stopped is gone for good (`.claude/orchestra/stopped.txt`) | during a run: messages to it are refused and its commands and edits denied; its files and test lock are released for a new agent |
 | Every report ends with a deciding check | the report is sent back once if `Deciding check:` is missing (SubagentStop, or SubagentHandback in auto mode) |
+
+**Guard files.** What a specialist may do is a set of named guards, in `guards/<name>.json`. Which guards
+each agent has is in `guards/presets/agents.json`; every agent also has `core`.
+
+| Guard | What it does |
+|---|---|
+| `core` | No changes to git, sensitive files or dependencies; the report needs a deciding check |
+| `read-only` | No writes, and SELECT queries only |
+| `scoped-writer` | May write to its `paths`; with `owned`, also to the paths of the owner label it holds |
+| `select-only` | SELECT queries only, for an agent that also writes files |
+| `test-runner` | May run tests, one at a time, and migrations, which still ask you |
+
+An agent may write, run tests or run migrations only if one of its guards `grants` it, and a guard's
+`checks` win over what another grants. A new guard built from these needs no change to the hook. If a
+guard file has a mistake, every specialist is denied until it is fixed. Pushing, merging and editing
+`vendor/` are denied by the hook itself, whatever the files say.
 
 **Handed-over commands.** The guard also checks a command that is given to something else to run, with
 the same rules as one typed directly: `bash -c '…'`, `bash <<< '…'`, `eval '…'`, `su -c '…'`,
