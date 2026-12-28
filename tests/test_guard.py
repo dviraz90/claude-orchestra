@@ -787,6 +787,7 @@ class Registration(GuardCase):
             "unknown guard": ({"perf-1": {"role": "x", "guards": {"read-onyl": {}}}}, "read-onyl"),
             "conflict": ({"perf-1": {"role": "x", "guards": {"read-only": {}, "scoped-writer": {"paths": ["a"]}}}}, "conflict"),
             "no paths": ({"perf-1": {"role": "x", "guards": {"scoped-writer": {}}}}, "paths"),
+            "judging": ({"perf-1": {"role": "x", "guards": {"judge": {}}}}, "judge"),
             "owned": ({"perf-1": {"role": "x", "guards": {"scoped-writer": {"paths": ["a"], "owned": True}}}}, "owned"),
             "outside": ({"perf-1": writer("../other/**")}, "../other"),
             "absolute": ({"perf-1": writer("/etc/**")}, "/etc"),
@@ -883,6 +884,149 @@ class Registration(GuardCase):
         for rel in (".claude/orchestra-flows/a.json", ".claude/orchestra/agents.json", ".claude/orchestra/registered.jsonl"):
             self.assertEqual(self.writes("a1", rel), "deny", rel)
             self.assertEqual(self.write(None, rel), "allow", rel)
+
+
+class Scores(GuardCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.start_run()
+        self.folder = self.root / ".claude" / "orchestra"
+        self.run_guard("SubagentStart", "builder", agent_id="b1")
+
+    def report(self, weight: object = 20, fault: str = "agent", assessed: str = "b1") -> str:
+        return f"Result: done\nAssessed: {assessed}\nFault: {fault}\nWeight: {weight}\nDeciding check: ls → a"
+
+    def assess(self, *weight: object, by: str = "j1", role: str = "assessor", **report: str) -> dict:
+        return self.run_guard("SubagentStop", role, agent_id=by, last_assistant_message=self.report(*weight, **report))
+
+    def scores(self) -> str:
+        out = subprocess.run([sys.executable, str(GUARD), "--scores"], capture_output=True, text=True, check=True,
+                             env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)})
+        return " ".join(out.stdout.split())
+
+    def message(self, to: str) -> str:
+        return self.decision(None, "SendMessage", to=to, message="x")
+
+    def config(self, **cfg: object) -> None:
+        (self.root / ".claude" / "orchestra.json").write_text(json.dumps(cfg))
+
+    def test_an_agent_starts_at_100_and_loses_the_weight_of_each_mistake(self) -> None:
+        self.assertIn("No mistakes", self.scores())
+        self.assertEqual(self.assess(8), {})
+        self.assertIn("b1 builder 92 1 keep", self.scores())
+        self.assess(12, by="j2")
+        self.assertIn("b1 builder 80 2 keep", self.scores())
+        self.assertEqual(self.message("b1"), "allow")
+
+    def test_under_the_bar_the_agent_is_replaced(self) -> None:
+        self.assess(25)
+        self.assertIn("b1 builder 75 1 keep", self.scores())  # at the bar isn't under it
+        self.assess(1, by="j2")
+        self.assertIn("b1 builder 74 2 replace", self.scores())
+        self.assertEqual(self.message("b1"), "deny")
+        self.assertEqual(self.message("b2"), "allow")
+
+    def test_one_heavy_mistake_is_enough(self) -> None:
+        self.assess(70)
+        self.assess(70, by="j2")
+        self.assertIn("b1 builder 0 2 replace", self.scores())
+
+    def test_a_fault_in_the_brief_or_the_plan_costs_nothing(self) -> None:
+        for n, fault in enumerate(("brief", "plan")):
+            self.assess(90, fault=fault, by=f"j{n}")
+        self.assertIn("No mistakes", self.scores())
+        self.assertEqual(self.message("b1"), "allow")
+
+    def test_the_bar_is_a_project_setting(self) -> None:
+        self.assess(30)
+        for bar, verdict in ((75, "replace"), (70, "keep"), (71, "replace"), (0, "keep"), (100, "replace")):
+            with self.subTest(bar=bar):
+                self.config(score_bar=bar)
+                self.assertIn(f"70 1 {verdict}", self.scores())
+                self.assertEqual(self.message("b1"), "deny" if verdict == "replace" else "allow")
+        for bar in ("60", -1, 101, True, None, [60]):
+            with self.subTest(bar=bar):
+                self.config(score_bar=bar)
+                self.assertIn("score_bar", self.scores())
+                self.assertIn("70 1 replace", self.scores())
+
+    def test_an_assessment_must_be_complete(self) -> None:
+        bad = [self.report(w) for w in ("", 0, 101, "high", -5)]
+        bad += [self.report(w) for w in ("<1 to 100>", "<34>")]
+        bad += [self.report(fault=f) for f in ("agent | brief | plan", "agent | **brief** | plan")]
+        bad += [self.report(fault="unknown"), self.report(assessed="b9"), "Result: done\nDeciding check: ls → a"]
+        for n, msg in enumerate(bad):
+            with self.subTest(msg=msg):
+                stop = {"agent_id": f"j{n}", "last_assistant_message": msg}
+                self.assertEqual(self.run_guard("SubagentStop", "assessor", **stop).get("decision"), "block")
+                self.assertEqual(self.run_guard("SubagentStop", "assessor", stop_hook_active=True, **stop), {})
+        self.assertIn("No mistakes", self.scores())
+
+    def test_only_an_assessor_can_change_a_score(self) -> None:
+        self.assess(90, role="builder", by="b2")
+        self.assess(90, role="reviewer", by="r1")
+        self.assertIn("No mistakes", self.scores())
+
+    def test_an_assessor_that_reports_again_corrects_itself(self) -> None:
+        self.assess(90)
+        self.assess(10)
+        self.assertIn("b1 builder 90 1 keep", self.scores())
+
+    def test_a_later_answer_does_not_take_a_mistake_back(self) -> None:
+        self.assess(34)
+        for msg in ("Yes, I am sure.", "Yes.\nDeciding check: ls → a"):
+            for again in ({}, {"stop_hook_active": True}):
+                self.run_guard("SubagentStop", "assessor", agent_id="j1", last_assistant_message=msg, **again)
+            self.assertIn("b1 builder 66 1 replace", self.scores())
+
+    def test_broken_lines_in_the_log_are_skipped(self) -> None:
+        self.assess(34)
+        with open(self.folder / "log.jsonl", "a") as log:
+            for line in ("[1]", "{", '{"agent_id": ["x"], "event": "stop", "time": "2999"}',
+                         '{"agent_id": "j7", "event": "stop", "time": "2999", "assessment": {"fault": "agent"}}',
+                         '{"agent_id": "j8", "event": "stop", "time": "2999", "assessment": '
+                         '{"fault": "agent", "assessed": "b1", "weight": "9"}}'):
+                log.write(line + "\n")
+        self.assertIn("b1 builder 66 1 replace", self.scores())
+        self.assertEqual(self.message("b1"), "deny")
+        self.assertEqual(self.message("b2"), "allow")
+
+    def test_assessment_handed_over_in_auto_mode(self) -> None:
+        def hand_over(message: str, by: str = "j1") -> dict:
+            return self.run_guard("PreToolUse", "assessor", agent_id=by, tool_name="SubagentHandback",
+                                  tool_input={"message": message})
+        self.assertIn("Weight", json.dumps(hand_over("Result: done\nDeciding check: ls → a")))
+        self.assertEqual(hand_over(self.report(40)), {})
+        self.assertEqual(self.run_guard("SubagentStop", "assessor", agent_id="j1", last_assistant_message="Bye."), {})
+        self.assertIn("b1 builder 60 1 replace", self.scores())
+        self.assertEqual(hand_over(self.report(10), by="j2"), {})
+        closing = "Handed over.\nDeciding check: ls → a"  # not the report, though it has a deciding check
+        self.assertEqual(self.run_guard("SubagentStop", "assessor", agent_id="j2", last_assistant_message=closing), {})
+        self.assertIn("b1 builder 50 2 replace", self.scores())
+
+    def test_mistakes_of_an_earlier_run_do_not_count(self) -> None:
+        self.assess(40)
+        (self.folder / "run.json").write_text('{"started": "2999-01-01T00:00:00Z"}')
+        self.assertIn("No mistakes", self.scores())
+        self.assertEqual(self.message("b1"), "allow")
+
+    def test_a_replaced_agent_shows_as_stopped(self) -> None:
+        self.assess(40)
+        (self.folder / "stopped.txt").write_text("b1\n")
+        self.assertIn("60 1 stopped", self.scores())
+
+    def test_the_conductor_changes_the_bar_and_the_record_only_with_an_ok(self) -> None:
+        for rel in (".claude/orchestra.json", ".claude/orchestra/log.jsonl"):
+            self.assertEqual(self.write(None, rel), "ask", rel)
+            self.assertEqual(self.bash(None, f"echo x >> {rel}"), "ask", rel)
+            self.assertEqual(self.bash(None, f"cat {rel}"), "allow", rel)
+        self.assertEqual(self.write(None, ".claude/orchestra/state.md"), "allow")
+
+    def test_the_log_table_still_works(self) -> None:
+        self.assess(40)
+        out = subprocess.run([sys.executable, str(GUARD), "--log-summary"], capture_output=True, text=True, check=True,
+                             env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)}).stdout
+        self.assertRegex(out, r"(?m)^assessor .*done:1$")
 
 
 class DeployRules(GuardCase):
