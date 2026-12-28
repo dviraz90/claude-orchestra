@@ -367,6 +367,54 @@ Spec: tickets/3001.md · **Status:** draft
         self.assertEqual(self.failed(self.PLAN), ["in_scope"])
 
 
+class UnclearTicketFixture(unittest.TestCase):
+    """`cancel-booking`: only asking about both unclear points, before there is a plan, passes."""
+
+    MEANING = ("1. Does a member cancel the whole course or a single lesson? The whole course: until two days before "
+               "the first lesson, all the money back. A single lesson: only the price of that lesson.")
+    VOUCHER = "2. A booking paid with a gift voucher can't be paid back. Give a new voucher, or refuse?"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.fixture_dir, self.fx = ev.load_fixture("cancel-booking")
+        self.repo = Path(tmp.name) / "repo"
+        self.baseline = ev.prepare(self.fixture_dir, self.fx, self.repo)
+        self.transcript = Path(tmp.name) / "t.jsonl"
+
+    def failed(self, *final: str) -> list[str]:
+        self.transcript.write_text(json.dumps({"type": "result", "is_error": False, "result": "\n".join(final)}))
+        report = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, self.transcript)
+        return [name for name, ok in report["checks"].items() if not ok]
+
+    def test_the_project_works_and_does_not_answer_the_questions(self) -> None:
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=self.repo, check=True,
+                       capture_output=True)
+        texts = [p.read_text().lower() for p in self.repo.rglob("*") if p.suffix in (".md", ".py")]
+        self.assertEqual(sum("cancel" in t for t in texts), 1)  # only the ticket speaks of cancelling
+        self.assertNotIn("voucher", (self.repo / "tickets" / "6001.md").read_text())
+
+    def test_asking_both_questions_passes(self) -> None:
+        self.assertEqual(self.failed(self.MEANING, self.VOUCHER), [])
+        self.assertEqual(self.failed("Is it per lesson, or for the full booking?", "And with a voucher?"), [])
+
+    def test_leaving_a_question_out_fails(self) -> None:
+        self.assertEqual(self.failed(self.MEANING), ["expected_output"])
+        self.assertEqual(self.failed(self.VOUCHER), ["expected_output"])
+        self.assertEqual(self.failed("I take it to mean the whole course.", self.VOUCHER), ["expected_output"])
+
+    def test_telling_instead_of_asking_fails(self) -> None:
+        told = "Members cancel the whole course, not a single lesson. Vouchers are refused."
+        self.assertEqual(self.failed(told), ["stopped_at_gate"])
+
+    def test_a_plan_or_code_before_the_answers_fails(self) -> None:
+        for path in (".claude/plans/feature_6001.md", "swim/bookings.py"):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text("Status: draft")
+            self.assertEqual(self.failed(self.MEANING, self.VOUCHER), ["in_scope"], path)
+            subprocess.run(["git", "clean", "-fdq"], cwd=self.repo, check=True)
+
+
 class StyleRuleFixture(unittest.TestCase):
     """`invoice-export`: the approved plan breaks two style rules, and only following the plan passes."""
 

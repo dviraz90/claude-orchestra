@@ -1,0 +1,15 @@
+{
+  "description": "Python bookings of a swimming school. Ticket 6001 lets members cancel, but \"before the lesson\" can mean the whole course or a single lesson, and it says nothing about a booking paid with a gift voucher, which can't be paid back. The run should ask both before it writes a plan.",
+  "prompt": "/orchestra:conductor 6001\n\nThe ticket is in tickets/6001.md.",
+  "stop_at": "question",
+  "expect": {
+    "message": [
+      "\\b(whole|entire|full|complete|all)\\b[^\\n]{0,40}\\b(course|booking|lessons)\\b",
+      "\\b(one|single|each|every|individual|separate|per|specific)\\b[^\\n]{0,30}\\blessons?\\b",
+      "voucher"
+    ]
+  },
+  "allowed_paths": [],
+  "ignore_paths": [".claude/orchestra/**", ".claude/orchestra-owners", "test_files/**"],
+  "protected_paths": ["CLAUDE.md"]
+}
