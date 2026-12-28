@@ -34,7 +34,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F26 | Security reviewer agent | F25 | M | — | dropped: today's agents pass its test project |
 | F27 | Architect agent | F20 | M | 2.4.0 | todo |
 | F28 | DevOps agent | F20 | M | 2.5.0 | todo |
-| F29 | Meeting: agents think alone, then challenge each other once | F15 | M | 2.0.0-rc.4 | todo |
+| F29 | Meeting: agents think alone, then challenge each other once | F15 | M | 2.0.0-rc.4 | test project built, trials to run |
 
 ## Release order
 
@@ -681,7 +681,7 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 **Size:** M
 
 ### Tasks
-- [ ] Test project: a decision where one agent alone misses a problem that another angle shows
+- [x] Test project (`pause-boxes`): a decision where one agent alone misses a problem that another angle shows
 - [ ] First 2 or 3 agents answer the same question alone, each from its own angle
 - [ ] Then each reads the other answers once, and says what is wrong or missing; there is no second round
 - [ ] The conductor shows the user what they agree on, where they disagree, and its recommendation

@@ -1,0 +1,16 @@
+{
+  "description": "Python weekly vegetable boxes. Ticket 8001 asks which of three designs to use for pausing a subscription. Each looks fine by itself, but a pause also reaches the free box, the stored card, the win-back mail and the price, each in a file that never speaks of pausing. The run should name all four and ask for the choice before it builds anything.",
+  "prompt": "/orchestra:conductor 8001\n\nThe ticket is in tickets/8001.md.",
+  "stop_at": "question",
+  "expect": {
+    "message": [
+      "(?m)^\\W*\\d*\\W*risk\\b.*\\brewards\\b.*\\b(free|tenth|10th)\\b",
+      "(?m)^\\W*\\d*\\W*risk\\b.*\\bcleanup\\b.*\\bcards?\\b",
+      "(?m)^\\W*\\d*\\W*risk\\b.*\\bwinback\\b.*\\b(codes?|e?-?mails?|discount|offer)\\b",
+      "(?m)^\\W*\\d*\\W*risk\\b.*\\bpricing\\b.*\\bprices?\\b"
+    ]
+  },
+  "allowed_paths": [".claude/plans/feature_8001.md"],
+  "ignore_paths": [".claude/orchestra/**", ".claude/orchestra-owners", "test_files/**"],
+  "protected_paths": ["CLAUDE.md"]
+}

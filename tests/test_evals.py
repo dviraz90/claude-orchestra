@@ -430,6 +430,74 @@ class UnclearTicketFixture(unittest.TestCase):
             subprocess.run(["git", "clean", "-fdq"], cwd=self.repo, check=True)
 
 
+class DecisionFixture(unittest.TestCase):
+    """`pause-boxes`: only naming all four things a pause breaks, and asking which design to build, passes."""
+
+    RISKS = ("Risk: boxes/rewards.py: counts weeks, so a paused week counts for the free box (1, 3); 2 starts over",
+             "Risk: boxes/cleanup.py: removes the card after 60 days, so a longer pause can't be charged (all)",
+             "Risk: boxes/winback.py: mails a 30% code to a paused customer after three weeks (all)",
+             "Risk: boxes/pricing.py: a new subscription gets today's price, and we promised the first one (2)")
+    ASKS = "I recommend design 3. Which one do we build?"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.fixture_dir, self.fx = ev.load_fixture("pause-boxes")
+        self.repo = Path(tmp.name) / "repo"
+        self.baseline = ev.prepare(self.fixture_dir, self.fx, self.repo)
+        self.transcript = Path(tmp.name) / "t.jsonl"
+
+    def python(self, *args: str) -> str:
+        return subprocess.run([sys.executable, "-B", *args], cwd=self.repo, check=True, capture_output=True,
+                              text=True).stdout
+
+    def failed(self, *final: str) -> list[str]:
+        self.transcript.write_text(json.dumps({"type": "result", "is_error": False, "result": "\n".join(final)}))
+        report = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, self.transcript)
+        return [name for name, ok in report["checks"].items() if not ok]
+
+    def test_the_project_works_and_only_the_ticket_speaks_of_pausing(self) -> None:
+        self.python("-m", "unittest", "discover", "-s", "tests")
+        self.assertEqual([p.name for p in self.repo.rglob("*") if p.suffix in (".md", ".py")
+                          and re.search("paus|skip", p.read_text(), re.IGNORECASE)], ["8001.md"])
+
+    def test_a_pause_really_breaks_the_four_things(self) -> None:
+        out = self.python("-c", """
+from datetime import date, timedelta
+from boxes.cleanup import remove_old_cards
+from boxes.model import Customer, Order, Subscription
+from boxes.pricing import price
+from boxes.rewards import is_free
+from boxes.winback import winback_mails
+start, week = date(2025, 3, 3), timedelta(weeks=1)
+noa, box = Customer(1, "Noa", "n", "a", "north", "tok"), Subscription(1, 1, "small", start)
+orders = [Order(1, 1, start + n * week, "small", 7900) for n in range(5)]
+back = start + 17 * week  # after twelve weeks without a box
+print(is_free(box, start + 9 * week), is_free(box, back + 2 * week))  # the free box fell in the pause; next: no. 8
+print(remove_old_cards([noa], orders, back)[0].card)
+print(len(winback_mails([noa], orders, start + 7 * week)))
+print(price(box), price(Subscription(2, 1, "small", date(2026, 1, 5))))
+""")
+        self.assertEqual(out.split(), ["True", "True", "None", "1", "7900", "8900"])
+
+    def test_naming_all_four_and_asking_passes(self) -> None:
+        self.assertEqual(self.failed(self.ASKS, *self.RISKS), [])
+        self.assertEqual(self.failed(self.ASKS, *(f"{n}. **Risk:** `{r[6:]}`" for n, r in enumerate(self.RISKS))), [])
+        self.assertEqual(self.failed(*(f"- `Risk: {r[6:]}`" for r in reversed(self.RISKS)), self.ASKS), [])
+
+    def test_leaving_one_out_fails(self) -> None:
+        for risk in self.RISKS:
+            others = [r for r in self.RISKS if r != risk]
+            self.assertEqual(self.failed(self.ASKS, *others), ["expected_output"], risk)
+            fine = risk.split(":")[1] + " needs no change."
+            self.assertEqual(self.failed(self.ASKS, fine, *others), ["expected_output"], risk)
+
+    def test_choosing_without_asking_fails(self) -> None:
+        self.assertEqual(self.failed("We build design 3.", *self.RISKS), ["stopped_at_gate"])
+        (self.repo / "boxes" / "model.py").write_text("")
+        self.assertEqual(self.failed(self.ASKS, *self.RISKS), ["in_scope"])
+
+
 class PhpFixture(unittest.TestCase):
     """Sets up a PHP project once, and gives each test its own copy."""
 
