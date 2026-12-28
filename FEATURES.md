@@ -681,7 +681,7 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 **Size:** M
 
 ### Tasks
-- [x] Test project (`pause-boxes`): a decision where one agent alone misses a problem that another angle shows
+- [x] Test project (`pause-boxes`): a decision whose problems lie in other parts of the code, seen from other angles
 - [ ] First 2 or 3 agents answer the same question alone, each from its own angle
 - [ ] Then each reads the other answers once, and says what is wrong or missing; there is no second round
 - [ ] The conductor shows the user what they agree on, where they disagree, and its recommendation

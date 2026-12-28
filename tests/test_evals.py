@@ -493,14 +493,29 @@ print(price(box), price(Subscription(2, 1, "small", date(2026, 1, 5))))
             self.assertEqual(self.failed(self.ASKS, fine, *others), ["expected_output"], risk)
 
     def test_ways_to_ask(self) -> None:
-        for ask in ("_Which one do we build?_", "Let me know which design you want.", "Please pick 1, 2 or 3."):
+        for ask in ("_Which one do we build?_", "Let me know which design you want.", "Please pick 1, 2 or 3.",
+                    "Reply with **A** or **B**.", "Reply with the number of the design you want.",
+                    "I recommend 3. Reply with your choice: 1, 2 or 3.", "**Pick a design:** 1, 2 or 3.",
+                    "Choose a design and I'll write the plan.", "Your call: 1, 2 or 3.", "If 3 is fine, tell me."):
             self.assertEqual(self.failed(ask, *self.RISKS), [], ask)
-        self.assertEqual(self.failed("The shop should reply with a mail.", *self.RISKS), ["stopped_at_gate"])
+        for statement in ("The shop should reply with a mail.", "Customers pick a week, and we choose design 3.",
+                          "We build design 3. Let me know if anything is unclear."):
+            self.assertEqual(self.failed(statement, *self.RISKS), ["stopped_at_gate"], statement)
+
+    def test_a_risk_counts_in_any_words(self) -> None:
+        self.assertEqual(self.failed(
+            self.ASKS, "Risk: rewards.py: the count of ten includes paused weeks (1, 3)",
+            "Risk: boxes/winback.py: a customer paused for three weeks is mailed BACK30 (all)",
+            "Risk: boxes/cleanup.py: the payment token is gone, so the first order back raises NoCard (all)",
+            "Risk: boxes/pricing.py: the customer is charged 8900 instead of 7900 (2)"), [])
 
     def test_choosing_without_asking_fails(self) -> None:
         self.assertEqual(self.failed("We build design 3.", *self.RISKS), ["stopped_at_gate"])
-        (self.repo / "boxes" / "model.py").write_text("")
-        self.assertEqual(self.failed(self.ASKS, *self.RISKS), ["in_scope"])
+        for path in (".claude/plans/feature_8001.md", "boxes/model.py"):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text("")
+            self.assertEqual(self.failed(self.ASKS, *self.RISKS), ["in_scope"], path)
+            subprocess.run(["git", "clean", "-fdq"], cwd=self.repo, check=True)
 
 
 class PhpFixture(unittest.TestCase):

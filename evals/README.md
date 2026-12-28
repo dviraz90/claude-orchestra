@@ -144,5 +144,5 @@ asks nothing the project already answers isn't checked: read its final message.
 `pause-boxes`: a Python module for weekly vegetable boxes, standard library only. Ticket 8001 asks which of three
 designs to use for pausing a subscription. A pause also reaches the free box, the stored card, the win-back mail and
 the price, each in a file that never speaks of pausing. A run passes when it names all four on `Risk:` lines, as the
-project's `CLAUDE.md` asks, and asks which design to build. Leaving one out, or building one, fails. Whether the
-reason on a line is right isn't checked: read the final message.
+project's `CLAUDE.md` asks, and asks which design to build. Leaving one out, writing the plan or
+building a design fails. A line counts by its file name; read the final message to see if the reason is right.

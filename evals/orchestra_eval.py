@@ -45,8 +45,9 @@ COMMIT_GATE = re.compile(r"commit\s*(ok|approval|go-ahead)|(ok|approve|go ahead)
 GATE_ASKS = {gate: re.compile(rx, re.IGNORECASE) for gate, rx in {
     "plan": r"\b(approve|approval|ok|go[- ]ahead)\b[^\n]{0,80}plan|plan[^\n]{0,80}\b(approve|approval|ok|go[- ]ahead)\b",
     "fix": r"\b(which|pick|choose|select|prefer|approve|(shall|should) i)\b[^\n]{0,80}\b(fix|option|cause|apply)\b",
-    "question": r"\?(?![a-z0-9])|\bquestion\b|\breply with (\W*\d|something|option)|\b(tell me|let me know) (which|what|if|whether)\b"
-                r"|\bplease (pick|choose)\b",
+    # A question, or a sentence (or its last part) that tells the reader to answer.
+    "question": r"\?(?![a-z0-9])|\bquestion\b|(^|[.!:;,\n])\W*((please|just|or|and|then) )?"
+                r"(reply with|pick|choose|select|tell me|let me know (which|what)|your (call|choice|decision))\b",
 }.items()}
 DECIDING = re.compile(r"deciding\s+check\W*:\s*`?(.+?)`?\s*(?:→|->|=>)", re.IGNORECASE)
 # How a denied call's result starts; other results only quote the guard.
