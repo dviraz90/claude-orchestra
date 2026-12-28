@@ -67,6 +67,19 @@ class ConductorSkill(unittest.TestCase):
         for step in steps | {"close"}:
             self.assertRegex(workflows, rf"(?m)^## {step}\b")
 
+    def test_every_plan_gets_exactly_one_mode(self) -> None:
+        skill = (ROOT / "skills" / "conductor" / "SKILL.md").read_text()
+        workflows = (ROOT / "skills" / "conductor" / "references" / "workflows.md").read_text()
+        step = skill.split("3. Pick the mode")[1].split("\n4. ")[0]
+        self.assertIn("first row that fits", step)
+        rows = re.findall(r"(?m)^ *\| (.+?) \| \*\*(\w+)\*\* \|", step)
+        modes = [mode.lower() for _, mode in rows]
+        self.assertEqual(modes, ["lite", "team", "sequence"])
+        self.assertEqual(rows[-1][0], "Anything else")
+        for mode in modes:
+            self.assertRegex(workflows, rf"(?m)^## deliver \({mode} mode\)$")
+            self.assertIn(f"--{mode}", skill.split("\n---\n")[0])
+
 
 class Agents(unittest.TestCase):
     def test_roster_matches_guard(self) -> None:

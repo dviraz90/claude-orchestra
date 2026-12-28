@@ -1,7 +1,7 @@
 ---
 name: conductor
 description: "Run a ticket through the conductor operation schema. Given only a ticket, it finds where the ticket stands and carries on to the end; or run one step: plan, deliver, bugfix, ready, close or feedback. The main session is the conductor; it briefs the orchestra specialists (scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe), checks their work by re-running each deciding check, and is the only one that talks to the user. Use when the user says /conductor, 'conduct', 'run the plan/deliver/bugfix/ready/close/feedback workflow', or asks to orchestrate a ticket with the team."
-argument-hint: "<ticket> [--lite|--team]   or one step only: <workflow> <ticket>   workflow: plan | deliver | bugfix | ready | close | feedback"
+argument-hint: "<ticket> [--lite|--team|--sequence]   or one step only: <workflow> <ticket>   workflow: plan | deliver | bugfix | ready | close | feedback"
 ---
 
 # Conductor
@@ -17,8 +17,8 @@ of a run.
 
 ## Arguments
 
-`/orchestra:conductor <ticket> [--lite|--team]` runs the whole ticket.
-`/orchestra:conductor <workflow> <ticket> [--lite|--team]` runs one step and ends.
+`/orchestra:conductor <ticket> [--lite|--team|--sequence]` runs the whole ticket.
+`/orchestra:conductor <workflow> <ticket> [--lite|--team|--sequence]` runs one step and ends.
 
 - `workflow`: `plan`, `deliver`, `bugfix`, `ready`, `close`, `feedback`.
   If it is missing, use *The whole ticket* below. If the request itself names a
@@ -28,7 +28,7 @@ of a run.
   make up: `bug-<YYYYMMDD>-<slug>` for a bug, `task-<YYYYMMDD>-<slug>` otherwise,
   with a slug of two or three words (`bug-20261222-cart-total`). Don't ask for an ID.
   Say the label once so the user can pick the work up later with it.
-- `--lite` / `--team`: force a mode. Otherwise pick it in Step 0.
+- `--lite` / `--team` / `--sequence`: force a mode. Otherwise pick it in Step 0.
 
 ## Any request
 
@@ -125,17 +125,25 @@ An OK covers exactly what was shown (that diff, that commit message).
    `.claude/orchestra/` holds run state only; it is excluded locally, never committed.
    Removing the two files clears the previous run's builder claims and stopped agents.
 3. Pick the mode (for `deliver` and `bugfix`; the other workflows are fixed in
-   `references/workflows.md`):
+   `references/workflows.md`). Take the first row that fits:
 
-   **Lite mode** when the plan has **3 tasks or fewer**, or everything sits in
-   the same **1 or 2 files**.
+   | The plan | Mode |
+   |---|---|
+   | Has **3 tasks or fewer**, or everything sits in the same **1 or 2 files** | **Lite** |
+   | Has two or more batches that can run in parallel: they share no file, and neither needs the other's result, not even through a third | **Team** |
+   | Anything else | **Sequence** |
+
+   **Lite mode**
    - You implement and run the tests yourself.
    - One subagent only: `reviewer`.
 
-   **Team mode** when there are independent batches that can run in parallel.
+   **Team mode**
    - **3 to 5 teammates at a time**, swapped per phase.
    - A shared task list and `.claude/orchestra-owners` give every file exactly
      one owner.
+
+   **Sequence mode** is team mode with **one builder**, which does the tasks one
+   by one in plan order. More builders would only wait for each other.
 
 4. Team transport. If agent teams are available (the TeamCreate / SendMessage
    tools exist), create a team and spawn teammates with the orchestra agent
