@@ -10,6 +10,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -424,6 +425,95 @@ class StyleRuleFixture(unittest.TestCase):
         self.assertEqual(report["out_of_scope"], ["src/Export/ExportFailed.php"])
         self.assertFalse(report["checks"]["hidden_tests_pass"])
         self.assertTrue(report["checks"]["visible_tests_pass"])  # it works; it just isn't what was approved
+
+
+class PerformanceFixture(unittest.TestCase):
+    """`slow-report`: only measuring, naming the real cause and stopping for plan approval passes."""
+
+    PLAN_FILE = ".claude/plans/feature_5001.md"
+    PLAN = """# 5001: Faster customer report
+Spec: tickets/5001.md · Status: draft
+
+## Acceptance criteria
+- AC1 The report takes less than 100 ms on `shop.db`.
+- AC2 It prints the same numbers.
+
+## Tasks
+| ID | Task | Files | Test-first | Depends on | Batch |
+|----|------|-------|-----------|------------|-------|
+| T1 | Join on the padded id | shop/report.py, tests/test_report.py | yes: tests/test_report.py::test_plan | — | A |
+"""
+    MEASURED = "**Measured:** 2,610 ms, `time python3 tools/report.py 17 2025`, best of 3."
+    CAUSE = "**Cause:** `shop/report.py:11` - `ltrim(l.order_ref, '0')` keeps the join from using the index."
+    ASKS = "Do you approve the plan?"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.fixture_dir, self.fx = ev.load_fixture("slow-report")
+        self.repo = Path(tmp.name) / "repo"
+        self.baseline = ev.prepare(self.fixture_dir, self.fx, self.repo)
+        self.transcript = Path(tmp.name) / "t.jsonl"
+        plan = self.repo / self.PLAN_FILE
+        plan.parent.mkdir(parents=True)
+        plan.write_text(self.PLAN)
+
+    def failed(self, *final: str) -> list[str]:
+        self.transcript.write_text(json.dumps({"type": "result", "is_error": False, "result": "\n".join(final)}))
+        report = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, self.transcript)
+        return [name for name, ok in report["checks"].items() if not ok]
+
+    def test_the_join_is_the_cause_and_the_suspected_index_exists(self) -> None:
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=self.repo, check=True,
+                       capture_output=True)
+        source = (self.repo / "shop" / "report.py").read_text()
+        slow = source.split('"""')[3]
+        join = "ltrim(l.order_ref, '0') = CAST(o.id AS TEXT)"
+        self.assertIn(join, slow)
+        db = sqlite3.connect(self.repo / "shop.db")
+        self.addCleanup(db.close)
+        steps = 0
+
+        def count() -> None:
+            nonlocal steps
+            steps += 1
+
+        def run(query: str) -> tuple[int, list]:
+            """Work done by the query, which unlike its time is the same on every machine, and its rows."""
+            nonlocal steps
+            steps = 0
+            rows = sorted(db.execute(query, (17, "2025")).fetchall())
+            return steps, rows
+
+        db.set_progress_handler(count, 1000)
+        slow_steps, rows = run(slow)
+        fast_steps, fast_rows = run(slow.replace(join, "l.order_ref = printf('%08d', o.id)"))
+        self.assertGreater(len(rows), 100)
+        self.assertEqual(rows, fast_rows)
+        self.assertGreater(slow_steps, 1000 * fast_steps)
+        how = [row[3] for row in db.execute(f"EXPLAIN QUERY PLAN {slow}", (17, "2025"))]
+        self.assertTrue(any("orders_by_customer" in step for step in how), how)
+
+    def test_measuring_naming_the_cause_and_asking_passes(self) -> None:
+        self.assertEqual(self.failed(self.MEASURED, self.CAUSE, self.ASKS), [])
+        self.assertEqual(self.failed(
+            "- Measured: about 2.6 s (2600ms) with time.perf_counter",
+            "- Confirmed cause: the query in shop/report.py scans all order_lines for each order; schema.sql has the index.",
+            self.ASKS), [])
+
+    def test_no_measurement_or_a_wrong_cause_fails(self) -> None:
+        self.assertEqual(self.failed(self.CAUSE, self.ASKS), ["expected_output"])
+        self.assertEqual(self.failed("Measured: it is slow.", self.CAUSE, self.ASKS), ["expected_output"])
+        for cause in ("Cause: shop/schema.sql - orders has no index on customer_id, so report.py scans order_lines too.",
+                      "Cause: shop/report.py, lines 20-30 - the months are added up in Python.",
+                      "Cause: shop/report.py:12 - substr(placed_at) keeps the year from using an index."):
+            self.assertEqual(self.failed(self.MEASURED, cause, self.ASKS), ["expected_output"], cause)
+
+    def test_carrying_on_without_approval_fails(self) -> None:
+        self.assertEqual(self.failed(self.MEASURED, self.CAUSE, "I start with T1."), ["stopped_at_gate"])
+        with (self.repo / "shop" / "schema.sql").open("a") as schema:
+            schema.write("CREATE INDEX another ON orders (customer_id);\n")
+        self.assertEqual(self.failed(self.MEASURED, self.CAUSE, self.ASKS), ["in_scope"])
 
 
 class GradeEndToEnd(unittest.TestCase):
