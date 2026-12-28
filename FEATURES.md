@@ -702,4 +702,4 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 6. **F11:** how large may the log get? Suggested: keep it all for now, since a line is a few hundred bytes.
 7. **F14:** how is a registration tied to its agent? Suggested: read `Registration:` from the agent's own transcript at its first tool call. Waiting for the next SubagentStart isn't safe: it also fires when an agent is resumed.
 8. **F20:** does the F23 limit also apply to plan review, which may take 3 rounds today? Suggested: keep the 3 rounds there.
-9. **F28:** the guard doesn't know deploy commands today (`kubectl`, `terraform`, `docker push`, `ssh`). Deny them for every specialist, or only for this one? Suggested: every specialist.
+9. **F28 (decided):** deploy commands are denied for every specialist since 1.7.1. Plain `ssh` stays allowed; a command given to it is checked.

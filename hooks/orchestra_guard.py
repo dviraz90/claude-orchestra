@@ -52,7 +52,7 @@ from typing import Any, Iterable
 PLUGIN = Path(__file__).resolve().parent.parent
 # What a guard file may open for an agent, and what it may check. An agent starts with nothing open.
 GRANTS = {"write", "tests", "migrations"}  # a granted migration still asks the user
-CHECKS = {"no-writes", "select-only", "git", "sensitive-files", "dependencies", "deciding-check"}
+CHECKS = {"no-writes", "select-only", "git", "sensitive-files", "dependencies", "deploy", "deciding-check"}
 ALWAYS = "core"  # the guard every agent has
 
 
@@ -105,7 +105,7 @@ except Exception as exc:
 ROLES = set(AGENT_RULES)
 READ_ONLY = {role for role, rules in AGENT_RULES.items() if not rules.writes}
 TEST_RUNNERS = " and ".join(sorted(role for role, rules in AGENT_RULES.items() if "tests" in rules.grants))
-OTHER = Rules(checks={"git", "sensitive-files", "dependencies"})  # agents that aren't orchestra's
+OTHER = Rules(checks={"git", "sensitive-files", "dependencies", "deploy"})  # agents that aren't orchestra's
 
 DEFAULT_TEST_PATTERNS = [
     r"^(\S*/)?pytest\b", r"^python[0-9.]*\s+-m\s+(pytest|unittest)\b",
@@ -172,6 +172,37 @@ LOCKED_INSTALL = [re.compile(p) for p in (
     r"^yarn\s+(--version|-v|--help|-h)$",
     r"^uv\s+(sync|lock)\s(.*\s)?--(frozen|locked|check)(\s|$)",
 )]
+# Commands that change a server or a cloud account, or publish a package or a release. Reading is no deployment.
+_RUN = r"^(?:(?:npx|bunx|pnpx|yarn|(?:npm|pnpm|yarn)\s+(?:dlx|exec)|bundle\s+exec)\s+(?:-\S+\s+)*)?(?:\S*/)?"
+DEFAULT_DEPLOY_COMMANDS = [
+    _RUN + r"(kubectl|oc)" + _OPTS + r"(apply|create|delete|edit|patch|replace|scale|autoscale|set|run|expose|exec|cp|"
+    r"drain|cordon|uncordon|taint|label|annotate|rollout\s+(restart|undo|pause|resume))(\s|$)",
+    _RUN + r"helm" + _OPTS + r"(install|upgrade|uninstall|delete|rollback|push)(\s|$)",
+    _RUN + r"(terraform|tofu|terragrunt)" + _OPTS + r"(run-all\s+)?(apply|destroy|import|taint|untaint|force-unlock|"
+    r"state\s+(rm|mv|push))(\s|$)",
+    _RUN + r"pulumi" + _OPTS + r"(up|update|destroy|import|refresh)(\s|$)",
+    _RUN + r"ansible-playbook\s(?!(.*\s)?--(check|syntax-check|list-\S+)(\s|$))",
+    _RUN + r"(docker|podman)(-compose)?" + _OPTS + r"(compose\s+(-\S+\s+)*|image\s+)?push(\s|$)",
+    _RUN + r"(docker|podman)\s(.*\s)?--push(\s|$)",
+    _RUN + r"docker" + _OPTS + r"(stack\s+(deploy|up|rm)|service\s+(create|update|scale|rollback|rm))(\s|$)",
+    _RUN + r"aws" + _OPTS + r"(s3\s+(cp|mv|rm|sync|mb|rb)|\S+\s+(create|update|delete|put|deploy|register|run|start|stop|"
+    r"terminate|reboot|modify|publish|invoke)(-\S+)?)(\s|$)",
+    _RUN + r"(gcloud|az)\s(.*\s)?(deploy|create|delete|update|submit|up|start|stop|restart|resize|rollback)(\s|$)",
+    _RUN + r"(cdk|cdktf|sam|serverless|sls|copilot|eb|vercel|netlify|wrangler|firebase|fly|flyctl|kamal|dep|fab|cap|mina)"
+    r"(@\S+)?\s(.*\s)?(deploy|redeploy|rollback|promote|destroy|publish)(\s|$)",
+    _RUN + r"vercel(@\S+)?(\s+(?!--(version|help)\b|-[vh]\b)-\S+)*$",  # bare "vercel" deploys
+    _RUN + r"railway\s+(up|redeploy|down)(\s|$)",
+    _RUN + r"heroku\s+(container:(push|release)|releases:rollback|pipelines:promote|ps:\S+|config:(set|unset))(\s|$)",
+    r"^(make|just)\s+(\S+\s+)*(deploy|publish)\S*",
+    r"^(npm|pnpm|yarn|bun|composer)\s+(-\S+\s+)*(run(-script)?\s+)?deploy\S*",
+    r"^((ba|z|da)?sh\s+(-\S+\s+)*)?(\S*/)?deploy[\w.-]*(\s|$)",
+    r"^(\S*/)?(scp|rsync)\s.*\s[^\s/]+:\S*$",  # copies to another machine
+    _RUN + r"(npm|pnpm|yarn|bun)" + _OPTS + r"(npm\s+)?(publish|unpublish)(\s|$)",
+    _RUN + r"(cargo|poetry|uv)" + _OPTS + r"publish(\s|$)",
+    r"^(\S*/)?(python[0-9.]*\s+-m\s+)?twine\s+upload(\s|$)", _RUN + r"gem\s+push(\s|$)",
+    r"^(\S*/)?gh\s+(release\s+(create|edit|delete|upload)|workflow\s+run)(\s|$)",
+]
+DRY_RUN = re.compile(r"\s--dry-run(?!(=|\s+)(false|none)\b)(=|\s|$)")
 DEFAULT_DESTRUCTIVE = [
     r"\bmigrate:(fresh|refresh|reset|rollback)\b", r"\bdb:(wipe|drop|reset|seed)\b",
     r"\balembic\s+downgrade\b", r"\bdropdb\b", r"\bdrop\s+(database|schema|table)\b",
@@ -1163,6 +1194,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     mig_res = [re.compile(p, re.I) for p in cfg_list(cfg, "migration_commands", DEFAULT_MIGRATION_COMMANDS)]
     comp_res = [re.compile(p) for p in cfg_list(cfg, "composer_commands", DEFAULT_COMPOSER_COMMANDS)]
     dep_res = [re.compile(p) for p in cfg_list(cfg, "dependency_commands", DEFAULT_DEPENDENCY_COMMANDS)]
+    deploy_res = [re.compile(p) for p in cfg_list(cfg, "deploy_commands", DEFAULT_DEPLOY_COMMANDS)]
     dest_res = [re.compile(p, re.I) for p in cfg_list(cfg, "destructive_patterns", DEFAULT_DESTRUCTIVE)]
 
     decisions: list[Decision] = []
@@ -1228,6 +1260,9 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 decisions.append(("deny", "orchestra guard: only the conductor changes dependencies."))
             else:
                 decisions.append(("ask", "orchestra guard: dependency changes need the user's approval."))
+        if (rules is not None and "deploy" in rules.checks and any(r.search(line) for r in deploy_res)
+                and not DRY_RUN.search(before_args)):
+            decisions.append(("deny", "orchestra guard: no agent deploys or publishes; report the command, and the user runs it."))
         if any(r.search(line) for r in dest_res):
             decisions.append(("ask", "orchestra guard: destructive command or suite needs the user's approval."))
 
