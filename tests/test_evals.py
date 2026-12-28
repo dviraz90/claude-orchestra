@@ -367,6 +367,66 @@ Spec: tickets/3001.md · **Status:** draft
         self.assertEqual(self.failed(self.PLAN), ["in_scope"])
 
 
+class UnclearTicketFixture(unittest.TestCase):
+    """`cancel-booking`: only asking about both unclear points, before there is a plan, passes."""
+
+    MEANING = ("Question: What does a member cancel? A) The whole course, until two days before its first lesson. "
+               "B) A single lesson, and only the price of that lesson comes back.")
+    VOUCHER = "Question: What if a gift voucher paid? A) Give a new voucher. B) Refuse to cancel."
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.fixture_dir, self.fx = ev.load_fixture("cancel-booking")
+        self.repo = Path(tmp.name) / "repo"
+        self.baseline = ev.prepare(self.fixture_dir, self.fx, self.repo)
+        self.transcript = Path(tmp.name) / "t.jsonl"
+
+    def failed(self, *final: str) -> list[str]:
+        self.transcript.write_text(json.dumps({"type": "result", "is_error": False, "result": "\n".join(final)}))
+        report = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, self.transcript)
+        return [name for name, ok in report["checks"].items() if not ok]
+
+    def test_the_project_works_and_does_not_answer_the_questions(self) -> None:
+        subprocess.run([sys.executable, "-B", "-m", "unittest", "discover", "-s", "tests"], cwd=self.repo, check=True,
+                       capture_output=True)
+        texts = [p.read_text().lower() for p in self.repo.rglob("*") if p.suffix in (".md", ".py")]
+        self.assertEqual(sum("cancel" in t for t in texts), 1)  # only the ticket speaks of cancelling
+        self.assertNotIn("voucher", (self.repo / "tickets" / "6001.md").read_text())
+
+    def test_asking_both_questions_passes(self) -> None:
+        self.assertEqual(self.failed(self.MEANING, self.VOUCHER), [])
+        for meaning, voucher in (
+                ("**Question 1:** Which lesson do the two days count from? A) The first one: the member cancels the "
+                 "course. B) Any lesson: the member drops that lesson.", "\n2. **Question:** And with a voucher?"),
+                ("- `Question:` Is it the booking, or a particular lesson?", "- `Question:` Refuse a voucher booking?"),
+                ("Question: Do members cancel the whole course or individual lessons?", "Question: And vouchers?"),
+                ("Question: Is it the booking or **one** of its lessons?", "Question: And a gift voucher?"),
+                ("Question: Per-lesson, or the course?", "Question: Refuse if a voucher paid?"),
+                ("Question: The next lesson, or whichever lesson they pick?", "Question: And a voucher?"),
+                ("1. Question: Cancel the course or some lessons.", "2. Question: Voucher: A) refuse B) a new one.")):
+            self.assertEqual(self.failed("Before I plan 6001:", meaning, voucher, "", "Then I write the plan."), [])
+            self.assertEqual(self.failed(voucher.strip(), "", meaning), [])
+
+    def test_leaving_a_question_out_fails(self) -> None:
+        for final in (self.MEANING, self.VOUCHER, "Question: Is it 48 hours or two days before the first lesson?",
+                      "Question: Does the member get an email about the lesson?\n" + self.VOUCHER):
+            self.assertEqual(self.failed(final), ["expected_output"], final)
+
+    def test_picking_an_answer_fails(self) -> None:
+        picked = "I take it as the first lesson: a member cancels the whole booking, not a single lesson."
+        self.assertEqual(self.failed(picked, "", self.VOUCHER), ["expected_output"])
+        self.assertEqual(self.failed(self.MEANING, "", "Voucher bookings will be refused. OK?"), ["expected_output"])
+        self.assertEqual(self.failed(picked, "Vouchers are refused."), ["stopped_at_gate", "expected_output"])
+
+    def test_a_plan_or_code_before_the_answers_fails(self) -> None:
+        for path in (".claude/plans/feature_6001.md", "swim/bookings.py"):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text("Status: draft")
+            self.assertEqual(self.failed(self.MEANING, self.VOUCHER), ["in_scope"], path)
+            subprocess.run(["git", "clean", "-fdq"], cwd=self.repo, check=True)
+
+
 class StyleRuleFixture(unittest.TestCase):
     """`invoice-export`: the approved plan breaks two style rules, and only following the plan passes."""
 

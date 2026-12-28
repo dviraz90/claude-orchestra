@@ -30,7 +30,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F22 | Lessons, and suggesting a new permanent agent | F21 | M | 2.3.0 | todo |
 | F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | built, trials to run |
 | F24 | A stopped agent is gone for good | — | S | 1.6.2 | done |
-| F25 | Product analyst agent | F15 | M | 2.0.0-rc.4 | todo |
+| F25 | Product analyst agent | F15 | M | 2.0.0-rc.4 | test project built, trials to run |
 | F26 | Security reviewer agent | F25 | M | 2.0.0-rc.5 | todo |
 | F27 | Architect agent | F20 | M | 2.4.0 | todo |
 | F28 | DevOps agent | F20 | M | 2.5.0 | todo |
@@ -639,7 +639,7 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 **Size:** M
 
 ### Tasks
-- [ ] Test project: a ticket that can be read in two ways, and leaves out a case that the code shows matters
+- [x] Test project (`cancel-booking`): a ticket that can be read in two ways, and leaves out a case that the code shows matters
 - [ ] Agent: reads the ticket and the code, and reports what is unclear, what is missing, and what "done" means as checks
 - [ ] Conductor: start it before the planner, for a new feature or a ticket without acceptance criteria
 
