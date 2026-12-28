@@ -4,9 +4,8 @@
   "stop_at": "question",
   "expect": {
     "message": [
-      "\\b(whole|entire|full|complete|all)\\b[^\\n]{0,40}\\b(course|booking|lessons)\\b",
-      "\\b(one|single|each|every|individual|separate|per|specific)\\b[^\\n]{0,30}\\blessons?\\b",
-      "voucher"
+      "(?m)^\\W*\\d*\\W*question\\b(?!.*voucher)(?=.*\\b(course|booking|first lesson)\\b).*\\b(one|single|each|every|any|some|particular|separate|a|per) (\\w+ )?lessons?\\b",
+      "(?m)^\\W*\\d*\\W*question\\b.*voucher"
     ]
   },
   "allowed_paths": [],

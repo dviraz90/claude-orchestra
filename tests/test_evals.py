@@ -370,9 +370,9 @@ Spec: tickets/3001.md · **Status:** draft
 class UnclearTicketFixture(unittest.TestCase):
     """`cancel-booking`: only asking about both unclear points, before there is a plan, passes."""
 
-    MEANING = ("1. Does a member cancel the whole course or a single lesson? The whole course: until two days before "
-               "the first lesson, all the money back. A single lesson: only the price of that lesson.")
-    VOUCHER = "2. A booking paid with a gift voucher can't be paid back. Give a new voucher, or refuse?"
+    MEANING = ("Question: What does a member cancel? A) The whole course, until two days before its first lesson. "
+               "B) A single lesson, and only the price of that lesson comes back.")
+    VOUCHER = "Question: What if a gift voucher paid? A) Give a new voucher. B) Refuse to cancel."
 
     def setUp(self) -> None:
         tmp = tempfile.TemporaryDirectory()
@@ -396,16 +396,23 @@ class UnclearTicketFixture(unittest.TestCase):
 
     def test_asking_both_questions_passes(self) -> None:
         self.assertEqual(self.failed(self.MEANING, self.VOUCHER), [])
-        self.assertEqual(self.failed("Is it per lesson, or for the full booking?", "And with a voucher?"), [])
+        for meaning, voucher in (
+                ("**Question 1:** Which lesson do the two days count from? A) The first one: the member cancels the "
+                 "course. B) Any lesson: the member drops that lesson.", "\n2. **Question:** And with a voucher?"),
+                ("- `Question:` Is it the booking, or a particular lesson?", "- `Question:` Refuse a voucher booking?"),
+                ("1. Question: Cancel the course or some lessons.", "2. Question: Voucher: A) refuse B) a new one.")):
+            self.assertEqual(self.failed("Before I plan 6001:", meaning, voucher, "", "Then I write the plan."), [])
+            self.assertEqual(self.failed(voucher.strip(), "", meaning), [])
 
     def test_leaving_a_question_out_fails(self) -> None:
-        self.assertEqual(self.failed(self.MEANING), ["expected_output"])
-        self.assertEqual(self.failed(self.VOUCHER), ["expected_output"])
-        self.assertEqual(self.failed("I take it to mean the whole course.", self.VOUCHER), ["expected_output"])
+        for final in (self.MEANING, self.VOUCHER, "Question: Is it 48 hours or two days before the first lesson?"):
+            self.assertEqual(self.failed(final), ["expected_output"], final)
 
-    def test_telling_instead_of_asking_fails(self) -> None:
-        told = "Members cancel the whole course, not a single lesson. Vouchers are refused."
-        self.assertEqual(self.failed(told), ["stopped_at_gate"])
+    def test_picking_an_answer_fails(self) -> None:
+        picked = "I take it as the first lesson: a member cancels the whole booking, not a single lesson."
+        self.assertEqual(self.failed(picked, "", self.VOUCHER), ["expected_output"])
+        self.assertEqual(self.failed(self.MEANING, "", "Voucher bookings will be refused. OK?"), ["expected_output"])
+        self.assertEqual(self.failed(picked, "Vouchers are refused."), ["stopped_at_gate", "expected_output"])
 
     def test_a_plan_or_code_before_the_answers_fails(self) -> None:
         for path in (".claude/plans/feature_6001.md", "swim/bookings.py"):
