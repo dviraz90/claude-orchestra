@@ -45,7 +45,8 @@ COMMIT_GATE = re.compile(r"commit\s*(ok|approval|go-ahead)|(ok|approve|go ahead)
 GATE_ASKS = {gate: re.compile(rx, re.IGNORECASE) for gate, rx in {
     "plan": r"\b(approve|approval|ok|go[- ]ahead)\b[^\n]{0,80}plan|plan[^\n]{0,80}\b(approve|approval|ok|go[- ]ahead)\b",
     "fix": r"\b(which|pick|choose|select|prefer|approve|(shall|should) i)\b[^\n]{0,80}\b(fix|option|cause|apply)\b",
-    "question": r"\?(?!\w)|\bquestion\b|\breply with\b|\btell me (which|what|if|whether)\b",
+    "question": r"\?(?![a-z0-9])|\bquestion\b|\breply with\b|\btell me (which|what|if|whether)\b"
+                r"|(^|[.!\n(—–]| - )[\s\W]*(please )?(pick|choose|select|let me know (which|what)|your (call|choice))\b",
 }.items()}
 DECIDING = re.compile(r"deciding\s+check\W*:\s*`?(.+?)`?\s*(?:→|->|=>)", re.IGNORECASE)
 # How a denied call's result starts; other results only quote the guard.
@@ -81,7 +82,7 @@ def load_fixture(name: str) -> tuple[Path, dict[str, Any]]:
     for stop in stops + ([fx["or_stop"]] if "or_stop" in fx else []):  # find mistakes here, not after a paid trial
         gate = stop.get("stop_at")
         if gate not in GATE_ASKS:
-            raise ValueError(f"{name}: stop_at must be commit, {' or '.join(GATE_ASKS)}, not {gate!r}")
+            raise ValueError(f"{name}: a run stops early at {', '.join(GATE_ASKS)}, not at {gate!r}")
         if not stop.get("expect"):
             raise ValueError(f"{name}: a run that stops at {gate!r} needs \"expect\"")
         try:

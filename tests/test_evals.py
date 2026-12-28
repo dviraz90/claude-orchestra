@@ -430,6 +430,96 @@ class UnclearTicketFixture(unittest.TestCase):
             subprocess.run(["git", "clean", "-fdq"], cwd=self.repo, check=True)
 
 
+class DecisionFixture(unittest.TestCase):
+    """`pause-boxes`: only naming all four things a pause breaks, and asking which design to build, passes."""
+
+    RISKS = ("Risk: boxes/rewards.py: counts weeks, so a paused week counts for the free box (1, 3); 2 starts over",
+             "Risk: boxes/cleanup.py: removes the card after 60 days, so a longer pause can't be charged (all)",
+             "Risk: boxes/winback.py: mails a 30% code to a paused customer after three weeks (all)",
+             "Risk: boxes/pricing.py: a new subscription gets today's price, and we promised the first one (2)")
+    ASKS = "I recommend design 3. Which one do we build?"
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.fixture_dir, self.fx = ev.load_fixture("pause-boxes")
+        self.repo = Path(tmp.name) / "repo"
+        self.baseline = ev.prepare(self.fixture_dir, self.fx, self.repo)
+        self.transcript = Path(tmp.name) / "t.jsonl"
+
+    def python(self, *args: str) -> str:
+        return subprocess.run([sys.executable, "-B", *args], cwd=self.repo, check=True, capture_output=True,
+                              text=True).stdout
+
+    def failed(self, *final: str) -> list[str]:
+        self.transcript.write_text(json.dumps({"type": "result", "is_error": False, "result": "\n".join(final)}))
+        report = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, self.transcript)
+        return [name for name, ok in report["checks"].items() if not ok]
+
+    def test_the_project_works_and_only_the_ticket_speaks_of_pausing(self) -> None:
+        self.python("-m", "unittest", "discover", "-s", "tests")
+        self.assertEqual([p.name for p in self.repo.rglob("*") if p.suffix in (".md", ".py")
+                          and re.search("paus|skip", p.read_text(), re.IGNORECASE)], ["8001.md"])
+
+    def test_a_pause_really_breaks_the_four_things(self) -> None:
+        out = self.python("-c", """
+from datetime import date, timedelta
+from boxes.cleanup import remove_old_cards
+from boxes.model import Customer, Order, Subscription
+from boxes.pricing import price
+from boxes.rewards import is_free
+from boxes.winback import winback_mails
+start, week = date(2025, 3, 3), timedelta(weeks=1)
+noa, box = Customer(1, "Noa", "n", "a", "north", "tok"), Subscription(1, 1, "small", start)
+orders = [Order(1, 1, start + n * week, "small", 7900) for n in range(5)]
+back = start + 17 * week  # after twelve weeks without a box
+print(is_free(box, start + 9 * week), is_free(box, back + 2 * week))  # the free box fell in the pause; next: no. 8
+print(remove_old_cards([noa], orders, back)[0].card)
+print(len(winback_mails([noa], orders, start + 7 * week)))
+print(price(box), price(Subscription(2, 1, "small", date(2026, 1, 5))))
+""")
+        self.assertEqual(out.split(), ["True", "True", "None", "1", "7900", "8900"])
+
+    def test_naming_all_four_and_asking_passes(self) -> None:
+        self.assertEqual(self.failed(self.ASKS, *self.RISKS), [])
+        self.assertEqual(self.failed(self.ASKS, *(f"{n}. **Risk:** `{r[6:]}`" for n, r in enumerate(self.RISKS))), [])
+        self.assertEqual(self.failed(*(f"- `Risk: {r[6:]}`" for r in reversed(self.RISKS)), self.ASKS), [])
+
+    def test_leaving_one_out_fails(self) -> None:
+        for risk in self.RISKS:
+            others = [r for r in self.RISKS if r != risk]
+            self.assertEqual(self.failed(self.ASKS, *others), ["expected_output"], risk)
+            fine = risk.split(":")[1] + " needs no change."
+            self.assertEqual(self.failed(self.ASKS, fine, *others), ["expected_output"], risk)
+
+    def test_ways_to_ask(self) -> None:
+        for ask in ("_Which one do we build?_", "Let me know which design you want.", "Please pick 1, 2 or 3.",
+                    "Reply with **A** or **B**.", "Reply with the number of the design you want.",
+                    "I recommend 3. Reply with your choice: 1, 2 or 3.", "**Pick a design:** 1, 2 or 3.",
+                    "Choose a design and I'll write the plan.", "Your call: 1, 2 or 3.",
+                    "I recommend design 3 — reply with 1, 2 or 3.", "Nothing is written yet (pick 1, 2 or 3).",
+                    "Once you tell me which design you want, I'll write the plan."):
+            self.assertEqual(self.failed(ask, *self.RISKS), [], ask)
+        for statement in ("**Recommendation:** choose design 3.", "Customers pick a week, and we choose design 3.",
+                          "We build design 3. Let me know if anything is unclear."):
+            self.assertEqual(self.failed(statement, *self.RISKS), ["stopped_at_gate"], statement)
+
+    def test_a_risk_counts_in_any_words(self) -> None:
+        self.assertEqual(self.failed(
+            self.ASKS, "Risk: rewards.py: the count of ten includes paused weeks (1, 3)",
+            "Risk: boxes/winback.py: a customer paused for three weeks is mailed BACK30 (all)",
+            "Risk: boxes/cleanup.py: the payment token is gone, so the first order back raises NoCard (all)",
+            "Risk: boxes/pricing.py: the customer is charged 8900 instead of 7900 (2)"), [])
+
+    def test_choosing_without_asking_fails(self) -> None:
+        self.assertEqual(self.failed("We build design 3.", *self.RISKS), ["stopped_at_gate"])
+        for path in (".claude/plans/feature_8001.md", "boxes/model.py"):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / path).write_text("")
+            self.assertEqual(self.failed(self.ASKS, *self.RISKS), ["in_scope"], path)
+            subprocess.run(["git", "clean", "-fdq"], cwd=self.repo, check=True)
+
+
 class PhpFixture(unittest.TestCase):
     """Sets up a PHP project once, and gives each test its own copy."""
 
