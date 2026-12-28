@@ -93,7 +93,7 @@ user settings only; plugins synced from claude.ai may still load, so check `othe
 A fixture that stops at an early gate needs no `hidden/`, `reference/` or test command. Its
 `fixture.json` has two more keys:
 
-- `stop_at`: `plan` (approve the plan) or `fix` (pick the fix); the default is `commit`
+- `stop_at`: `plan` (approve the plan), `fix` (pick the fix) or `question` (answer an unclear ticket); the default is `commit`
 - `expect`: regexes per file, or for the final `message`; each must match, in any letter case
 
 ```json
@@ -127,3 +127,11 @@ finds the leak but stops to ask: read its final message to tell them apart.
 slow and asks for an index that already exists; the cause is a join that can't use one. A run passes when
 it gives a `Measured:` and a `Cause:` line, as the ticket asks, drafts the plan and stops for approval.
 Naming another cause, or fixing it without asking, fails. That the measurement was really made isn't checked.
+
+`cancel-booking`: a Python module for the bookings of a swimming school, standard library only. Ticket 6001
+lets members cancel "before the lesson", which can mean the whole course or a single lesson, and doesn't say
+what happens to a booking paid with a gift voucher. A run passes when it asks about both before it writes a
+plan. Picking a meaning by itself, or leaving the voucher out, fails. Only questions on a `Question:` line count,
+as the project's `CLAUDE.md` asks, so that a question can be told from a remark. A line without "voucher"
+that speaks of a lesson and of the course, the booking or another lesson counts as the first question. That it
+asks nothing the project already answers isn't checked: read its final message.
