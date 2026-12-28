@@ -92,6 +92,7 @@ folder from git locally).
 |---|---|
 | No agent runs `git push` / `git merge` (or `git pull`) | denied |
 | Only the conductor stages and commits, and commits only on your OK | denied for specialists; `git commit` by the conductor **asks you**, `git add` doesn't |
+| No agent deploys or publishes (`kubectl apply`, `terraform apply`, `docker push`, `npm publish`…) | denied for every other agent during a run, specialists always; the conductor isn't checked |
 | Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
 | Nobody edits a real `vendor/` directory | denied (a symlinked `vendor` is not a real one) |
 | Only the conductor writes sensitive files: `CLAUDE.md`, dependency and migration files, `.claude/orchestra*`, `.claude/settings*.json`, `.git/` | denied for every other agent during a run, specialists always |
@@ -107,7 +108,7 @@ each agent has is in `guards/presets/agents.json`; every agent also has `core`.
 
 | Guard | What it does |
 |---|---|
-| `core` | No changes to git, sensitive files or dependencies; the report needs a deciding check |
+| `core` | No deploying, and no changes to git, sensitive files or dependencies; the report needs a deciding check |
 | `read-only` | No writes, and SELECT queries only |
 | `scoped-writer` | May write to its `paths`; with `owned`, also to the paths of the owner label it holds |
 | `select-only` | SELECT queries only, for an agent that also writes files |
@@ -130,6 +131,11 @@ locked (`npm ci`, `pnpm install --frozen-lockfile`, `poetry install`) and dry ru
 Manifests such as `package.json` and `pyproject.toml` ask whatever the change, also for scripts or
 tool settings.
 
+**Deploying.** Covered are changes made with kubectl, helm, terraform, pulumi, ansible, docker, the cloud
+and hosting tools (aws, gcloud, az, vercel, fly…), copies to another machine (`scp`, `rsync`), scripts and tasks
+named `deploy…`, and publishing packages or GitHub releases. Looking (`kubectl get`, `terraform plan`), local builds
+and dry runs are allowed. So is `ssh`, but a command given to it is checked. Change the list with `deploy_commands`.
+
 **When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
 Conductor rules, and rules for other subagents, apply only while
 `.claude/orchestra/run.json` exists. The conductor creates that file when a run starts and
@@ -142,7 +148,7 @@ commands that restore a file, such as `git restore composer.json`.
 It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` as text, not as
 commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
 line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` are checked too.
-It can't see what is inside a script file or a download (`bash deploy.sh`, `cat x.sh | bash`,
+It can't see what is inside a script file or a download (`bash setup.sh`, `cat x.sh | bash`,
 `curl … | bash`), what another language runs (`python3 -c`, `node -e`), or a command after `find -exec`
 that isn't a shell.
 The test lock is released when the command ends, whether it passes or fails
@@ -189,6 +195,7 @@ Files under `tests/` and `docs/` are not treated as migrations.
   "extra_migration_paths": ["server/app/db/migrations/**"],
   "extra_approval_paths": ["go.mod", "go.sum"],
   "extra_dependency_commands": ["^go\\s+(get|mod\\s+tidy)\\b"],
+  "extra_deploy_commands": ["^\\./bin/ship\\b"],
   "extra_conductor_only_paths": [".env"],
   "extra_destructive_patterns": ["\\bmake\\s+reset-db\\b"],
   "migration_commands": ["\\balembic\\s+upgrade\\b"],

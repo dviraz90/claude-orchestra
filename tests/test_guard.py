@@ -680,6 +680,69 @@ class DataFinder(GuardCase):
         self.assertEqual(self.bash("data-finder", "psql -f q.sql"), "deny")
 
 
+class DeployRules(GuardCase):
+    DEPLOYS = (
+        "kubectl apply -f k8s/", "kubectl -n prod delete pod x", "kubectl --context=prod rollout restart deploy/api",
+        "helm upgrade --install api ./chart", "terraform apply -auto-approve", "terraform -chdir=infra destroy",
+        "tofu apply", "pulumi up --yes", "ansible-playbook -i prod site.yml",
+        "docker push x/y:1", "docker compose push", "docker buildx build --push -t x .", "docker stack deploy -c a.yml web",
+        "cdk deploy", "npx cdk deploy", "sam deploy", "serverless deploy --stage prod", "eb deploy",
+        "aws ecs update-service --cluster a --service b", "aws --profile prod s3 sync dist s3://site",
+        "gcloud run deploy api --image x", "az webapp up", "az --verbose group delete -n x",
+        "vercel", "npx vercel@latest --prod", "vercel deploy", "netlify deploy --prod", "npx wrangler deploy",
+        "firebase deploy", "fly deploy", "railway up", "heroku container:release web",
+        "kamal deploy", "cap production deploy", "make deploy", "make -C infra deploy-prod", "npm run deploy", "yarn deploy:prod",
+        "./deploy.sh prod", "bash scripts/deploy.sh", "scp a.tar user@host:/srv", "rsync -az dist/ user@host:/srv",
+        "npm publish", "cargo publish", "twine upload dist/*", "python3 -m twine upload dist/*", "gem push x.gem",
+        "gh release create v1", "gh workflow run deploy.yml",
+    )
+
+    def test_specialists_do_not_deploy(self) -> None:
+        for cmd in self.DEPLOYS:
+            for role in ("builder", "tester", "reviewer"):
+                with self.subTest(cmd=cmd, role=role):
+                    self.assertEqual(self.bash(role, cmd), "deny")
+
+    def test_deploying_through_another_command(self) -> None:
+        for cmd in ("cd infra && terraform apply", "sudo kubectl apply -f x", "bash -c 'docker push x'",
+                    "ssh host 'kubectl apply -f x'", "echo x | xargs kubectl delete pod", "A=1 fly deploy"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash("builder", cmd), "deny")
+
+    def test_looking_and_building_are_no_deployment(self) -> None:
+        for cmd in ("kubectl get pods", "kubectl -n prod logs api", "kubectl apply -f x --dry-run=client", "helm template ./chart",
+                    "helm list", "terraform plan", "terraform validate", "terraform fmt -check", "pulumi preview",
+                    "docker build -t x .", "docker ps", "docker compose up -d", "docker compose config",
+                    "ansible-playbook --check site.yml", "cdk synth", "aws s3 ls", "aws sts get-caller-identity",
+                    "gcloud config list", "vercel --version", "npm publish --dry-run", "cargo publish --dry-run", "npm run build",
+                    "make build", "cat deploy.sh", "grep -rn deploy src", "ls deploy", "git log --grep deploy",
+                    "gh release list", "gh run list", "echo terraform apply", "ssh host uptime"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash("builder", cmd), "allow")
+
+    def test_a_disabled_dry_run_deploys(self) -> None:
+        for cmd in ("kubectl apply -f x --dry-run=none", "npm publish --dry-run=false", "kubectl exec x -- run --dry-run"):
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash("builder", cmd), "deny")
+
+    def test_other_agents_only_during_a_run_and_never_the_conductor(self) -> None:
+        def other() -> dict:
+            return self.run_guard("PreToolUse", agent_type="Explore", agent_id="x", tool_name="Bash",
+                                  tool_input={"command": "terraform apply"})
+        self.assertEqual(other(), {})
+        self.start_run()
+        self.assertEqual(other()["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.bash(None, "terraform apply"), "allow")
+
+    def test_deploy_overrides(self) -> None:
+        config = self.root / ".claude" / "orchestra.json"
+        config.write_text(json.dumps({"extra_deploy_commands": [r"^\./bin/ship\b"]}))
+        self.assertEqual(self.bash("builder", "./bin/ship"), "deny")
+        self.assertEqual(self.bash("builder", "terraform apply"), "deny")
+        config.write_text(json.dumps({"deploy_commands": []}))
+        self.assertEqual(self.bash("builder", "terraform apply"), "allow")
+
+
 class Config(GuardCase):
     def test_config_overrides(self) -> None:
         (self.root / ".claude" / "orchestra.json").write_text(json.dumps({
