@@ -28,7 +28,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.8, then 2.0.0 | todo |
 | F21 | Saved flows | F20 | L | 2.2.0 | todo |
 | F22 | Lessons, and suggesting a new permanent agent | F21 | M | 2.3.0 | todo |
-| F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | todo |
+| F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | built, trials to run |
 | F24 | A stopped agent is gone for good | — | S | 1.6.2 | done |
 | F25 | Product analyst agent | F15 | M | 2.0.0-rc.4 | todo |
 | F26 | Security reviewer agent | F25 | M | 2.0.0-rc.5 | todo |
@@ -585,25 +585,25 @@ The bar is 75, or `score_bar` in `.claude/orchestra.json`. An agent under it is 
 after one mistake if that is heavy enough; at 75 or above it gets another chance.
 
 ### Tasks
-- [ ] `assessor`: read-only, starts only when a mistake is reported, and gives fault, weight and one line of reason with evidence
-- [ ] It isn't told the bar or the agent's score, so it can't aim for a replacement
-- [ ] Record each weight in the log with its agent, and the reason in `state.md`; a script adds up the score, not the conductor
-- [ ] Read `score_bar`; the guard asks the user before the conductor changes it
-- [ ] A mistake that leaves the score at or above the bar: the same agent gets the feedback and a second chance
-- [ ] Under the bar: stop the agent with `TaskStop`, or list it if it already finished (gone for good, F24), and start a new agent, with a new `agent_id`
-- [ ] Brief for the new agent: the original brief, the feedback word for word, what was tried and why it failed, and the files that hold unfinished work
-- [ ] The new agent starts at 100. It falls under the bar too: stop and ask the user; there is no third agent
-- [ ] Replace today's "second mismatch is a design problem" and the 2 fix rounds of the code review with this rule
+- [x] `assessor`: read-only, starts only when a mistake is reported, and gives fault, weight and one line of reason with evidence
+- [x] It isn't told the bar or the agent's score, so it can't aim for a replacement
+- [x] Record each weight in the log with its agent, and the reason in `state.md`; a script adds up the score, not the conductor
+- [x] Read `score_bar`; the guard asks the user before the conductor changes it
+- [x] A mistake that leaves the score at or above the bar: the same agent gets the feedback and a second chance
+- [x] Under the bar: stop the agent with `TaskStop`, or list it if it already finished (gone for good, F24), and start a new agent, with a new `agent_id`
+- [x] Brief for the new agent: the original brief, the feedback word for word, what was tried and why it failed, and the files that hold unfinished work
+- [x] The new agent starts at 100. It falls under the bar too: stop and ask the user; there is no third agent
+- [x] Replace today's "second mismatch is a design problem" and the 2 fix rounds of the code review with this rule
 
 ### Acceptance criteria
-- [ ] The user, a reviewer and a failed check all count, and several reports of one mistake count once
+- [x] The user, a reviewer and a failed check all count, and several reports of one mistake count once
 - [ ] Judged three times, the same mistake gets the same fault and weights within 10 points, on a set of sample mistakes (costs money: owner's OK)
-- [ ] A test that is red on purpose, before the code is written, is not a mistake
-- [ ] A fault in the brief or the plan never costs an agent points
-- [ ] Agents aren't told their score, only the feedback
-- [ ] With no `score_bar` the bar is 75; a value that isn't a number from 0 to 100 is reported, and 75 is used
-- [ ] The user is told when an agent is replaced, and why
-- [ ] The new agent has another `agent_id` and none of the old one's conversation
+- [x] A test that is red on purpose, before the code is written, is not a mistake
+- [x] A fault in the brief or the plan never costs an agent points
+- [x] Agents aren't told their score, only the feedback
+- [x] With no `score_bar` the bar is 75; a value that isn't a number from 0 to 100 is reported, and 75 is used
+- [x] The user is told when an agent is replaced, and why
+- [x] The new agent has another `agent_id` and none of the old one's conversation
 
 ---
 

@@ -121,7 +121,7 @@ class GuardFiles(unittest.TestCase):
         tree = ast.parse((ROOT / "hooks" / "orchestra_guard.py").read_text())
         texts = {n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
         agents = {p.stem for p in (ROOT / "agents").glob("*.md")} - {"conductor"}
-        self.assertEqual(len(agents), 11)
+        self.assertEqual(len(agents), 12)
         self.assertEqual(texts & agents, set())
 
 

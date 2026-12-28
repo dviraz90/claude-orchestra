@@ -9,5 +9,6 @@
   "debugger": { "scoped-writer": { "paths": ["test_files/**"] } },
   "docs-keeper": { "scoped-writer": { "paths": ["docs/**/*.md"] } },
   "data-finder": { "read-only": {} },
-  "scribe": { "read-only": {} }
+  "scribe": { "read-only": {} },
+  "assessor": { "read-only": {}, "judge": {} }
 }
