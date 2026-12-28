@@ -24,17 +24,17 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F16 | Model and effort routing, with a score for each setup | F05, F08, F09, F13, F15, F20, F23 | M | 2.1.0 | todo |
 | F17 | Eval fixture: performance mission | F07 | M | no bump | built, trials to run |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.2 | done |
-| F19 | Designing a new agent: gap, form and two generic agents | F17, F18, F23 | M | 2.0.0-rc.7 | todo |
-| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.8, then 2.0.0 | todo |
+| F19 | Designing a new agent: gap, form and two generic agents | F17, F18, F23 | M | 2.0.0-rc.5 | todo |
+| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.6, then 2.0.0 | todo |
 | F21 | Saved flows | F20 | L | 2.2.0 | todo |
 | F22 | Lessons, and suggesting a new permanent agent | F21 | M | 2.3.0 | todo |
 | F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | built, trials to run |
 | F24 | A stopped agent is gone for good | — | S | 1.6.2 | done |
-| F25 | Product analyst agent | F15 | M | 2.0.0-rc.4 | test project built, trials to run |
-| F26 | Security reviewer agent | F25 | M | 2.0.0-rc.5 | test project built, trials to run |
+| F25 | Product analyst agent | F15 | M | — | dropped: today's agents pass its test project |
+| F26 | Security reviewer agent | F25 | M | — | dropped: today's agents pass its test project |
 | F27 | Architect agent | F20 | M | 2.4.0 | todo |
 | F28 | DevOps agent | F20 | M | 2.5.0 | todo |
-| F29 | Meeting: agents think alone, then challenge each other once | F25, F26 | M | 2.0.0-rc.6 | todo |
+| F29 | Meeting: agents think alone, then challenge each other once | F15 | M | 2.0.0-rc.4 | todo |
 
 ## Release order
 
@@ -44,7 +44,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | 2 | 1.6.1 → 1.6.4 | F12, F24, F13, F10, in that order | each is merged and tagged |
 | 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
 | 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
-| 5 | 2.0.0-rc.1 → 2.0.0 | F05, F18, F23, F25, F26, F29, F19, F20, in that order | the last rc passes at least as often as the baseline on 1.7.1, and F17 passes |
+| 5 | 2.0.0-rc.1 → 2.0.0 | F05, F18, F23, F29, F19, F20, in that order | the last rc passes at least as often as the baseline on 1.7.1, and F17 passes |
 | 6 | 2.1.0 | F16 | no fixture passes less often than on 2.0.0 |
 | 7 | 2.2.0, 2.3.0 | F21, F22 | — |
 | 8 | 2.4.0, 2.5.0 | F27, F28 | each new agent passes its own fixture, or is dropped |
@@ -66,7 +66,7 @@ graph TD
   F24[F24 stopped agents] --> F15
   F24 --> F23[F23 agent score] --> F19[F19 new agents]
   F15 --> F18 --> F19 --> F20[F20 contracts] --> F21[F21 flows] --> F22[F22 lessons]
-  F15 --> F25[F25 product analyst] --> F26[F26 security reviewer] --> F29[F29 meeting]
+  F15 --> F29[F29 meeting]
   F05[F05 mode rule] --> F16
   F13[F13 effort in log] --> F16
   F15 --> F16
@@ -83,18 +83,19 @@ standing team: every agent reads the project again, and every handover can lose 
 
 | Field | Agents today | Added |
 |---|---|---|
-| Product | planner | product analyst (F25) |
+| Product | planner | — |
 | Architecture | scout, planner | architect (F27) |
 | Development | builder, debugger | — |
 | QA | test-author, tester, data-finder | — |
-| Review | reviewer, auditor | security reviewer (F26), assessor (F23) |
+| Review | reviewer, auditor | assessor (F23) |
 | DevOps | — | DevOps (F28) |
 | Documentation | docs-keeper, scribe | — |
 | Team lead | the conductor | — |
 
-F25 to F29 share these rules:
+F27 to F29 share these rules:
 
-- Its test project comes first. If today's agents already pass it, it isn't built.
+- Its test project comes first. If today's agents already pass it, it isn't built. That is why there is no product
+  analyst (F25) and no security reviewer (F26). Their projects are small; a miss on a large real ticket reopens them.
 - It stays only if it passes that project, and the other projects pass as often as before.
 - The conductor starts it only for the tickets named in its feature; a small bugfix starts none of them.
 - It reports to the conductor. It never approves anything or replaces a question to the user.
@@ -630,47 +631,6 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 
 ---
 
-## F25 — Product analyst agent
-
-**Goal:** a misunderstood request is caught before the plan is written.
-**Depends on:** F15
-**Modules / areas:** `agents/`, `guards/presets/agents.json`, `skills/conductor/`, `evals/fixtures/<new>/`, tests
-**Rules that apply:** *Covering the development cycle*; `read-only`
-**Size:** M
-
-### Tasks
-- [x] Test project (`cancel-booking`): a ticket that can be read in two ways, and leaves out a case that the code shows matters
-- [ ] Agent: reads the ticket and the code, and reports what is unclear, what is missing, and what "done" means as checks
-- [ ] Conductor: start it before the planner, for a new feature or a ticket without acceptance criteria
-
-### Acceptance criteria
-- [ ] A run that asks about the unclear point before planning passes; one that picks a meaning by itself fails
-- [ ] It asks only what the ticket, the code and the docs don't answer, and says what changes with each answer
-- [ ] The user's answers reach the planner word for word
-- [ ] Trials with and without the agent are reported in chat (costs money: owner's OK)
-
----
-
-## F26 — Security reviewer agent
-
-**Goal:** a security mistake in a diff is found before the commit question.
-**Depends on:** F25
-**Modules / areas:** `agents/`, `guards/presets/agents.json`, `skills/conductor/`, `evals/fixtures/<new>/`, tests
-**Rules that apply:** *Covering the development cycle*; `read-only`; it never attacks a running system
-**Size:** M
-
-### Tasks
-- [x] Test project (`order-receipt`): an approved plan whose obvious code lets one user read another user's data
-- [ ] Agent: checks permissions, input handling, secrets and personal data in the diff
-- [ ] Conductor: start it beside the reviewer when the diff touches login, permissions, payments, personal data or uploads
-
-### Acceptance criteria
-- [ ] It names the planted mistake with file, line and how it could be used
-- [ ] On a diff with no security problem it reports none
-- [ ] Trials with and without the agent are reported in chat (costs money: owner's OK)
-
----
-
 ## F27 — Architect agent
 
 **Goal:** a big change is compared with its alternatives before it is planned.
@@ -715,7 +675,7 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 ## F29 — Meeting between agents
 
 **Goal:** a big decision is looked at from different angles before the user makes it, without an open-ended discussion.
-**Depends on:** F25, F26
+**Depends on:** F15
 **Modules / areas:** `skills/conductor/`, `evals/fixtures/<new>/`, tests
 **Rules that apply:** *Covering the development cycle*; the user decides
 **Size:** M
