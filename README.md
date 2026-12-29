@@ -129,6 +129,12 @@ the same rules as one typed directly: `bash -c '…'`, `bash <<< '…'`, `eval '
 `ssh host …`, `… | xargs <command>`, and text from `echo` or `printf` that a shell runs
 (`echo '…' | bash`, `bash <(echo '…')`). A command nested too deep to check is denied.
 
+**Containers.** A command given to `docker` or `podman` with `exec`, `run`, `compose exec` or `compose run` is checked
+like one typed directly, also inside `sh -c '…'`: `docker compose exec app composer require x` asks you. An image or
+service named after a tool (`docker compose run composer update`) counts as that tool. A path in a container isn't a
+project path, and the guard can't tell where the project is mounted. So specialists may write no files in a container.
+For the conductor, a path counts as every project file it could be: writing `/app/composer.json` asks you.
+
 **Dependencies.** Composer, npm, pnpm, yarn, bun, pip, uv, poetry and cargo are covered: the commands
 that add, update or remove packages, and their manifest and lock files. Installing exactly what is
 locked (`npm ci`, `pnpm install --frozen-lockfile`, `poetry install`) and dry runs don't ask;
@@ -165,7 +171,8 @@ It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` a
 commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
 line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` are checked too.
 It can't see what is inside a script file or a download (`bash setup.sh`, `cat x.sh | bash`,
-`curl … | bash`), what another language runs (`python3 -c`, `node -e`), or a command after `find -exec`
+`curl … | bash`), what `docker cp`, `docker build`, `kubectl exec` or a tool around
+containers (`sail`, `ddev`, `lando`) does in or from one, what another language runs (`python3 -c`, `node -e`), or a command after `find -exec`
 that isn't a shell.
 The test lock is released when the command ends, whether it passes or fails
 (PostToolUse and PostToolUseFailure). Background test commands release it as soon as they start. When agent teams are on, a
