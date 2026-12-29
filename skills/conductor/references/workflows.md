@@ -44,6 +44,9 @@ Spec: <link or summary> · Status: draft | approved (<date>)
 ## Acceptance tests
 - AT1: steps, expected result, auto (script path) or manual
 
+## New agents (only if there are any)
+- <role>: closest agent and what it would do badly · guards and paths · its check
+
 ## Risks / open questions
 ```
 

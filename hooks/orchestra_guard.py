@@ -122,9 +122,11 @@ try:
 except Exception as exc:
     GUARDS, AGENT_RULES, UNREGISTERED_RULES, RULES_ERROR = {}, {}, Rules(), exc
 ROLES = set(AGENT_RULES)
+# Orchestra's agents without guards of their own: read-only until the conductor registers them.
+GENERAL = {p.stem for p in (PLUGIN / "agents").glob("*.md")} - ROLES - {"conductor"}
 READ_ONLY = {role for role, rules in AGENT_RULES.items() if not rules.writes}
 TEST_RUNNERS = " and ".join(sorted(role for role, rules in AGENT_RULES.items() if "tests" in rules.grants))
-# During a run, every agent that isn't orchestra's and that the conductor didn't register.
+# During a run, every agent without a preset that the conductor didn't register.
 UNREGISTERED = "unregistered agent"
 AGENT_RULES[UNREGISTERED] = UNREGISTERED_RULES
 
@@ -302,7 +304,8 @@ def preset_of(agent_type: str) -> str | None:
 
 def role_of(data: dict[str, Any]) -> str | None:
     """Role of the caller: None for the main session, an orchestra role, or for another agent "other"
-    outside a run, and during one what it is registered as, or UNREGISTERED."""
+    outside a run, and during one what it is registered as, or UNREGISTERED. An agent in GENERAL is
+    never "other"."""
     raw = str(data.get("agent_type") or os.environ.get("ORCHESTRA_ROLE") or "")
     if not raw and data.get("agent_id") and data.get("hook_event_name") == "PreToolUse":
         raw = "an agent without a type"
@@ -312,7 +315,9 @@ def role_of(data: dict[str, Any]) -> str | None:
         return None
     if preset := preset_of(raw):
         return preset
-    return (registered_role(data) or UNREGISTERED) if run_active(project_root(data)) else "other"
+    if run_active(project_root(data)):
+        return registered_role(data) or UNREGISTERED
+    return UNREGISTERED if raw.removeprefix("orchestra:") in GENERAL else "other"
 
 
 def load_config(root: Path) -> dict[str, Any]:

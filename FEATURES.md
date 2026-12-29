@@ -24,8 +24,8 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F16 | Model and effort routing, with a score for each setup | F05, F08, F09, F13, F15, F20, F23 | M | 2.1.0 | todo |
 | F17 | Eval fixture: performance mission | F07 | M | no bump | built, trials to run |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.2 | done |
-| F19 | Designing a new agent: gap, form and two generic agents | F17, F18, F23 | M | 2.0.0-rc.5 | todo |
-| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.6, then 2.0.0 | todo |
+| F19 | Designing a new agent: gap, form and two general agents | F17, F18, F23 | M | 2.0.0-rc.4 | built, trials to run |
+| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.5, then 2.0.0 | todo |
 | F21 | Saved flows | F20 | L | 2.2.0 | todo |
 | F22 | Lessons, and suggesting a new permanent agent | F21 | M | 2.3.0 | todo |
 | F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | built, trials to run |
@@ -34,7 +34,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F26 | Security reviewer agent | F25 | M | — | dropped: today's agents pass its test project |
 | F27 | Architect agent | F20 | M | 2.4.0 | todo |
 | F28 | DevOps agent | F20 | M | 2.5.0 | todo |
-| F29 | Meeting: agents think alone, then challenge each other once | F15 | M | 2.0.0-rc.4 | test project built, trials to run |
+| F29 | Meeting: agents think alone, then challenge each other once | F15 | M | — | dropped: today's agents pass its test project |
 
 ## Release order
 
@@ -44,7 +44,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | 2 | 1.6.1 → 1.6.4 | F12, F24, F13, F10, in that order | each is merged and tagged |
 | 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
 | 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
-| 5 | 2.0.0-rc.1 → 2.0.0 | F05, F18, F23, F29, F19, F20, in that order | the last rc passes at least as often as the baseline on 1.7.1, and F17 passes |
+| 5 | 2.0.0-rc.1 → 2.0.0 | F05, F18, F23, F19, F20, in that order | the last rc passes at least as often as the baseline on 1.7.1, and F17 passes |
 | 6 | 2.1.0 | F16 | no fixture passes less often than on 2.0.0 |
 | 7 | 2.2.0, 2.3.0 | F21, F22 | — |
 | 8 | 2.4.0, 2.5.0 | F27, F28 | each new agent passes its own fixture, or is dropped |
@@ -66,7 +66,6 @@ graph TD
   F24[F24 stopped agents] --> F15
   F24 --> F23[F23 agent score] --> F19[F19 new agents]
   F15 --> F18 --> F19 --> F20[F20 contracts] --> F21[F21 flows] --> F22[F22 lessons]
-  F15 --> F29[F29 meeting]
   F05[F05 mode rule] --> F16
   F13[F13 effort in log] --> F16
   F15 --> F16
@@ -92,10 +91,11 @@ standing team: every agent reads the project again, and every handover can lose 
 | Documentation | docs-keeper, scribe | — |
 | Team lead | the conductor | — |
 
-F27 to F29 share these rules:
+F27 and F28 share these rules:
 
 - Its test project comes first. If today's agents already pass it, it isn't built. That is why there is no product
-  analyst (F25) and no security reviewer (F26). Their projects are small; a miss on a large real ticket reopens them.
+  analyst (F25), no security reviewer (F26) and no meeting between agents (F29). Their projects are small; a miss
+  on a large real ticket reopens them.
 - It stays only if it passes that project, and the other projects pass as often as before.
 - The conductor starts it only for the tickets named in its feature; a small bugfix starts none of them.
 - It reports to the conductor. It never approves anything or replaces a question to the user.
@@ -492,8 +492,8 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 **Size:** M
 
 ### Tasks
-- [ ] Assessment steps, and a form whose answers decide the guards
-- [ ] `specialist-reader` and `specialist-writer`; neither may start agents, and the reader has no Write or Edit
+- [x] Assessment steps, and a form whose answers decide the guards
+- [x] `specialist-reader` and `specialist-writer`; neither may start agents, and the reader has no Write or Edit
 
 ### Acceptance criteria
 - [ ] The F17 fixture passes with a new agent, or shows that none was needed
@@ -669,30 +669,6 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 - [ ] It can't write application code, and a deploy command is denied by the guard, with tests
 - [ ] No secret appears in a file or a report
 - [ ] Trials with and without the agent are reported in chat (costs money: owner's OK)
-
----
-
-## F29 — Meeting between agents
-
-**Goal:** a big decision is looked at from different angles before the user makes it, without an open-ended discussion.
-**Depends on:** F15
-**Modules / areas:** `skills/conductor/`, `evals/fixtures/<new>/`, tests
-**Rules that apply:** *Covering the development cycle*; the user decides
-**Size:** M
-
-### Tasks
-- [x] Test project (`pause-boxes`): a decision whose problems lie in other parts of the code, seen from other angles
-- [ ] First 2 or 3 agents answer the same question alone, each from its own angle
-- [ ] Then each reads the other answers once, and says what is wrong or missing; there is no second round
-- [ ] The conductor shows the user what they agree on, where they disagree, and its recommendation
-- [ ] Hold one for a big feature with several possible designs, a bug whose cause is still unclear after a first look, or when the user asks
-
-### Acceptance criteria
-- [ ] No agent sees another's answer before giving its own
-- [ ] A disagreement that is left is shown to the user, not smoothed over
-- [ ] The user's choice and its reason are recorded in the plan
-- [ ] A small ticket, or a question a test can answer, starts no meeting
-- [ ] Trials with and without a meeting are reported in chat (costs money: owner's OK)
 
 ---
 

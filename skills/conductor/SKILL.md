@@ -181,7 +181,7 @@ conductor, the main session.
 
 During a run, any other agent (`Explore`, `general-purpose`, another plugin's) is **read-only**: it
 can't write or run tests, and its report needs a deciding check. Use one of the agents above when
-one fits. To let another agent do more, register it before you start it, in `.claude/orchestra/agents.json`:
+one fits. To let an agent do more, register it before you start it, in `.claude/orchestra/agents.json`:
 
 ```json
 { "perf-1": { "role": "query-optimizer", "guards": { "scoped-writer": { "paths": ["src/db/**"] } } } }
@@ -196,6 +196,31 @@ one fits. To let another agent do more, register it before you start it, in `.cl
 - An agent keeps the guards it started with; editing its entry changes nothing. To change them, stop
   it and start a new one.
 - Only you start orchestra's agents and registered ones. Agents run as subagents, not as teammates.
+
+### Designing a new agent
+
+The default is no. Design an agent only when you can name what the closest one in the table would do
+badly on this task. "More specialised" is no answer, and neither is a task that a better brief solves.
+Lite mode gets no new agent.
+
+1. **Name the gap:** the closest agent, and what it would do badly.
+2. **Let the form pick the guards.** Answer each question; don't add a guard yourself:
+
+   | Question | If yes |
+   |---|---|
+   | Does it write files? | `scoped-writer`, with the exact paths |
+   | Does it run tests? | `test-runner` |
+   | Yes to one of these, and it reads a database? | also `select-only` |
+   | None of these | `read-only` |
+
+   If it needs something that no guard allows, stop and ask the user.
+3. **Name its check:** the command and the result that will show the job is done.
+4. **Show the design to the user** in the plan, under *New agents*. An agent that writes or runs tests starts
+   only after the user approved it there; later in a run, that is a plan change: ask. A `read-only` agent may
+   start before that, for example to measure something for the plan.
+5. **Register and start it:** `orchestra:specialist-writer` if it writes files, else
+   `orchestra:specialist-reader`. Its brief says after the first line what every brief says, plus its check and
+   whether it may run tests. Both run on opus; pass `model: "sonnet"` for searching or a mechanical change.
 
 ## Ownership file: `.claude/orchestra-owners`
 
@@ -253,7 +278,7 @@ apply to orchestra agents; conductor rules apply while
 - An agent under the score bar gets no more messages: replace it. The guard knows agents by their id, so send
   messages to the id, not to a name.
 - Changes to `.claude/orchestra.json` and to the log ask the user.
-- An agent that isn't orchestra's is read-only, unless you registered it with guards.
+- An agent that isn't in the table above is read-only, unless you registered it with guards.
 - Every specialist report ends with a deciding check that you re-run
   (the hook sends a report back if the line is missing).
 
