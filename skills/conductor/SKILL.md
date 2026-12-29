@@ -162,20 +162,38 @@ An OK covers exactly what was shown (that diff, that commit message).
 Never spawn `orchestra:conductor` as a subagent or teammate: there is one
 conductor, the main session.
 
-| Agent (`orchestra:<role>`) | Job | May write | Model |
+| Agent (`orchestra:<role>`) | Job | May write | Row |
 |---|---|---|---|
-| scout | Read-only code mapping, answers with file and line | nothing | sonnet |
-| planner | Drafts or updates the ticket plan | `.claude/plans/feature_*.md` | opus |
-| test-author | Writes the red tests for the plan's test-first tasks up front | files under `tests/` | sonnet |
-| builder | Implements its assigned plan tasks | paths it owns in `.claude/orchestra-owners` | opus; pass `model: "sonnet"` for glue |
-| tester | Runs tests and auto ATs one at a time. The only agent that runs tests | `test_files/` | sonnet |
-| reviewer | Independent review of a diff or a plan against the spec | nothing | opus |
-| auditor | Status and scope check | nothing | sonnet |
-| debugger | Reproduces a bug, or confirms or kills one candidate cause | `test_files/` | opus |
-| docs-keeper | Updates the project's docs to match the diff, from the docs index in its CLAUDE.md | `docs/**/*.md` | sonnet |
-| data-finder | Finds existing local records for each acceptance test step with SELECTs | nothing | sonnet |
-| scribe | Drafts commit messages, Redmine notes and replies | nothing | sonnet |
-| assessor | Judges one mistake: whose fault it is, and how bad from 1 to 100 | nothing | sonnet |
+| scout | Read-only code mapping, answers with file and line | nothing | 1 |
+| planner | Drafts or updates the ticket plan | `.claude/plans/feature_*.md` | 3 |
+| test-author | Writes the red tests for the plan's test-first tasks up front | files under `tests/` | 2 |
+| builder | Implements its assigned plan tasks | paths it owns in `.claude/orchestra-owners` | 3; 2 for glue |
+| tester | Runs tests and auto ATs one at a time. The only agent that runs tests | `test_files/` | 2 |
+| reviewer | Independent review of a diff or a plan against the spec | nothing | 3 |
+| auditor | Status and scope check | nothing | 1 |
+| debugger | Reproduces a bug, or confirms or kills one candidate cause | `test_files/` | 4 |
+| docs-keeper | Updates the project's docs to match the diff, from the docs index in its CLAUDE.md | `docs/**/*.md` | 2 |
+| data-finder | Finds existing local records for each acceptance test step with SELECTs | nothing | 1 |
+| scribe | Drafts commit messages, Redmine notes and replies | nothing | 1 |
+| assessor | Judges one mistake: whose fault it is, and how bad from 1 to 100 | nothing | 2 |
+
+### Model and effort
+
+| Row | Work | Model | Effort |
+|---|---|---|---|
+| 1 | Search, status, drafting text | sonnet | low |
+| 2 | Work that a check covers: tests, docs, a mechanical change | sonnet | medium |
+| 3 | Normal feature work, plans, reviews | opus | medium |
+| 4 | Unclear cause, wide impact, or hard to check | opus | high |
+
+- The roster gives each agent's row, and its file already sets it: pass nothing. For another row, pass that row's
+  `model` and `effort` together when you start it. If the Agent tool has no `effort`, pass only the model.
+- Go lower only where a check can catch a failure. Go to row 4 when the task fits it.
+- Before the first agent of a run, from the project folder: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py" --setups`.
+  It scores each setup over its last runs. `use …`: don't start that role on that setup any more; use the one it names, and
+  tell the user in one line. `instructions need work`: tell the user that the agent's instructions need work.
+- An agent keeps its row, also on its second chance. Its replacement starts one row up; from row 4 it stays on 4.
+- Keep each change of row in `state.md`: agent, old row, new row, why.
 
 ### Agents that aren't orchestra's
 
@@ -221,7 +239,7 @@ A plan small enough for lite mode lists none; a `read-only` one may still measur
    start before that, for example to measure something for the plan.
 5. **Register and start it:** `orchestra:specialist-writer` if it writes files, else
    `orchestra:specialist-reader`. After the first line, its brief is like any other: with its check, and whether
-   it may run tests. Both run on opus; pass `model: "sonnet"` for searching or a mechanical change.
+   it may run tests. Both start on row 3 of *Model and effort*; pick the row that fits the job.
 
 ## Before an agent starts
 
@@ -342,9 +360,9 @@ on purpose isn't one. You don't judge the mistake: you wrote the brief.
    loses the weight of each mistake. The verdict decides, not you:
    - `keep`: send the same agent the feedback word for word. Never tell it its score.
    - Its second mistake on the same step (a plan task, or a step of a workflow) means `replace`, whatever the score.
-   - `replace`: stop it for good (see *Ownership file*) and start a new agent of the same role, with the same files
-     and rules. Its brief is the original one, plus the feedback word for word, what was tried and why it failed, and
-     the files that hold unfinished work. Tell the user in one line who was replaced and why.
+   - `replace`: stop it for good (see *Ownership file*) and start a new agent of the same role, one row up (*Model and
+     effort*), with the same files and rules. Its brief is the original one, plus the feedback word for word, what was
+     tried and why it failed, and the files that hold unfinished work. Tell the user in one line who was replaced and why.
 4. The new agent makes a mistake on that step too: stop and report, with what was tried each time and why it failed.
    There is no third agent for the same step.
 

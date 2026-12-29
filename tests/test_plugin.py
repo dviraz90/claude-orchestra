@@ -105,6 +105,21 @@ class ConductorSkill(unittest.TestCase):
                          [("1", "Requirements."), ("2", "The idea of the solution."), ("3", "The code.")])
         self.assertIn("approved plan, or a fix the user picked", " ".join(text.split()))
 
+    def test_the_model_and_effort_table_matches_the_guard_and_the_agents(self) -> None:
+        skill = (ROOT / "skills" / "conductor" / "SKILL.md").read_text()
+        section = skill.split("### Model and effort")[1].split("\n### ")[0]
+        rows = re.findall(r"(?m)^\| (\d) \| [^|]+ \| (\w+) \| (\w+) \|$", section)
+        self.assertEqual([(model, effort) for _, model, effort in rows], guard.SETUPS)
+        self.assertEqual([n for n, _, _ in rows], ["1", "2", "3", "4"])
+        roster = dict(re.findall(r"(?m)^\| ([\w-]+) \| .* \| (\d)[^|]*\|$", skill.split("## Roster")[1].split("\n### ")[0]))
+        for p in AGENTS:
+            fm = frontmatter(p)
+            setup = (fm.get("model"), fm.get("effort"))
+            self.assertIn(setup, guard.SETUPS, p.name)
+            if p.stem not in GENERIC:
+                self.assertEqual(guard.SETUPS[int(roster[p.stem]) - 1], setup, p.name)
+        self.assertIn("--setups", section)
+
     def test_only_plan_review_has_its_own_limit(self) -> None:
         workflows = (ROOT / "skills" / "conductor" / "references" / "workflows.md").read_text()
         limits = [line for line in workflows.splitlines() if re.search(r"(?i)\bmax\b|\d+ rounds", line)]

@@ -2,6 +2,7 @@
 name: builder
 description: "Orchestra specialist. Implements its assigned plan tasks, writing only the paths its owner label holds in .claude/orchestra-owners. Never runs tests."
 model: opus
+effort: medium
 disallowedTools: Agent
 ---
 

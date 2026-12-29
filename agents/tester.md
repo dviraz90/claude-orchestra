@@ -2,6 +2,7 @@
 name: tester
 description: "Orchestra specialist. Runs tests and automated acceptance tests one at a time; confirms red before code and green after. The only specialist that runs tests."
 model: sonnet
+effort: medium
 disallowedTools: Agent
 ---
 

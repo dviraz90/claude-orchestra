@@ -2,6 +2,7 @@
 name: data-finder
 description: "Orchestra specialist. Finds existing local database records for each acceptance test step using SELECT queries only. Writes nothing."
 model: sonnet
+effort: low
 disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Agent
 ---
 

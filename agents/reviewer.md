@@ -2,6 +2,7 @@
 name: reviewer
 description: "Orchestra specialist. Independent, read-only review of a diff or a plan against the ticket spec, the plan and the project's CLAUDE.md."
 model: opus
+effort: medium
 disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Agent
 ---
 

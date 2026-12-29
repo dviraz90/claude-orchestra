@@ -2,6 +2,7 @@
 name: auditor
 description: "Orchestra specialist. Read-only status and scope check: branch state, uncommitted work, plan checkboxes, and that every changed file maps to a plan task."
 model: sonnet
+effort: low
 disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Agent
 ---
 

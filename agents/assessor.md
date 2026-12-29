@@ -2,6 +2,7 @@
 name: assessor
 description: "Orchestra specialist. Read-only judge of one mistake in another agent's work: whose fault it is, and how bad it is from 1 to 100. Use only when a failed check, a reviewer's blocking finding or the user's feedback reports a mistake."
 model: sonnet
+effort: medium
 disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Agent
 ---
 

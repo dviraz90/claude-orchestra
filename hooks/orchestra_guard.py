@@ -19,7 +19,7 @@ Enforces the conductor operation schema:
 
 It also keeps the spawn log of a run, `.claude/orchestra/log.jsonl`: what each agent
 ran on, used and returned. `orchestra_guard.py --log-summary` prints a table of it, and
-`--scores` the score of each agent that made a mistake in this run.
+`--scores` the score of each agent that made a mistake in this run, `--setups` that of each model and effort.
 
 What each specialist may do is in `guards/`: named guards (`*.json`), and which of them
 each agent has (`presets/agents.json`). This file is the engine that applies them.
@@ -1751,7 +1751,7 @@ def log_event(event: str, data: dict[str, Any]) -> None:
                                  "event": event, "agent_id": holder_id(data), "role": role}
         if event == "start":
             run = json_dict((root / ".claude" / "orchestra" / "run.json").read_text())
-            entry.update({k: run.get(k) for k in ("ticket", "workflow", "mode")})
+            entry.update({k: run.get(k) for k in ("ticket", "workflow", "mode")}, run=run.get("started"))
         elif event == "deny":
             entry["tool"] = data.get("tool_name")
         elif event == "stop":
@@ -1817,6 +1817,11 @@ def log_summary(root: Path) -> str:
 DEFAULT_BAR = 75
 
 
+# Model and effort, weakest first: the table in the conductor skill.
+SETUPS = [("sonnet", "low"), ("sonnet", "medium"), ("opus", "medium"), ("opus", "high")]
+SETUP_RUNS, MIN_SETUP_RUNS = 20, 10  # how many runs of a setup count, and how many it needs
+
+
 def score_bar(cfg: dict[str, Any]) -> tuple[float, str]:
     """The bar, and what is wrong with the project's setting, if anything."""
     bar = cfg.get("score_bar", DEFAULT_BAR)
@@ -1831,7 +1836,10 @@ def scores(root: Path) -> dict[str, dict[str, Any]]:
         started = str(json_dict((root / ".claude" / "orchestra" / "run.json").read_text()).get("started") or "")
     except OSError:
         started = ""
-    lines = [e for e in log_lines(root) if str(e.get("time")) >= started]
+    return agent_scores([e for e in log_lines(root) if str(e.get("time")) >= started])
+
+
+def agent_scores(lines: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     roles = {e.get("agent_id"): e.get("role") for e in lines if e.get("event") == "start"}
     # The last one of each assessor counts; an answer without an assessment takes nothing back.
     last = {e["agent_id"]: e["assessment"] for e in lines if e.get("event") == "stop" and e.get("assessment")}
@@ -1856,6 +1864,38 @@ def score_table(root: Path) -> str:
     return "\n".join(filter(None, [table, f"The bar is {bar}: an agent under it is replaced.", problem]))
 
 
+def setup_table(root: Path) -> str:
+    """Score of each setup (role, model and effort) over its last runs, and what to use from now on."""
+    bar, problem = score_bar(load_config(root))
+    lines = log_lines(root)
+    lost = {agent: a["score"] for agent, a in agent_scores(lines).items()}
+    runs = {e["agent_id"]: e["run"] for e in lines if e.get("event") == "start" and text_or_none(e.get("run"))}
+    stops = {e["agent_id"]: e for e in lines if e.get("event") == "stop" and text_or_none(e.get("model"))}
+    setups: dict[tuple[str, str, str], dict[str, list[int]]] = {}  # the scores of its agents, per run
+    for agent, run in runs.items():
+        if agent in stops:
+            e = stops[agent]
+            model = next((m for m, _ in SETUPS if m in e["model"]), e["model"])
+            setup = setups.setdefault((str(e.get("role")), model, str(e.get("effort") or "?")), {})
+            setup.setdefault(run, []).append(lost.get(agent, 100))
+    recent = {key: list(by_run.values())[-SETUP_RUNS:] for key, by_run in setups.items()}
+    score = {key: round(sum(map(sum, r)) / sum(map(len, r)), 1) for key, r in recent.items()}
+    weak = {key for key, r in recent.items() if len(r) >= MIN_SETUP_RUNS and score[key] < bar}
+    rows = [["role", "model", "effort", "runs", "agents", "score", "verdict"]]
+    for key, r in sorted(recent.items()):
+        verdict = "keep"
+        if key in weak and key[1:] not in SETUPS:
+            verdict = "not in the table"
+        elif key in weak:
+            stronger = SETUPS[SETUPS.index((key[1], key[2])) + 1:]
+            use = next((s for s in stronger if (key[0], *s) not in weak), None)
+            parts = [f"use {' '.join(use or stronger[-1])}"] if stronger else []
+            verdict = ", ".join(parts + ([] if use else ["instructions need work"]))
+        rows.append([*key, str(len(r)), str(sum(map(len, r))), str(score[key]), verdict])
+    table = as_table(rows) if len(rows) > 1 else "No setup in the log yet."
+    return "\n".join(filter(None, [table, f"The bar is {bar}, from {MIN_SETUP_RUNS} runs on.", problem]))
+
+
 def as_table(rows: list[list[str]]) -> str:
     widths = [max(map(len, column)) for column in zip(*rows)]
     return "\n".join("  ".join(c.ljust(w) for c, w in zip(row, widths)).rstrip() for row in rows)
@@ -1867,6 +1907,9 @@ def main() -> int:
         return 0
     if sys.argv[1:] == ["--scores"]:
         print(score_table(project_root({})))
+        return 0
+    if sys.argv[1:] == ["--setups"]:
+        print(setup_table(project_root({})))
         return 0
     try:
         data = json.loads(sys.stdin.read() or "{}")

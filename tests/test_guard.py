@@ -1238,6 +1238,101 @@ class DecidingCheck(GuardCase):
         self.assertEqual(self.stop("Result: done", active=True), {})
 
 
+class Setups(GuardCase):
+    """The score of each role, model and effort over its last 20 runs, and the setup to use."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.lines: list[dict] = []
+
+    def add(self, runs: int, weight: int = 0, role: str = "builder", model: str = "claude-sonnet-5-6",
+            effort: str | None = "low") -> None:
+        """One agent in each of these new runs; with a weight, each makes one mistake."""
+        for _ in range(runs):
+            n = len(self.lines)
+            self.lines += [{"event": "start", "agent_id": f"a{n}", "role": role, "run": f"r{n}"},
+                           {"event": "stop", "agent_id": f"a{n}", "role": role, "model": model, "effort": effort}]
+            if weight:
+                self.lines.append({"event": "stop", "agent_id": f"j{n}", "role": "assessor",
+                                   "assessment": {"assessed": f"a{n}", "fault": "agent", "weight": weight}})
+
+    def setups(self) -> str:
+        path = self.root / ".claude" / "orchestra" / "log.jsonl"
+        path.write_text("".join(json.dumps(e) + "\n" for e in self.lines))
+        out = subprocess.run([sys.executable, str(GUARD), "--setups"], capture_output=True, text=True, check=True,
+                             env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.root)})
+        return "\n".join(" ".join(line.split()) for line in out.stdout.splitlines())
+
+    def test_no_log(self) -> None:
+        self.assertIn("No setup", self.setups())
+
+    def test_a_good_setup_is_kept(self) -> None:
+        self.add(9)
+        self.add(1, weight=50)
+        self.assertIn("builder sonnet low 10 10 95.0 keep", self.setups())
+
+    def test_under_the_bar_after_ten_runs_the_next_setup_is_used(self) -> None:
+        self.add(9, weight=30)
+        self.assertIn("builder sonnet low 9 9 70.0 keep", self.setups())
+        self.add(1, weight=30)
+        self.assertIn("builder sonnet low 10 10 70.0 use sonnet medium", self.setups())
+
+    def test_at_the_bar_is_not_under_it_and_the_project_sets_the_bar(self) -> None:
+        self.add(10, weight=25)
+        self.assertIn("75.0 keep", self.setups())
+        (self.root / ".claude" / "orchestra.json").write_text('{"score_bar": 80}')
+        self.assertIn("75.0 use sonnet medium", self.setups())
+
+    def test_a_setup_that_is_under_the_bar_too_is_skipped(self) -> None:
+        self.add(10, weight=30)
+        self.add(10, weight=30, effort="medium")
+        self.assertIn("builder sonnet low 10 10 70.0 use opus medium", self.setups())
+
+    def test_the_strongest_setup_needs_better_instructions(self) -> None:
+        for model, effort in (("claude-opus-5-6", "medium"), ("claude-opus-5-6", "high")):
+            self.add(10, weight=30, model=model, effort=effort)
+        self.assertIn("builder opus medium 10 10 70.0 use opus high, instructions need work", self.setups())
+        self.assertIn("builder opus high 10 10 70.0 instructions need work", self.setups())
+
+    def test_only_the_last_20_runs_of_the_setup_count(self) -> None:
+        self.add(10, weight=90)
+        self.add(20)
+        self.assertIn("builder sonnet low 20 20 100.0 keep", self.setups())
+        self.lines.clear()
+        self.add(10, weight=90)
+        self.add(20, effort="medium")  # runs of another setup don't push these out
+        self.assertIn("builder sonnet low 10 10 10.0 use sonnet medium", self.setups())
+
+    def test_agents_of_one_run_count_as_one_run(self) -> None:
+        self.add(12, weight=30)
+        for e in self.lines:
+            if e["event"] == "start":
+                e["run"] = "r"
+        self.assertIn("builder sonnet low 1 12 70.0 keep", self.setups())
+
+    def test_roles_are_scored_apart(self) -> None:
+        self.add(10, weight=30)
+        self.add(10, role="scout")
+        self.assertIn("scout sonnet low 10 10 100.0 keep", self.setups())
+
+    def test_a_setup_outside_the_table_gets_no_advice(self) -> None:
+        self.add(10, weight=30, model="model-x", effort=None)
+        self.assertIn("builder model-x ? 10 10 70.0 not in the table", self.setups())
+
+    def test_agents_without_a_run_or_a_stop_do_not_count(self) -> None:
+        self.add(2)
+        del self.lines[0]["run"]  # from a version that didn't log it
+        del self.lines[3]
+        self.assertIn("No setup", self.setups())
+
+    def test_the_log_ties_an_agent_to_its_run(self) -> None:
+        started = "2026-01-01T10:00:00Z"
+        (self.root / ".claude" / "orchestra" / "run.json").write_text(json.dumps({"started": started}))
+        self.run_guard("SubagentStart", "builder", agent_id="b1")
+        [event] = [json.loads(x) for x in (self.root / ".claude/orchestra/log.jsonl").read_text().splitlines()]
+        self.assertEqual(event["run"], started)
+
+
 class SpawnLog(GuardCase):
     """F11: .claude/orchestra/log.jsonl records every agent of a run."""
 

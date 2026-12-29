@@ -2,6 +2,7 @@
 name: debugger
 description: "Orchestra specialist. Reproduces a bug, or confirms or kills one candidate cause with evidence. Writes only scratch repro files under test_files/."
 model: opus
+effort: high
 disallowedTools: Agent
 ---
 

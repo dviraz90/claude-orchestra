@@ -21,7 +21,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F13 | Effort level in the spawn log | — | S | 1.6.3 | done |
 | F14 | Check how a hook can tell dynamic agents apart | — | S | no bump | done |
 | F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | done |
-| F16 | Model and effort routing, with a score for each setup | F05, F08, F09, F13, F15, F20, F23 | M | 2.1.0 | todo |
+| F16 | Model and effort routing, with a score for each setup | F05, F08, F09, F13, F15, F20, F23 | M | 2.1.0-rc.1 | done, trials to run |
 | F17 | Eval fixture: performance mission | F07 | M | no bump | done |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.2 | done |
 | F19 | Designing a new agent: gap, form and two general agents | F17, F18, F23 | M | 2.0.0-rc.4 | done |
@@ -425,11 +425,11 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 **Size:** M
 
 ### Tasks
-- [ ] Add the routing table to the conductor skill, with an explicit effort for each row
-- [ ] Score of a setup (role, model and effort): the average final score of its agents over its last 20 runs, from the log
-- [ ] Under the bar (F23) after at least 10 runs: the conductor uses a stronger setup from then on, and tells the user
-- [ ] Under the bar on the strongest setup: tell the user that the agent's instructions need work
-- [ ] A replacement agent (F23) starts one row up; an agent on its second chance keeps its model
+- [x] Add the routing table to the conductor skill, with an explicit effort for each row
+- [x] Score of a setup (role, model and effort): the average final score of its agents over its last 20 runs, from the log
+- [x] Under the bar (F23) after at least 10 runs: the conductor uses a stronger setup from then on, and tells the user
+- [x] Under the bar on the strongest setup: tell the user that the agent's instructions need work
+- [x] A replacement agent (F23) starts one row up; an agent on its second chance keeps its model
 
 ### Acceptance criteria
 - [ ] No fixture passes less often than on 2.0.0; cost per passed trial is reported (costs money: owner's OK)
