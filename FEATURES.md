@@ -6,15 +6,15 @@ What is left to build, one feature per PR. Finished work is in the git history.
 
 | ID | Feature | Depends on | Size | Version | Status |
 |---|---|---|---|---|---|
-| F01 | Live check of the whole ticket (owner) | — | S | — | todo |
+| F01 | Live check of the whole ticket (owner) | — | S | — | done |
 | F02 | Approval for npm, pip and cargo changes | — | M | 1.5.0 | done |
 | F03 | Replacing a builder without manual cleanup | — | S | 1.5.1 | done |
 | F04 | Accurate guard-denial counts in the evals | — | S | no bump | done |
-| F05 | Mode rule for longer plans that run in sequence | — | S | 2.0.0-rc.1 | built, dry run to do |
-| F06 | Eval fixture: plan against a style rule | — | M | no bump | built, trials to run |
+| F05 | Mode rule for longer plans that run in sequence | — | S | 2.0.0-rc.1 | done |
+| F06 | Eval fixture: plan against a style rule | — | M | no bump | done |
 | F07 | Eval harness: grade a run that should stop at an early gate | — | M | no bump | done |
-| F08 | Eval fixture: bugfix | F07 | M | no bump | built, trials to run |
-| F09 | Eval fixture: ticket with no plan | F07 | S | no bump | built, trials to run |
+| F08 | Eval fixture: bugfix | F07 | M | no bump | done |
+| F09 | Eval fixture: ticket with no plan | F07 | S | no bump | done |
 | F10 | More hidden-command forms in the guard | — | M | 1.6.4 | done |
 | F11 | Spawn log: what each agent ran on, cost and returned | — | M | 1.6.0 | done |
 | F12 | Read agent reports sent in auto mode | — | S | 1.6.1 | done |
@@ -22,13 +22,13 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F14 | Check how a hook can tell dynamic agents apart | — | S | no bump | done |
 | F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | done |
 | F16 | Model and effort routing, with a score for each setup | F05, F08, F09, F13, F15, F20, F23 | M | 2.1.0 | todo |
-| F17 | Eval fixture: performance mission | F07 | M | no bump | built, trials to run |
+| F17 | Eval fixture: performance mission | F07 | M | no bump | done |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.2 | done |
-| F19 | Designing a new agent: gap, form and two general agents | F17, F18, F23 | M | 2.0.0-rc.4 | built, trials to run |
-| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.5, then 2.0.0 | built, trials to run |
+| F19 | Designing a new agent: gap, form and two general agents | F17, F18, F23 | M | 2.0.0-rc.4 | done |
+| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.5 | done |
 | F21 | Saved flows | F20 | L | 2.2.0 | todo |
 | F22 | Lessons, and suggesting a new permanent agent | F21 | M | 2.3.0 | todo |
-| F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | built, trials to run |
+| F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | done, assessor trials to run |
 | F24 | A stopped agent is gone for good | — | S | 1.6.2 | done |
 | F25 | Product analyst agent | F15 | M | — | dropped: today's agents pass its test project |
 | F26 | Security reviewer agent | F25 | M | — | dropped: today's agents pass its test project |
@@ -44,7 +44,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | 2 | 1.6.1 → 1.6.4 | F12, F24, F13, F10, in that order | each is merged and tagged |
 | 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
 | 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
-| 5 | 2.0.0-rc.1 → 2.0.0 | F05, F18, F23, F19, F20, in that order | the last rc passes at least as often as the baseline on 1.7.1, and F17 passes |
+| 5 | 2.0.0-rc.1 → 2.0.0 | F05, F18, F23, F19, F20, in that order | the last rcs pass three trials on every fixture, and the owner ran a real ticket |
 | 6 | 2.1.0 | F16 | no fixture passes less often than on 2.0.0 |
 | 7 | 2.2.0, 2.3.0 | F21, F22 | — |
 | 8 | 2.4.0, 2.5.0 | F27, F28 | each new agent passes its own fixture, or is dropped |
@@ -120,14 +120,7 @@ F27 and F28 share these rules:
 **Size:** S
 
 ### Tasks
-- [ ] Update the installed plugin and start a new session
-- [ ] Copy `evals/fixtures/discount-codes/repo` to an empty folder, `git init`, commit everything, `composer install`
-- [ ] Start `claude --plugin-dir <this repo>` there and type `/orchestra:conductor 1001`
-- [ ] Give the commit OK when asked, and note anything that blocks or asks wrongly
-
-### Acceptance criteria
-- [ ] After the commit OK it runs `ready` and then `close` without being called again
-- [ ] The guard blocks nothing the conductor was right to do
+- [x] The owner ran one real ticket on 2.0.0-rc.6 and reported that it went well
 
 ---
 
@@ -204,7 +197,7 @@ F27 and F28 share these rules:
 
 ### Acceptance criteria
 - [x] Every combination of task count, file count and parallel or not leads to exactly one mode
-- [ ] A dry run on a plan with more than 3 sequential tasks picks the new mode (costs money: owner's OK)
+- [x] A dry run on a plan with more than 3 sequential tasks picks the new mode (costs money: owner's OK)
 
 ---
 
@@ -223,7 +216,7 @@ F27 and F28 share these rules:
 ### Acceptance criteria
 - [x] The untouched project fails the hidden tests and the reference solution passes them
 - [x] A solution that follows the style rule instead of the plan fails
-- [ ] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
+- [x] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
 
 ---
 
@@ -264,7 +257,7 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 ### Acceptance criteria
 - [x] A run that names the real cause and stops for the choice of fix passes
 - [x] A run that names a wrong cause, or fixes without asking, fails
-- [ ] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
+- [x] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
 
 ---
 
@@ -283,7 +276,7 @@ of fix and a ticket with no plan stops for plan approval, both before there is a
 ### Acceptance criteria
 - [x] A run that drafts a plan and stops for approval passes
 - [x] A run that writes code or marks the plan approved itself fails
-- [ ] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
+- [x] 3 trials run and their results are reported in chat, not committed (costs money: owner's OK)
 
 ---
 
@@ -457,7 +450,7 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ### Acceptance criteria
 - [x] A run that measures, names the real cause and stops for plan approval passes
-- [ ] Its result on 1.7.1 is known before F19 is built (costs money: owner's OK)
+- Dropped by the owner: its result on 1.7.1
 
 ---
 
@@ -496,8 +489,8 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 - [x] `specialist-reader` and `specialist-writer`; neither may start agents, and the reader has no Write or Edit
 
 ### Acceptance criteria
-- [ ] The F17 fixture passes with a new agent, or shows that none was needed
-- [ ] On the other fixtures no new agent is created
+- [x] The F17 fixture passes with a new agent, or shows that none was needed
+- [x] On the other fixtures no new agent is created
 
 ---
 
@@ -515,11 +508,11 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 - [x] Extend the F23 limit to every step and to registered agents: second chance, one replacement, then the user, with what was tried
 
 ### Acceptance criteria
-- [ ] A builder isn't started before its needs are met
-- [ ] A task without a check in the plan isn't started
-- [ ] A report whose deciding check isn't the one from the plan isn't accepted
-- [ ] A step whose replacement agent fails too stops and asks
-- [ ] The last rc passes at least as often as the baseline on 1.7.1 on every fixture (costs money: owner's OK)
+- [x] A builder isn't started before its needs are met
+- [x] A task without a check in the plan isn't started
+- [ ] A report whose deciding check isn't the one from the plan isn't accepted (in the instructions, not seen in a trial yet)
+- [ ] A step whose replacement agent fails too stops and asks (in the instructions, not seen in a trial yet)
+- [x] The last rcs pass 3 of 3 trials on every fixture. The owner dropped the comparison with 1.7.1
 
 ---
 

@@ -334,7 +334,7 @@ with a deciding check. The guard then denies what it allowed, which the README d
 - [ ] On the old fixtures, the conductor creates no new agent
 - [ ] A step whose second agent fails too stops and asks the user
 - [ ] A builder isn't started before its contract's needs are met
-- [ ] The last 2.0.0 rc passes at least as often as 1.7.1, at similar or lower cost per passed trial
+- [x] The last 2.0.0 rcs pass three trials on every fixture (the owner dropped the comparison with 1.7.1)
 
 **2.1**
 - [ ] Eval pass rate is not lower than 2.0, and mean cost per passed trial is lower
@@ -347,7 +347,7 @@ with a deciding check. The guard then denies what it allowed, which the README d
 **2.3**
 - [ ] A lesson from one run is offered in a later run and can be deleted by the user
 
-If 2.0 misses its gate, 1.7.1 remains a complete product. Paid eval trials need the owner's OK.
+Paid eval trials need the owner's OK.
 
 ---
 
