@@ -237,7 +237,7 @@ DEFAULT_DESTRUCTIVE = [
 ]
 DB_CLIENT = re.compile(r"\b(psql|mysql|mariadb|sqlite3|pgcli|mycli|clickhouse-client|mongosh|redis-cli)\b")
 SQL_WRITE = re.compile(
-    r"\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|replace|merge|copy|"
+    r"\b(insert|update|delete|drop|alter|truncate|create|grant|revoke|replace(?!\s*\()|into\s+(outfile|dumpfile)|merge|copy|"
     r"vacuum|call|do|set\s+role|reindex|cluster|comment\s+on|lock|upsert)\b",
     re.IGNORECASE,
 )
@@ -248,7 +248,7 @@ GIT_MUTATING = {
     "worktree", "update-index", "update-ref", "notes", "submodule", "fetch", "gc",
     "prune", "filter-branch", "replace", "init", "clone", "config",
 }
-WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "ionice", "command", "builtin", "exec"}
+WRAPPERS = {"sudo", "env", "time", "nohup", "nice", "ionice", "command", "builtin", "exec", "setsid", "stdbuf"}
 WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown",
               "truncate", "dd", "install", "patch", "rsync", "unlink", "shred"}
 # The options that make these edit a file in place, alone or in a cluster (sed -Ei, perl -pi).
@@ -770,7 +770,8 @@ QUOTED_OR_NEWLINE = re.compile(r"'[^']*'|\"(?:[^\"\\]|\\.)*\"|\\.|\n", re.S)
 def tokenize(cmd: str) -> list[str]:
     def newline(m: re.Match[str]) -> str:
         # A newline ends a command, but not in quotes, and "\\" before it continues the line.
-        return {"\n": " ; ", "\\\n": ""}.get(m.group(0), m.group(0))
+        # An escaped parenthesis is a word (find \\( -name a \\)), so it keeps its backslash.
+        return {"\n": " ; ", "\\\n": "", "\\(": r'"\("', "\\)": r'"\)"'}.get(m.group(0), m.group(0))
     lex = shlex.shlex(QUOTED_OR_NEWLINE.sub(newline, cmd), posix=True, punctuation_chars=";&|<>()")
     lex.whitespace_split = True
     lex.commenters = ""
@@ -1325,9 +1326,10 @@ def strip_wrappers(words: list[str]) -> list[str]:
         elif w[0] == "function" and len(w) > 1:
             del w[:2]
         elif os.path.basename(w[0]) in WRAPPERS:
-            w.pop(0)
+            wrapper = os.path.basename(w.pop(0))
             while w and w[0].startswith("-"):
-                w.pop(0)
+                if w.pop(0) in ("-i", "-o", "-e") and wrapper == "stdbuf":
+                    w = w[1:]  # stdbuf -o 0: this option takes a value
         elif w[0] == "timeout":
             w.pop(0)
             while w and (w[0].startswith("-") or re.fullmatch(r"[\d.]+[smhd]?", w[0])):
@@ -1351,13 +1353,65 @@ def git_sub(words: list[str]) -> str | None:
     return None
 
 
+NO_FILE = re.compile(r"&?\d|-|/dev/(null|stdout|stderr|tty)")
+ANY_FILE = "any-file"  # stands for the files in a folder when the command doesn't name them
+
+
+def option_values(words: list[str], flags: str | None, short: str | None, long: str | None) -> list[str]:
+    """The values of an option: -o x, -ox, --output x, --output=x, and -sLo x with other `flags` before it."""
+    out: list[str] = []
+    for i, word in enumerate(words):
+        value = None
+        if short and (m := re.fullmatch(rf"-[{flags}]*{short}(.*)", word, re.S)):
+            value = m.group(1)
+        elif long and word.partition("=")[0] == long:
+            value = word.partition("=")[2]
+        if value is not None:
+            out += [value] if value else words[i + 1:i + 2]
+    return out
+
+
+def output_targets(name: str, words: list[str]) -> list[str]:
+    """What curl, sort, git, find, tar and unzip write, when their options make them write."""
+    args = [a for a in words[1:] if not a.startswith("-")]
+    if name == "git":
+        return option_values(words, None, None, "--output")
+    if name == "sort":
+        return option_values(words, "bdfghiMnRrVcCmsuz", "o", "--output")
+    if name == "curl":
+        flags = "0-46aBfgGiIjJklLMnNOpqRsSvZ#"
+        folder = (option_values(words, None, None, "--output-dir") or [""])[-1]
+        targets = [t if NO_FILE.fullmatch(t) else os.path.join(folder, t) for t in option_values(words, flags, "o", "--output")]
+        if any(re.match(rf"-[{flags}]*O|--remote-name", w) for w in words):
+            names = [os.path.basename(a.split("?")[0]) for a in args if "/" in a and " " not in a and a != folder]
+            targets += [os.path.join(folder, n or ANY_FILE) for n in names or [""]]
+        return targets
+    folders: list[str] = []
+    if name == "find" and "-delete" in words:
+        rest = words[1:]
+        while rest and re.fullmatch(r"-[HLP]|-O\d", rest[0]):
+            rest = rest[1:]
+        end = next((i for i, w in enumerate(rest) if re.match(r"-|\\?\(|!", w)), len(rest))
+        folders = rest[:end] or ["."]
+    elif name == "tar" and len(words) > 1:
+        flags = "^-fCbTXIgKNVHLF"  # all but those that take a value
+        first = words[1] if not words[1].startswith("-") else ""  # tar xzf
+        extracts = "x" in first or any(re.match(rf"-[{flags}]*x|--(extract|get)$", w) for w in words)
+        prints = "O" in first or any(re.match(rf"-[{flags}]*O|--to-stdout$", w) for w in words)
+        if extracts and not prints:
+            folders = option_values(words, flags, "C", "--directory")[-1:] or ["."]
+    elif name == "unzip" and args and not any(re.match(r"-[^-dxP]*[clptvzZ]", w) for w in words):
+        folders = option_values(words, "^-dxP", "d", None)[-1:] or ["."]
+    return [os.path.join(f, ANY_FILE) for f in folders]
+
+
 def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
     targets = [tgt for op, tgt in redirs
                if op.startswith(">") or op in ("&>", "&>>", "<>")]
-    targets = [t for t in targets if t and not re.fullmatch(r"&?\d|-|/dev/(null|stdout|stderr|tty)", t)]
+    name = os.path.basename(words[0]) if words else ""
+    targets = [t for t in targets + output_targets(name, words) if t and not NO_FILE.fullmatch(t)]
     if not words:
         return targets
-    name = os.path.basename(words[0])
     args = [a for a in words[1:] if not a.startswith("-")]
     if name == "tee":
         targets += args
