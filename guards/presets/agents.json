@@ -4,8 +4,7 @@
   "test-author": { "scoped-writer": { "paths": [
     "tests/**", "**/tests/**", "**/__tests__/**", "**/*_test.go", "cypress/**", "**/database/factories/**",
     "**/*.test.js", "**/*.test.jsx", "**/*.test.ts", "**/*.test.tsx", "**/*.test.mjs", "**/*.test.cjs", "**/*.test.mts", "**/*.test.cts",
-    "**/*.spec.js", "**/*.spec.jsx", "**/*.spec.ts", "**/*.spec.tsx", "**/*.spec.mjs", "**/*.spec.cjs", "**/*.spec.mts", "**/*.spec.cts",
-    "spec/**", "!spec/**/openapi*", "!spec/**/openapi*/**", "!spec/**/swagger*", "!spec/**/swagger*/**"
+    "**/*.spec.js", "**/*.spec.jsx", "**/*.spec.ts", "**/*.spec.tsx", "**/*.spec.mjs", "**/*.spec.cjs", "**/*.spec.mts", "**/*.spec.cts"
   ] } },
   "builder": { "scoped-writer": { "owned": true } },
   "tester": { "test-runner": {}, "scoped-writer": { "paths": ["test_files/**"] } },

@@ -718,122 +718,26 @@ class DataFinder(GuardCase):
                 self.assertEqual(self.bash("data-finder", f'{into}mysql -e "{sql}"'), want, into + sql)
 
 
-class NeedlessDenials(GuardCase):
-    """Everyday work that is allowed, next to the real writes that stay denied."""
-
-    WRITERS = ("planner", "test-author", "builder", "tester", "debugger", "docs-keeper")
-    READERS = ("scout", "reviewer", "auditor", "data-finder", "scribe", "assessor")
+class TestAndDocsPaths(GuardCase):
+    """Where test-author and docs-keeper may write."""
 
     def check(self, role: str | None, want: str, *cmds: str) -> None:
         for cmd in cmds:
             with self.subTest(role=role, cmd=cmd):
                 self.assertEqual(self.bash(role, cmd), want)
 
-    def test_every_specialist_may_use_a_scratch_folder(self) -> None:
-        for role in self.WRITERS + self.READERS:
-            self.check(role, "allow", "git log > /tmp/x", "mkdir -p /tmp/x")
-        self.check("scout", "allow", "git log | tee -a /tmp/x/log.txt", "touch /tmp/x", "git log >> /tmp/x 2>&1",
-                   "mkdir -p /tmp/x && git log > /tmp/x/log.txt && grep -c fix /tmp/x/log.txt")
-
-    def test_only_new_files_in_the_scratch_folder(self) -> None:
-        for role in ("scout", "builder"):
-            self.check(role, "deny", "rm -rf /tmp/x", "mv README.md /tmp/x", "cp README.md /tmp/x", "ln -s / /tmp/x",
-                       "sed -i s/a/b/ /tmp/x", "tar xf a.tar -C /tmp/x", "find /tmp/x -delete", "cp README.md /tmp/x > /tmp/log",
-                       "echo x > /tmp", "echo x > /tmpfoo/x", "echo x > /tmp/../etc/x", "echo x > /tmp/$X", "echo x > ~/.bashrc",
-                       "tee /tmp/{a,../etc/x}", "echo x > /tmp/.git/hooks/pre-commit", "echo x > /tmp/a /etc/x > /etc/x",
-                       "docker compose exec app sh -c 'echo x > /tmp/a'")
-            self.assertEqual(self.write(role, "/tmp/x"), "deny")
-
-    def test_the_project_is_no_scratch_folder(self) -> None:
-        with tempfile.TemporaryDirectory(dir="/tmp") as folder:
-            Path(folder, "link").symlink_to(self.root)
-            Path(folder, "etc").symlink_to("/etc")
-            Path(folder, "other", ".git").mkdir(parents=True)
-            for role in ("scout", "builder"):
-                self.check(role, "deny", f"echo x > {self.root}/composer.json", f"echo x > {folder}/link/composer.json",
-                           f"echo x > {folder}/etc/x", f"echo x > {folder}/other/src/a.py")
-
-    def test_nothing_runs_from_the_scratch_folder(self) -> None:
-        for role in ("scout", "builder", "tester"):
-            self.check(role, "deny", "bash /tmp/x.sh", "echo 'rm -rf src' > /tmp/x.sh && bash /tmp/x.sh", "/tmp/x.sh", ". /tmp/x.sh",
-                       "bash -x /tmp/x.sh", "cd /tmp && bash x.sh", "cd /tmp && ./x.sh", "bash < /tmp/x.sh", "cat /tmp/x.sh | bash",
-                       "bash <(cat /tmp/x.sh)", 'eval "$(cat /tmp/x.sh)"', "bash -c '. /tmp/x.sh'", "python3 /tmp/x.py",
-                       "python3 < /tmp/x.py", "php -d memory_limit=-1 /tmp/x.php", "make -f /tmp/Makefile", "awk -f /tmp/x README.md",
-                       "sed -n -f /tmp/x README.md", "cat /tmp/x | xargs -I{} sh -c '{}'", "xargs -a /tmp/x sh -c",
-                       "timeout 5 bash /tmp/x.sh", "find . -exec sh /tmp/x.sh ';'", "F=/tmp/x.sh; bash $F", "cd /tmp && cat x.sh | bash",
-                       "dd if=/tmp/x.sh | sh", "make -C /tmp/x", "cd /tmp/x && make", "cd /tmp/x && npm run a", "npm --prefix /tmp/x run a",
-                       "npm --prefix=/tmp/x run a", "bash --rcfile /tmp/x -i", "nohup bash /tmp/x.sh > /tmp/log")
-        self.check("scout", "allow", "cat /tmp/x", "grep a /tmp/x", "awk '{print $1}' /tmp/x", "python3 -m json.tool /tmp/x.json",
-                   "python3 -m json.tool < /tmp/x.json", "python3 tools/report.py /tmp/x.json", "bash tools/lint.sh > /tmp/out.txt",
-                   "cat /tmp/files.txt | xargs grep fix", "bash -c 'git log > /tmp/x'",
-                   "npm run lint -- -o /tmp/x.txt", "make lint > /tmp/x.txt", "timeout 5 grep bash /tmp/x", "find /tmp/x -name '*.txt'",
-                   "bash tools/lint.sh | tee /tmp/out.txt", "cat /tmp/x.json | python3 tools/report.py")
-
-    def test_a_scratch_file_is_only_read_by_the_command_that_writes_it(self) -> None:
-        for role in ("scout", "builder"):
-            self.check(role, "deny", *(f"echo x > /tmp/x.sh && {use}" for use in (
-                "uv run /tmp/x.sh", "npx tsx /tmp/x.sh", "crontab /tmp/x.sh", "ssh h < /tmp/x.sh", "nice -n 5 bash /tmp/x.sh",
-                "git -c core.pager='sh /tmp/x.sh' log", "while read l; do $l; done < /tmp/x.sh", "cat /tmp/x.sh | ts-node",
-                "cat /tmp/x.sh | while read l; do $l; done", 'bash -c "$(cat /tmp/x.sh)"', "for l in $(cat /tmp/x.sh); do $l; done",
-                "cd /tmp && uv run x.sh", "awk 'BEGIN{system(\"sh /tmp/x.sh\")}'", "find /tmp/x.sh -exec {} ';'")),
-                "F=/tmp/x.sh; echo x > $F; $F", "echo x | tee /tmp/x.sh | ts-node", "bash -c \"$(cat /tmp/x.sh)\"")
-        self.check("scout", "allow", "npm run build > /tmp/x 2>&1; tail -n 20 /tmp/x", "git log | tee /tmp/x | tail -n 5",
-                   "git log > /tmp/x && git status", "git log > /tmp/x; grep fix /tmp/x | sort | uniq -c", "find /tmp/x -name a | wc -l")
-
-    def test_after_a_scratch_file_is_written_only_readers_follow(self) -> None:
-        for role in ("scout", "builder"):
-            self.check(role, "deny", *(f"echo x > /tmp/x.sh && {use}" for use in (
-                "bash //tmp/x.sh", "bash /t*/x.sh", "bash /{tmp,x}/x.sh", "ruby -I/tmp -rx -e 1", "env -C / bash tmp/x.sh",
-                "bash /private/tmp/x.sh", "BASH_ENV=/tmp/x.sh bash -c true", "PYTHONPATH=/tmp python3 -m x",
-                "NODE_OPTIONS='--require /tmp/x.sh' node tools/a.js", "sed -n '1e bash /tmp/x.sh' README.md", "sed 's/$//e' /tmp/x.sh",
-                "rg --pre bash a /tmp/x.sh", "sort --compress-program=/tmp/x.sh README.md", "D=/t; bash ${D}mp/x.sh", "npm test",
-                "LD_PRELOAD=/tmp/x.sh cat a", "find / -name x.sh -exec bash {} ';'", "git -c core.pager=x log", "./cat a")),
-                "for i in 1 2; do bash $D/x.sh; echo x > /tmp/x.sh; done", "bash $D/x.sh & echo x > /tmp/x.sh",
-                "cat() { bash $D/x.sh; }; echo x > /tmp/x.sh; cat a", "trap 'bash $D/x.sh' EXIT; echo x > /tmp/x.sh",
-                "alias cat='bash $D/x.sh'; echo x > /tmp/x.sh; cat a", "bash //tmp/x.sh | tee /tmp/x.sh", "uv run /tmp/x.sh | tee /tmp/x.sh",
-                "bash -c 'echo x > /tmp/x.sh'; bash $D/x.sh", "echo x > /tmp/x.sh; echo $(bash $D/x.sh)",
-                "PATH=$D:$PATH; echo x > /tmp/cat; cat a", "bash -c 'echo x > /tmp/x.sh'; bash $D/x.sh > /tmp/y")
-        self.check("scout", "allow", "php artisan route:list | tee /tmp/r.txt", "php artisan route:list > /tmp/r.txt; tail /tmp/r.txt",
-                   "php artisan about; cat /tmp/r.txt", "cat /tmp/r.txt; php --version", "git log > /tmp/x; sed -n 1,20p /tmp/x",
-                   "git log > /tmp/x || true; wc -l /tmp/x", "npm run build 2>&1 | tee /tmp/x | grep -i error",
-                   "npx eslint $(git diff --name-only) > /tmp/x")
-
-    def test_words_in_sql_values_and_show_create(self) -> None:
-        for sql in ("SELECT id FROM t WHERE status='update'", "SELECT id FROM t WHERE a IN ('delete', 'it''s create')",
-                    "SHOW CREATE TABLE t", "show create view v", "SELECT 1; SHOW CREATE TABLE t",
-                    "SHOW CREATE TABLE t\\G", "SELECT count(*), max(id) FROM t WHERE lower(a) = 'update'"):
-            for into in ("", "docker compose exec db "):
-                self.check("data-finder", "allow", f'{into}mysql -e "{sql}"', f'{into}mysql -uroot -Ne "{sql}"')
-        self.check("data-finder", "allow", "mysql -e 'SELECT id FROM t WHERE status=\"update\"'",
-                   """psql --command="SELECT id FROM t WHERE a='drop'" """, """sqlite3 a.db "SELECT id FROM t WHERE a='drop'" """)
-
-    def test_real_sql_writes_stay_denied(self) -> None:
-        for sql in ("SELECT 'a'; DELETE FROM t", "UPDATE t SET a='x'", "SHOW CREATE TABLE t; DROP TABLE t", "CREATE TABLE x AS SELECT 'a'",
-                    "SELECT 1 AS a CREATE TABLE t", "SELECT 1 -- '\n; DELETE FROM t; -- '", "SELECT 1 # '\n; DELETE FROM t; # '",
-                    "SELECT 1 /* ' */; DELETE FROM t; SELECT ' '", "PREPARE s FROM 'DELETE FROM t'; EXECUTE s",
-                    "SELECT dblink_exec('x', 'DELETE FROM t')", "SELECT query_to_xml('DELETE FROM t RETURNING *', true, true, '')",
-                    "DO 'BEGIN DELETE FROM t; END'", "SELECT 1 AS [a']; DELETE FROM t; SELECT 1 AS [']",
-                    "SELECT cron.schedule('* * * * *', 'DELETE FROM t')", "SELECT run ('DELETE' || ' FROM t')",
-                    "WITH a AS (SELECT run_it('DROP TABLE t')) SELECT 1", "SELECT 'a; DELETE FROM t"):
-            self.check("data-finder", "deny", f'mysql -e "{sql}"')
-        self.check("data-finder", "deny", "mysql -e 'UPDATE t SET a=1'", "bash -c \"mysql -e 'UPDATE t SET a=1'\"",
-                   "docker compose exec db sh -c \"mysql -e 'DELETE FROM t'\"", "ssh h \"mysql -e 'DELETE FROM t'\"",
-                   "echo \"UPDATE t SET a='x'\" | mysql", "mysql <<< \"DELETE FROM t WHERE a='x'\"",
-                   """psql -c "SELECT '\\'; DELETE FROM t; --'" """, """mysql -e 'SELECT "\'"'"'"; DELETE FROM t; SELECT "\'"'"'"' """,
-                   """mysql -e "SELECT 'x'" -e "DELETE FROM t" """, """psql -c "SELECT \\$\\$ ' \\$\\$; DELETE FROM t; SELECT ' '" """)
-
     def test_where_tests_are_written(self) -> None:
-        for path in ("spec/a_spec.rb", "spec/factories/users.rb", "src/a.test.ts", "src/a.spec.jsx", "src/__tests__/a.ts",
+        for path in ("src/a.test.ts", "src/a.spec.jsx", "src/__tests__/a.ts",
                      "pkg/a_test.go", "cypress/e2e/a.cy.ts", "database/factories/F.php"):
             self.assertEqual(self.write("test-author", path), "allow", path)
-        for path in ("src/a.ts", ".env.test.local", "config/app.test.php", "src/test.go", "spec/openapi.yaml", "spec/v1/swagger.json",
-                     "spec/openapi/paths.yaml", "spec/OpenAPI.yaml", "spec/v1/Swagger.json", "database/seeders/S.php", "cypress/package.json", "spec/dummy/db/migrations/1.rb",
+        for path in ("src/a.ts", ".env.test.local", "config/app.test.php", "src/test.go", "spec/openapi.yaml",
+                     "database/seeders/S.php", "cypress/package.json",
                      "vendor/a/src/a.test.ts", ".claude/orchestra/a.test.ts"):
             self.assertEqual(self.write("test-author", path), "deny", path)
         for role in ("builder", "tester", "docs-keeper", "scout"):
             self.assertEqual(self.write(role, "lib/a.test.ts"), "deny", role)
         self.check("test-author", "deny", "mkdir -p src/new", "mkdir ../x", "mkdir -p ~/x", "mkdir CLAUDE.md")
-        self.check("test-author", "allow", "mkdir -p src/__tests__/a", "mkdir -p spec/models", "mkdir -p database/factories/a")
+        self.check("test-author", "allow", "mkdir -p src/__tests__/a", "mkdir -p database/factories/a")
 
     def test_where_docs_are_written(self) -> None:
         for path in ("README.md", "CHANGELOG.md", "docs/openapi.yaml", "docs/api/openapi.json"):
@@ -855,7 +759,8 @@ class LostWork(GuardCase):
             "git checkout -b src", "git reset", "git reset --soft HEAD~1", "git reset -- a", "git clean -n", "git clean -fdn",
             "git clean --dry-run -fd", "git restore --staged .", "git branch", "git branch -d x", "git branch --list", "gh pr list",
             "gh pr view 1", "gh pr create --dry-run", "gh pr create --fill --dry-run", "gh pr comment 1 --body 'use gh pr create'",
-            "gh issue create --title 'the pr create flow'", "git checkout -b x origin/main", "git checkout -t origin/x", "echo 'git reset --hard'")
+            "gh issue create --title 'the pr create flow'", "git checkout -b x origin/main", "git checkout -t origin/x",
+            "git switch -cfix", "git switch -Cfix", "git checkout -bfix", "git checkout --orphan x main", "echo 'git reset --hard'")
 
     def setUp(self) -> None:
         super().setUp()

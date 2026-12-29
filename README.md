@@ -165,20 +165,11 @@ Conductor rules, and rules for other subagents, apply only while
 `.claude/orchestra/run.json` exists. The conductor creates that file when a run starts and
 deletes it when the run ends. In any other session the plugin does nothing.
 
-**Scratch folder.** Specialists, also read-only ones, may make new files in `/tmp` for long output: with `>`, `tee`,
-`mkdir` and `touch`, and with the full path. Deleting, moving, copying and linking there stay denied, and so do hidden
-files, a repository in `/tmp`, and links that lead out of it. Because the guard can't see what is in a file, a
-specialist may not run one from there with a shell or a common interpreter (`bash /tmp/x.sh`, `cat /tmp/x.sh | sh`,
-`make -C /tmp/x`), and after a command has written a file there, only plain readers may follow in it (`cat`, `grep`, `tail`…).
-
-**Reading a database.** `SHOW CREATE` is allowed, and a word inside a text is no write: `WHERE status='update'`. If the
-SQL has comments, backslashes, `$`, `[`, both kinds of quotes or a function that the guard doesn't know, such a word
-still counts as one.
-
 **Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
 by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir`, `sed -i`,
 `curl -o`, `sort -o`, `git diff --output`, `find -delete`, and `tar` or `unzip` extracting files. It does not catch a script that writes files itself, such as `python -c "open(...)"`, or git
 commands that change files, such as `git stash pop` or `git switch main`.
+Specialists can't write to `/tmp` either; the tester and debugger have `test_files/` for that.
 It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` as text, not as
 commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
 line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` are checked too.
@@ -270,8 +261,6 @@ Each list key replaces the default. An `extra_<key>` key adds to the default ins
 
 Paths in `approval_paths`, `migration_paths` and `conductor_only_paths` are conductor-only:
 every other agent is denied, and the conductor asks you first for approval and migration paths.
-A path that starts with `!` is left out of a role's scope: `["spec/**", "!spec/**/openapi*"]`.
-
 Files under `tests/` and `docs/` are not treated as migrations.
 
 ```json
