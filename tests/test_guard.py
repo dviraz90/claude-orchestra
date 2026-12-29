@@ -1114,6 +1114,106 @@ class DeployRules(GuardCase):
         self.assertEqual(self.bash("builder", "terraform apply"), "allow")
 
 
+class Containers(GuardCase):
+    """A command run inside a container follows the same rules as one typed directly."""
+
+    INTO = ("docker compose exec app", "docker exec app", "docker-compose exec app", "docker compose run app",
+            "docker-compose run --rm app", "docker run php:8.3", "docker container exec app", "podman exec app",
+            "podman compose exec app")
+
+    def check(self, role: str | None, want: str, *commands: str) -> None:
+        for cmd in commands:
+            with self.subTest(role=role, cmd=cmd):
+                self.assertEqual(self.bash(role, cmd), want)
+
+    def test_every_way_into_a_container(self) -> None:
+        self.start_run()
+        for into in self.INTO:
+            self.check(None, "ask", f"{into} composer require a/b")
+            self.check("builder", "deny", f"{into} composer require a/b")
+
+    def test_the_conductor_is_asked(self) -> None:
+        self.start_run()
+        for into in self.INTO[:2]:
+            self.check(None, "ask", f"{into} composer update", f"{into} npm install x", f"{into} git commit -m x",
+                       f"{into} php artisan migrate")
+            self.check(None, "deny", f"{into} git push")
+
+    def test_a_builder_runs_no_tests_and_changes_no_dependencies(self) -> None:
+        for into in self.INTO[:2]:
+            self.check("builder", "deny", f"{into} php artisan test", f"{into} vendor/bin/phpunit", f"{into} npm install x",
+                       f"{into} php vendor/bin/phpunit", f"{into} git commit -m x", f"{into} php artisan migrate")
+        self.check("builder", "deny", "docker compose exec db mysql -e 'x' && docker compose exec app git push")
+        self.check("data-finder", "deny", 'docker compose exec db mysql -e "DELETE FROM t"')
+        self.check("data-finder", "allow", 'docker compose exec db mysql -e "SELECT 1"')
+
+    def test_tests_started_with_php(self) -> None:
+        self.check("builder", "deny", "php vendor/bin/phpunit", "php vendor/bin/pest", "php bin/phpunit",
+                   "php -d memory_limit=-1 vendor/bin/phpunit --filter x", "php -dmemory_limit=-1 vendor/bin/pest",
+                   "php -d memory_limit=-1 artisan test", "php8.3 vendor/bin/phpunit")
+        self.check("builder", "allow", "php -v", "php artisan route:list", "php tools/pest/convert.php")
+
+    def test_options_before_the_container(self) -> None:
+        for cmd in ("docker compose exec -u www app", "docker compose exec -T app", "docker compose exec -e A=b -w /app app",
+                    "docker compose -f file.yml -p name --env-file x exec app", "docker compose --profile dev exec --index 2 app",
+                    "docker exec -it app", "docker exec -itu www app", "docker exec -uwww app", "docker exec --user=www app",
+                    "docker --context x exec --env-file x app", "docker-compose -f a.yml -f b.yml exec -T app",
+                    "docker run --rm -it -v .:/app -w /app --network host php:8.3", "sudo docker exec app",
+                    "docker compose run --rm --no-deps -e A=b app", "A=1 docker compose exec app",
+                    "docker compose exec app env A=1"):
+            self.check("builder", "deny", f"{cmd} composer require a/b", f"{cmd} vendor/bin/phpunit")
+
+    def test_scripts_for_a_shell_in_the_container(self) -> None:
+        self.check("builder", "deny", "docker compose exec app sh -c 'cd /app && composer require a/b'",
+                   "docker exec -it app bash -lc 'vendor/bin/phpunit'", "docker exec -i app sh <<< 'git push'",
+                   "echo 'git push' | docker exec -i app sh", "docker exec -i app bash <<EOF\ngit push\nEOF",
+                   "bash -c 'docker compose exec app git push'", "echo a/b | xargs docker exec app composer require",
+                   "ssh host 'docker exec app composer update'")
+        self.start_run()
+        self.check(None, "ask", "docker compose exec app sh -c 'cd /app && composer require a/b'",
+                   "docker compose exec app bash -c 'git commit -m x'")
+
+    def test_an_image_or_service_that_is_the_tool(self) -> None:
+        self.check("builder", "deny", "docker run --rm -v .:/app composer require a/b", "docker compose run --rm composer update",
+                   "docker run composer:2 composer require a/b", "docker run alpine/git push", "docker compose run phpunit",
+                   "docker run --entrypoint composer php:8.3 require a/b", "docker run --entrypoint=sh x -c 'git push'")
+        self.start_run()
+        self.check(None, "ask", "docker run composer require a/b", "docker run composer composer require a/b")
+
+    def test_harmless_commands(self) -> None:
+        self.start_run()
+        for role in (None, "builder", "reviewer"):
+            self.check(role, "allow", "docker compose exec app php -v", "docker compose exec app ls", "docker compose up -d",
+                       "docker ps", "docker compose exec app", "docker compose exec app git status", "docker run --rm alpine",
+                       "docker compose exec app sh", "docker compose exec app npm ci", "docker logs app",
+                       "docker compose exec app cat composer.json 2>/dev/null", "docker compose exec app echo git push")
+
+    def test_the_tester_runs_tests_one_at_a_time(self) -> None:
+        self.check("tester", "allow", "docker compose exec app php artisan test")
+        self.start_run()
+        self.check(None, "deny", "vendor/bin/phpunit", "docker exec app vendor/bin/phpunit")
+
+    def test_specialists_write_nothing_in_a_container(self) -> None:
+        self.check("builder", "deny", "docker compose exec app rm src/app/x.py", "docker compose exec app sh -c 'echo x > /tmp/a'",
+                   "docker compose exec app sed -i s/a/b/ /app/src/app/x.py", "docker compose exec app mkdir src/app/new")
+        self.check("reviewer", "deny", "docker compose exec app touch x")
+        # the shell outside the container writes this one
+        self.check("builder", "allow", "docker compose exec app php -v > src/app/version.txt")
+
+    def test_a_cd_in_a_container_does_not_move_the_project(self) -> None:
+        self.check("test-author", "allow", "docker exec app sh -c 'cd /app && ls'; bash -c 'echo x > tests/a.txt'")
+
+    def test_the_conductors_writes_in_a_container(self) -> None:
+        self.start_run()
+        self.check(None, "ask", "docker compose exec app sed -i s/a/b/ /var/www/html/composer.json",
+                   "docker compose exec app rm package.json", "docker compose exec app cp /tmp/composer.json /app",
+                   "docker compose exec app rm /app/database/migrations/x.php",
+                   "docker compose exec app sh -c 'cd /app/database/migrations && rm x.php'")
+        self.check(None, "deny", "docker compose exec app rm /app/vendor/pkg/a.php")
+        self.check(None, "allow", "docker compose exec app rm /tmp/x", "docker compose exec app chmod -R 775 storage",
+                   "docker compose exec app mkdir -p database/migrations")
+
+
 class Config(GuardCase):
     def test_config_overrides(self) -> None:
         (self.root / ".claude" / "orchestra.json").write_text(json.dumps({

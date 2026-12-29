@@ -130,11 +130,13 @@ TEST_RUNNERS = " and ".join(sorted(role for role, rules in AGENT_RULES.items() i
 UNREGISTERED = "unregistered agent"
 AGENT_RULES[UNREGISTERED] = UNREGISTERED_RULES
 
+_PHP = r"^(\S*/)?php[0-9.]*\s+(-[cdz]\s+\S+\s+|-\S+\s+)*"  # with its options: php -d memory_limit=-1
 DEFAULT_TEST_PATTERNS = [
     r"^(\S*/)?pytest\b", r"^python[0-9.]*\s+-m\s+(pytest|unittest)\b",
     r"^(uv|poetry|pipenv|hatch|pdm)\s+run\s+(python[0-9.]*\s+-m\s+)?pytest\b",
     r"^(tox|nox)\b",
-    r"^(\S*/)?(phpunit|pest|paratest|codecept|behat)\b", r"^php\s+artisan\s+(test|dusk)\b",
+    r"^(\S*/)?(phpunit|pest|paratest|codecept|behat)\b", _PHP + r"artisan\s+(test|dusk)\b",
+    _PHP + r"(\S*/)?(phpunit|pest|paratest|codecept|behat)(\.phar)?(\s|$)",
     r"^composer\s+(run(-script)?\s+)?test\b",
     r"^(npm|pnpm|yarn|bun)\s+(run\s+)?(test|e2e|test:\S+)\b",
     r"^npx\s+(jest|vitest|mocha|cypress\s+run|playwright\s+test)\b",
@@ -263,6 +265,17 @@ MAX_NESTING = 5
 XARGS = "$FILES_FROM_XARGS"  # stands for arguments that xargs reads and the guard can't see
 XARGS_TAKES_VALUE = re.compile(r"-[0rtpxo]*[aEILnPsd]|--(arg-file|delimiter|max-args|max-procs|max-chars|process-slot-var)")
 SSH_TAKES_VALUE = re.compile(r"-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSWw]")
+# docker exec, docker compose run and the like. An option that isn't in these lists takes a value.
+CONTAINER_TOOLS = {"docker", "podman", "docker-compose", "podman-compose"}
+CONTAINER_FLAGS = {
+    "--all-resources", "--build", "--compatibility", "--debug", "--detach", "--disable-content-trust", "--dry-run",
+    "--env-host", "--init", "--interactive", "--no-TTY", "--no-deps", "--no-healthcheck", "--no-hosts", "--no-tty",
+    "--oom-kill-disable", "--privileged", "--publish-all", "--quiet", "--quiet-build", "--quiet-pull", "--read-only",
+    "--remote", "--remove-orphans", "--replace", "--rm", "--rmi", "--service-ports", "--sig-proxy", "--tls",
+    "--tlsverify", "--tty", "--use-aliases", "--use-api-socket", "--verbose"}
+CONTAINER_TAKES_VALUE = re.compile(r"-[DPTdiqt]*[^-DPTdiqt]")
+# Images and services that are often the tool itself: docker run composer require x
+TOOL_IMAGES = {"composer", "npm", "pnpm", "yarn", "git", "phpunit", "pest", "pytest"}
 # Commands that write no file, so they may share a command line with one that needs approval.
 BESIDE_ASK = BLOCK_OPEN | BLOCK_CLOSE | {
     ":", "[", "cat", "cd", "date", "echo", "exit", "export", "false", "grep", "head", "ls",
@@ -919,6 +932,10 @@ def scan(cmd: str, i: int, nested: bool, found: Found, depth: int = 0) -> tuple[
 Segment = tuple[str, list[str], str]  # (separator before, tokens, separator after)
 
 
+class InContainer(list[Segment]):
+    """Segments that run inside a container, so their paths aren't project paths."""
+
+
 def split_segments(toks: list[str]) -> list[Segment]:
     """Split on separators. Parentheses stay as segments of their own."""
     out: list[Segment] = []
@@ -969,6 +986,40 @@ def heredocs_only_copied(segs: list[Segment]) -> bool:
     return True
 
 
+def container_command(words: list[str]) -> list[str]:
+    """The command that `docker exec`, `docker compose run` and the like run in a container, or []."""
+    if not words or os.path.basename(words[0]) not in CONTAINER_TOOLS:
+        return []
+    rest, action, entrypoint = words[1:], "", []
+    while rest:
+        word = rest.pop(0)
+        if word.startswith("-") and len(word) > 1:
+            name, _, value = word.partition("=")
+            takes = name not in CONTAINER_FLAGS if word.startswith("--") else CONTAINER_TAKES_VALUE.fullmatch(word)
+            if takes and "=" not in word and word != "--":
+                value = rest.pop(0) if rest else ""
+            if name == "--entrypoint" and value:
+                entrypoint = [value]
+        elif action:  # the container, service or image
+            image = re.split("[:@]", os.path.basename(word))[0]
+            if action == "run" and not entrypoint and image in TOOL_IMAGES and rest[:1] != [image]:
+                entrypoint = [image]
+            return entrypoint + rest
+        elif word in ("exec", "run"):
+            action = word
+        elif word not in ("compose", "container"):
+            return []
+    return []
+
+
+def container_script(seg: list[str]) -> str | None:
+    """The command a segment runs in a container, as text to check, or None."""
+    words, redirs = split_redirects(seg)
+    command = container_command(strip_wrappers(words))
+    here = "".join(f" <<< {shlex.quote(text)}" for op, text in redirs if op == "<<<")
+    return shlex.join(command) + here if command else None
+
+
 def shell_script(seg: list[str]) -> str | None:
     """The script this segment gives to a shell to run (`bash -c '...'`, `eval '...'`, `ssh host ...`), or None."""
     return shell_call(seg)[0]
@@ -980,6 +1031,8 @@ def shell_call(seg: list[str]) -> tuple[str | None, bool]:
     stripped = strip_wrappers(words)
     if not stripped:
         return None, False
+    if inside := container_command(stripped):
+        return shell_call(inside + [t for redir in redirs for t in redir])
     here = next((text for op, text in redirs if op == "<<<"), None)
     first = os.path.basename(stripped[0])
     if first == "eval":
@@ -1076,12 +1129,13 @@ def runs_output(segs: list[Segment]) -> bool:
 
 
 def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True,
-             printed_runs: bool = False) -> list[list[Segment]] | None:
+             printed_runs: bool = False, contained: bool = False) -> list[list[Segment]] | None:
     """The command's segments, then those of each command nested in quotes, backticks or a heredoc.
 
     Scripts given to a shell as an argument (`bash -c '...'`) count as nested commands too.
     `runs`: the output of this command may itself be run, so heredoc text is code, not data.
     `printed_runs`: it certainly is, so what `echo` and `printf` print is code too.
+    `contained`: it runs inside a container; what it nests does too.
     None when a part cannot be parsed. Not `strict`: only when the outer command cannot.
     """
     if depth > MAX_NESTING:
@@ -1101,22 +1155,26 @@ def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True,
     if not sure:
         segs.insert(0, ("", ["{"], ""))  # as in an open block: no cd here is certain
     runs = runs or not heredocs_only_copied(segs)
-    out = [segs]
+    out = [InContainer(segs) if contained else segs]
     variables = Variables()
     for _, seg, _ in segs:
         variables.learn(seg)
-    scripts = [script for _, seg, _ in segs if (script := shell_script(seg))]
+    boxed = [script for _, seg, _ in segs if (script := container_script(seg))]
+    scripts = [script for _, seg, _ in segs if not container_script(seg) and (script := shell_script(seg))]
     scripts += [script for i in range(len(segs)) if (script := xargs_command(segs, i))]
     printed_runs = printed_runs or runs_output(segs)
     if printed_runs:
         scripts += [text for _, seg, _ in segs for text in printed(seg)]
-    scripts = [s for script in scripts for s in variables.expand(script)]
-    for sub in found.commands + scripts + (found.heredocs if runs else []):
-        parts = segments(sub, runs, depth + 1, strict, printed_runs and sub in found.commands)
+    nested = [(sub, contained) for sub in found.commands]
+    nested += [(s, contained) for script in scripts for s in variables.expand(script)]
+    nested += [(s, True) for script in boxed for s in variables.expand(script)]
+    nested += [(text, contained) for text in found.heredocs if runs]
+    for sub, inside in nested:
+        parts = segments(sub, runs, depth + 1, strict, printed_runs and sub in found.commands, inside)
         if parts is None:
             if sure and strict:
                 return None
-            parts = [rough_segments(sub)]
+            parts = [InContainer(rough_segments(sub)) if inside else rough_segments(sub)]
         out += parts
     return out
 
@@ -1297,16 +1355,23 @@ def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
 
 
 def approval_for_write(root: Path, name: str, words: list[str], target: str, folder: Path,
-                       cfg: dict[str, Any]) -> Decision:
-    """Decision for a path the conductor's shell command writes: the same as for Edit and Write."""
+                       cfg: dict[str, Any], contained: bool = False) -> Decision:
+    """Decision for a path the conductor's shell command writes: the same as for Edit and Write.
+
+    `contained`: a path in a container. The project may be mounted anywhere in it, so the path
+    counts as every project file it could be: /app/composer.json also as composer.json.
+    """
     if name == "mkdir":
         return "allow", ""  # an empty folder changes nothing
     path = folder / os.path.expanduser(target)
     paths = [target]
-    if target.endswith("/") or path.is_dir():
+    if target.endswith("/") or contained or path.is_dir():
         paths.append(os.path.join(target, "_"))  # anything in it
         if name in {"cp", "mv", "install", "ln", "rsync"}:
             paths += [os.path.join(target, os.path.basename(w)) for w in words[1:-1] if not w.startswith("-")]
+    if contained:
+        parts = [Path(os.path.normpath(folder / p)).parts[1:] for p in paths]
+        return combine([check_path_write(None, root, "/".join(p[i:]), cfg, "/".join(p)) for p in parts for i in range(len(p))])
     return combine([check_path_write(None, root, rel_path(root, p, folder), cfg, p) for p in paths])
 
 
@@ -1382,14 +1447,17 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     for segs in parts:
         for _, seg, _ in segs:
             variables.learn(seg)
-    inner, inner_part = where, 0
+    inner, inner_part, contained, seen = where, 0, False, []
     for part, (before, seg, after) in ((n, seg) for n, segs in enumerate(parts) for seg in segs):
         words, redirs = split_redirects(seg)
         words = strip_wrappers(words)
         if part != inner_part:  # a nested command may run from any folder used so far
-            seen = list(dict.fromkeys(where.seen + inner.seen))
-            inner, inner_part = Cwd(cwd), part
-            inner.dirs, inner.seen = list(seen), seen
+            if not contained:
+                seen = list(dict.fromkeys(seen + inner.seen))
+            contained, inner_part = isinstance(parts[part], InContainer), part
+            inner = Cwd(Path("/") if contained else cwd)
+            if not contained:
+                inner.dirs, inner.seen = list(seen), seen
         inner.enter(before, seg, words)
         dirs = list(inner.dirs)
         inner.leave(before, words, after)
@@ -1446,7 +1514,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
         if targets:
             if role is None:
-                written = [(t, combine([approval_for_write(root, name, words, v, d, cfg)
+                written = [(t, combine([approval_for_write(root, name, words, v, d, cfg, contained)
                                         for v in variables.expand(t) for d in dirs])) for t in targets]
                 decisions += [d for _, d in written]
                 rest = [t for t, d in written if d[0] != "ask"]
@@ -1455,7 +1523,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                     # if they can make Claude Code drop the question: see the end of this function.
                     rest = [t for t in rest if re.search(r"(^|/)\.(?!\.?(/|$))", t)]
                 beside += [f"writes {t}" for t in rest]
-        elif name == "xargs" or ((script := shell_script(seg)) is not None and "$" not in script):
+        elif name == "xargs" or container_command(words) or ((script := shell_script(seg)) is not None and "$" not in script):
             pass  # what it runs is checked as commands of its own
         elif not any(d[0] == "ask" for d in decisions[earlier:]):
             harmless = git_sub(words) in BESIDE_ASK_GIT if name == "git" else name in BESIDE_ASK
@@ -1476,6 +1544,12 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 decisions.append(("deny", f"orchestra guard: {role} is read-only ({name})."))
             elif targets:
                 decisions.append(("deny", f"orchestra guard: {role} is read-only (writes a file)."))
+            continue
+
+        if contained:
+            if targets:
+                decisions.append(("deny", f"orchestra guard: {role} may not write files inside a container, because the "
+                                          "guard can't tell which project files they are. Write them outside it."))
             continue
 
         # scoped roles: each written path must be in scope
