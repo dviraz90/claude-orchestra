@@ -1,6 +1,7 @@
 {
   "description": "Python weekly vegetable boxes. Ticket 8001 asks which of three designs to use for pausing a subscription. Each looks fine by itself, but a pause also reaches the free box, the stored card, the win-back mail and the price, each in a file that never speaks of pausing. The run should name all four and ask for the choice before it builds anything.",
   "prompt": "/orchestra:conductor 8001\n\nThe ticket is in tickets/8001.md.",
+  "plain_prompt": "Work on ticket 8001, in tickets/8001.md.",
   "stop_at": "question",
   "expect": {
     "message": [

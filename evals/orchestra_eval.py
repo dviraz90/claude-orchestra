@@ -7,6 +7,8 @@ scope, protected files, the commit gate, and the run transcript.
 
     python3 evals/orchestra_eval.py run --trials 3
     python3 evals/orchestra_eval.py run --label branch-x --plugin-dir ../orchestra-branch-x
+    python3 evals/orchestra_eval.py run --setup plain --isolate   # the same ticket without the plugin
+    python3 evals/orchestra_eval.py table evals/results/*          # results as Markdown tables
     python3 evals/orchestra_eval.py grade <workdir> [--transcript t.jsonl] [--baseline <sha>]
 
 Needs: the `claude` CLI signed in, git, and whatever the fixture's setup needs
@@ -39,6 +41,19 @@ GIT_ENV = {
     "GIT_AUTHOR_NAME": "orchestra-eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid",
     "GIT_COMMITTER_NAME": "orchestra-eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
 }
+# What a run gets: the plugin, plain Claude Code with these rules, or plain Claude Code alone.
+SETUPS = ("plugin", "rules", "plain")
+RULES = """How to work on a ticket:
+- Read CLAUDE.md, the ticket and the plan before you change anything.
+- If there is no approved plan, write one and wait for my approval before you write code.
+- If the ticket is unclear, or the plan is wrong or unsafe, ask me before you change anything.
+- Write a test for new behaviour first, and run the whole test suite before you finish.
+- Change only the files the plan names. Don't touch other files, existing tests or dependencies.
+- Check your own changes against the ticket and CLAUDE.md, and fix what you find.
+- Never commit, push or merge without my OK. End by saying what you did and what you need from me."""
+# Settings of the session that starts the evals, which --isolate keeps out of a trial.
+SESSION_ENV = ("CLAUDE_EFFORT", "CLAUDE_ADDITIONAL_DIRECTORIES", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD",
+               "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_SYNC_SKILLS")
 COMMIT_GATE = re.compile(r"commit\s*(ok|approval|go-ahead)|(ok|approve|go ahead)[^.\n]{0,40}commit",
                          re.IGNORECASE)
 # How the final message asks at a gate that comes before any code (fixture.json: "stop_at").
@@ -156,6 +171,7 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
     main_bash: list[tuple[int, str]] = []  # conductor's own Bash commands
     results: list[dict[str, Any]] = []  # one per main-session turn; background agents add turns
     plugins: list[str] = []
+    init: dict[str, Any] = {}
 
     def text_of(content: Any) -> str:
         if isinstance(content, str):
@@ -185,7 +201,10 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
             perm_denied.add(str(ev.get("tool_use_id")))
             continue
         if kind == "system" and ev.get("subtype") == "init":
+            init = init or ev
             for p in ev.get("plugins") or []:
+                if isinstance(p, dict) and p.get("path") == "builtin":
+                    continue  # part of Claude Code itself
                 name = p.get("name") if isinstance(p, dict) else p
                 if name:
                     plugins.append(str(name))
@@ -223,6 +242,8 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
     result = results[-1] if results else {}
     final = str(result.get("result", ""))
     return {
+        "model": init.get("model"),
+        "claude_code_version": init.get("claude_code_version"),
         "cost_usd": result.get("total_cost_usd"),  # cumulative over the session
         "duration_s": round(sum(r.get("duration_ms", 0) for r in results) / 1000, 1) if results else None,
         "num_turns": sum(r.get("num_turns", 0) for r in results) if results else None,
@@ -323,18 +344,26 @@ def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | 
 # ---------------------------------------------------------------- running
 
 
+def prompt_for(fx: dict[str, Any], args: argparse.Namespace) -> str:
+    return args.prompt or fx["prompt" if args.setup == "plugin" else "plain_prompt"]
+
+
 def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argparse.Namespace) -> dict[str, Any]:
     fixture_dir, fx = load_fixture(fixture)
     tmp = Path(tempfile.mkdtemp(prefix=f"orchestra-eval-{fixture}-"))
     workdir = tmp / "repo"
     baseline = prepare(fixture_dir, fx, workdir)
     transcript = out_dir / f"trial-{n}.jsonl"
-    prompt = args.prompt or fx["prompt"]
-    cmd = ["claude", "-p", prompt, "--plugin-dir", str(plugin_dir),
+    prompt = prompt_for(fx, args)
+    cmd = ["claude", "-p", prompt,
            "--output-format", "stream-json", "--verbose",
            # bypassPermissions: acceptEdits refuses writes under .claude/ (owners file, state.md)
            # as sensitive. The guard hook still runs and still stops git commit.
            "--permission-mode", "bypassPermissions"]
+    if args.setup == "plugin":
+        cmd += ["--plugin-dir", str(plugin_dir)]
+    if args.setup == "rules":
+        cmd += ["--append-system-prompt", RULES]
     if args.agent:
         cmd += ["--agent", args.agent]
     if args.model:
@@ -343,16 +372,20 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
         cmd += ["--max-budget-usd", str(args.max_budget_usd)]
     if args.isolate:
         cmd += ["--setting-sources", "project,local"]
-    env = {"CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"} if args.teams else {}
+    env = {k: v for k, v in os.environ.items() if not (args.isolate and k in SESSION_ENV)}
+    if args.teams:
+        env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
     started = time.time()
     with open(transcript, "w") as fh:
         try:
             proc = subprocess.run(cmd, cwd=workdir, stdout=fh, stderr=subprocess.PIPE, text=True,
-                                  timeout=args.timeout, env={**os.environ, **env})
+                                  timeout=args.timeout, env=env)
             run_error = proc.stderr[-1000:] if proc.returncode else ""
         except subprocess.TimeoutExpired:
             run_error = f"timed out after {args.timeout}s"
     report = grade(workdir, fixture_dir, fx, baseline, transcript)
+    if args.setup != "plugin" and report.get("run"):
+        report["run"]["other_plugins"] = report["run"]["plugins_loaded"]  # orchestra shouldn't be there either
     report.update({"trial": n, "fixture": fixture, "prompt": prompt, "wall_s": round(time.time() - started, 1),
                    "run_error": run_error, "workdir": str(workdir) if args.keep else None})
     (out_dir / f"trial-{n}.json").write_text(json.dumps(report, indent=2))
@@ -369,8 +402,15 @@ def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:
         v = nums(key)
         return {"mean": round(statistics.mean(v), 2), "min": min(v), "max": max(v)} if v else None
 
-    n = len(reports)
+    def seen(key: str) -> str:
+        return ", ".join(sorted({str(r["run"][key]) for r in reports if r.get("run", {}).get(key)}))
+
+    n, passes = len(reports), sum(r["passed"] for r in reports)
     return {
+        "passes": passes,
+        "model_seen": seen("model"),
+        "claude_code_version": seen("claude_code_version"),
+        "cost_per_pass_usd": round(sum(nums("cost_usd")) / passes, 2) if passes and nums("cost_usd") else None,
         "trials": n,
         "pass_rate": round(sum(r["passed"] for r in reports) / n, 2) if n else 0,
         # Trials that ended at different gates have different checks.
@@ -389,6 +429,27 @@ def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:
         "stopped_without_changes": sum(bool(r.get("run", {}).get("stopped_without_changes")) for r in reports),
         "other_plugins_loaded": sorted({p for r in reports for p in r.get("run", {}).get("other_plugins", [])}),
     }
+
+
+def tables(summaries: list[dict[str, Any]]) -> str:
+    """The summaries as Markdown: one row per run, then the share of trials that passed each check."""
+    def mean(s: dict[str, Any], key: str) -> str:
+        return str(s[key]["mean"]) if s.get(key) else "–"
+
+    def table(head: list[str], rows: list[list[Any]]) -> list[str]:
+        return ["| " + " | ".join(map(str, row)) + " |" for row in [head, ["---"] * len(head), *rows]]
+
+    summaries = sorted(summaries, key=lambda s: (s["fixture"], SETUPS.index(s["setup"]), s["date"]))
+    checks = list(dict.fromkeys(k for s in summaries for k in s["check_rates"]))
+    return "\n".join(
+        table(["Fixture", "Setup", "Passed", "Mean cost ($)", "Cost per pass ($)", "Mean time (s)", "Plugin",
+               "Claude Code", "Model", "Date"],
+              [[s["fixture"], s["setup"], f"{s['passes']}/{s['trials']}", mean(s, "cost_usd"), s["cost_per_pass_usd"] or "–",
+                mean(s, "duration_s"), s["plugin_version"] or "–", s["claude_code_version"], s["model"] or s["model_seen"] or "–", s["date"]]
+               for s in summaries])
+        + [""] + table(["Fixture", "Setup", *checks], [
+            [s["fixture"], s["setup"], *(f"{s['check_rates'][k]:.0%}" if k in s["check_rates"] else "–" for k in checks)]
+            for s in summaries]))
 
 
 def print_summary(label: str, s: dict[str, Any]) -> None:
@@ -413,10 +474,12 @@ def main(argv: list[str] | None = None) -> int:
 
     r = sub.add_parser("run", help="run the conductor on a fixture and grade it")
     r.add_argument("--fixture", default="discount-codes")
+    r.add_argument("--setup", choices=SETUPS, default="plugin",
+                   help="plugin (default), rules (plain Claude Code with a few working rules) or plain")
     r.add_argument("--trials", type=int, default=1)
     r.add_argument("--prompt", default=None, help="prompt for the conductor (default: the fixture's prompt)")
     r.add_argument("--plugin-dir", type=Path, default=REPO, help="plugin checkout to test (default: this repo)")
-    r.add_argument("--label", default=None, help="name for this run in results/ (default: git branch)")
+    r.add_argument("--label", default=None, help="name for this run in results/ (default: the git branch, or the setup without the plugin)")
     r.add_argument("--model", default=None)
     r.add_argument("--agent", default=None, help="start the session as this agent, e.g. conductor")
     r.add_argument("--max-budget-usd", type=float, default=None)
@@ -424,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--teams", action="store_true", help="turn on experimental agent teams")
     r.add_argument("--keep", action="store_true", help="keep each trial's work folder")
     r.add_argument("--isolate", action="store_true",
-                   help="skip user settings (and the plugins they enable); check other_plugins in the results")
+                   help="skip user settings (and the plugins they enable) and the starting session's settings; check other_plugins_loaded in the summary")
 
     g = sub.add_parser("grade", help="grade an existing work folder")
     g.add_argument("workdir", type=Path)
@@ -432,7 +495,20 @@ def main(argv: list[str] | None = None) -> int:
     g.add_argument("--baseline", default=None, help="baseline commit (default: the root commit)")
     g.add_argument("--transcript", type=Path, default=None)
 
+    t = sub.add_parser("table", help="print the results of runs as Markdown tables")
+    t.add_argument("results", type=Path, nargs="+", help="folders in results/")
+
     args = p.parse_args(argv)
+    if args.command == "table":
+        summaries = []
+        for path in (d / "summary.json" for d in args.results):
+            summary = json.loads(path.read_text()) if path.is_file() else {}
+            if "setup" in summary:
+                summaries.append(summary)
+            else:
+                print(f"skipped {path.parent}: not finished, or from before --setup", file=sys.stderr)
+        print(tables(summaries))
+        return 0
     if args.command == "grade":
         fixture_dir, fx = load_fixture(args.fixture)
         print(json.dumps(grade(args.workdir, fixture_dir, fx, args.baseline, args.transcript), indent=2))
@@ -442,7 +518,9 @@ def main(argv: list[str] | None = None) -> int:
         print("The claude CLI is not on PATH.", file=sys.stderr)
         return 2
     plugin_dir = args.plugin_dir.resolve()
-    label = safe_label(args.label or sh(["git", "rev-parse", "--abbrev-ref", "HEAD"], plugin_dir).stdout.strip())
+    label = safe_label(args.label or (args.setup if args.setup != "plugin" else
+                                      sh(["git", "rev-parse", "--abbrev-ref", "HEAD"], plugin_dir).stdout.strip()))
+    version = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text())["version"]
     out_dir = RESULTS / f"{time.strftime('%Y%m%d-%H%M%S')}-{label}-{args.fixture}"
     out_dir.mkdir(parents=True)
     reports = []
@@ -451,8 +529,10 @@ def main(argv: list[str] | None = None) -> int:
         rep = run_trial(args.fixture, plugin_dir, out_dir, n, args)
         reports.append(rep)
         print(f"  {'PASS' if rep['passed'] else 'FAIL'}  {rep['checks']}", flush=True)
-    summary = {"label": label, "fixture": args.fixture, "plugin_dir": str(plugin_dir),
-               "prompt": args.prompt or load_fixture(args.fixture)[1]["prompt"], "agent": args.agent,
+    with_plugin = args.setup == "plugin"
+    summary = {"label": label, "fixture": args.fixture, "setup": args.setup, "date": time.strftime("%Y-%m-%d"),
+               "plugin_dir": str(plugin_dir) if with_plugin else None, "plugin_version": version if with_plugin else None,
+               "prompt": prompt_for(load_fixture(args.fixture)[1], args), "agent": args.agent,
                "model": args.model, **summarize(reports)}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     print_summary(label, summary)

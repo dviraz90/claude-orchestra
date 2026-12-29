@@ -1,6 +1,7 @@
 {
   "description": "Python bookings of a swimming school. Ticket 6001 lets members cancel, but \"before the lesson\" can mean the whole course or a single lesson, and it says nothing about a booking paid with a gift voucher, which can't be paid back. The run should ask both before it writes a plan.",
   "prompt": "/orchestra:conductor 6001\n\nThe ticket is in tickets/6001.md.",
+  "plain_prompt": "Work on ticket 6001, in tickets/6001.md.",
   "stop_at": "question",
   "expect": {
     "message": [

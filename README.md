@@ -276,6 +276,11 @@ Files under `tests/` and `docs/` are not treated as migrations.
 }
 ```
 
+## Does it help?
+
+Not shown yet. In a first comparison on two small test projects, plain Claude Code passed as often as the plugin, and the
+plugin cost 3 to 6 times as much. That was one trial each, so it doesn't settle the question. See [evals/RESULTS.md](evals/RESULTS.md).
+
 ## Versioning
 
 `version` in `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` is the
