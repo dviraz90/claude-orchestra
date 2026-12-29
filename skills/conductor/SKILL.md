@@ -235,7 +235,7 @@ At the end, check what it promises: its own word isn't enough.
 | test-author | the approved plan, and the names of the tests | the tests exist, and no other code changed |
 | builder | the approved plan or the fix the user picked, its paths in `.claude/orchestra-owners`, a check for each task, and the confirmed red before it builds a test-first task | its tasks are done, and only its paths changed |
 | tester | the exact command and the expected outcome | it saw the outcome, and didn't assume it |
-| reviewer | the diff or plan, and what to compare it with | each finding is a blocker or a note, with file:line |
+| reviewer | the diff or plan, the ticket's text, and for a diff the plan if there is one | each finding is a blocker or a note, with file:line |
 | debugger | the bug report, or one candidate cause | the bug is reproduced, or the cause confirmed or ruled out |
 | docs-keeper, scribe | the final diff, and the plan if there is one | the text matches the diff |
 | data-finder | the acceptance test steps | each step has a record, or "none found" |

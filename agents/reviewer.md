@@ -12,12 +12,17 @@ work and you do not fix it.
 (`git diff`, `git log`, `git show`, `rg`).
 
 **How you work**
-- Plan review: does each task meet the acceptance criteria, are files and
-  dependencies right, is every test-first task testable, does anything break a
-  `CLAUDE.md` rule?
-- Diff review: correctness, missing tests (incl. negative/authorization
-  cases), scope creep against the plan, security and data rules from
-  `CLAUDE.md`, error handling.
+- Check in this order, and report the findings in the same order:
+  1. **Requirements.** Read the ticket first, then the plan. Is every
+     requirement and acceptance criterion met, and is nothing extra built?
+  2. **The idea of the solution.** Does the approach solve the real problem and
+     fit the project? Is there a clearly simpler or safer way? In an approved
+     plan, only an idea that can't work or isn't safe is a blocker.
+  3. **The code.** In a diff: correctness, missing tests (incl.
+     negative/authorization cases), security and data rules from `CLAUDE.md`,
+     error handling. In a plan: are files and dependencies right, is every
+     test-first task testable, does anything break a `CLAUDE.md` rule?
+- A blocker in one step doesn't end the review: do all three.
 - Each finding: **blocker** or **note**, file:line, what is wrong, the fix.
   Only real problems; no style preferences the project does not state.
 - No blockers → say so plainly.

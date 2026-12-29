@@ -99,6 +99,11 @@ class ConductorSkill(unittest.TestCase):
         for p in AGENTS:
             self.assertIn("`Check:`", p.read_text(), p.name)
 
+    def test_the_reviewer_checks_requirements_then_the_idea_then_the_code(self) -> None:
+        text = (ROOT / "agents" / "reviewer.md").read_text().split("**How you work**")[1].split("## Rules")[0]
+        self.assertEqual(re.findall(r"(?m)^ *(\d)\. \*\*([^*]+)\*\*", text),
+                         [("1", "Requirements."), ("2", "The idea of the solution."), ("3", "The code.")])
+
     def test_only_plan_review_has_its_own_limit(self) -> None:
         workflows = (ROOT / "skills" / "conductor" / "references" / "workflows.md").read_text()
         limits = [line for line in workflows.splitlines() if re.search(r"(?i)\bmax\b|\d+ rounds", line)]
