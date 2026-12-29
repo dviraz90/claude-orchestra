@@ -175,9 +175,9 @@ own word is never enough: the same brief can give a different result.
 
 ### Circuit breaker
 
-On each step an agent gets one second chance, then one new agent takes over. If that one fails too, the
-conductor stops and asks the user, with what was tried. From 2.1, a failure may step the model up one row
-(section 3).
+On each step except plan review, which has 3 rounds, an agent gets one second chance, then one new
+agent takes over. If that one fails too, the conductor stops and asks the user, with what was tried.
+From 2.1, a failure may step the model up one row (section 3).
 This also caps `on_fail` loops in saved flows.
 
 In 2.0 the user sees each new agent's design inside the plan approval, so there is no extra stop.

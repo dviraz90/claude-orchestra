@@ -231,7 +231,7 @@ At the end, check what it promises: its own word isn't enough.
 | Agent | Needs before it starts | Must be true when it ends |
 |---|---|---|
 | scout, auditor | the exact questions, and where to look | each is answered with file:line, or "not found" |
-| planner | the ticket's text and the scout's map | each task has its files and its check |
+| planner | the ticket's text and the scout's map, or for `feedback` the plan and the accepted points | each task has its files and its check |
 | test-author | the approved plan, and the names of the tests | the tests exist, and no other code changed |
 | builder | the approved plan or the fix the user picked, its paths in `.claude/orchestra-owners`, a check for each task, and the confirmed red before it builds a test-first task | its tasks are done, and only its paths changed |
 | tester | the exact command and the expected outcome | it saw the outcome, and didn't assume it |
