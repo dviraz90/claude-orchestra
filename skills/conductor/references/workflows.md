@@ -68,7 +68,7 @@ builder ⇄ tester (green) → reviewer ⇄ builder (fix loop)
    (*Conflicts with an approved plan*), and do that check before the run
    starts. Write `.claude/orchestra-owners` from the task
    table: batches with no shared files go to different builders (one owner
-   label each, opus; sonnet for glue tasks). 3 to 5 teammates at a time.
+   label each, rows as in *Model and effort*). 3 to 5 teammates at a time.
 2. **Red first.** `test-author` joins when the plan has **2 or more** test-first
    tasks: it writes all their tests under `tests/`, then the `tester` runs each
    one and confirms it fails for the expected reason (not an import/syntax
@@ -95,7 +95,7 @@ builder ⇄ tester (green) → reviewer ⇄ builder (fix loop)
 
 The steps, roles and gates of team mode, except:
 
-- **One builder** (opus) owns all the plan's tasks under one label. It does them in plan
+- **One builder** owns all the plan's tasks under one label. It does them in plan
   order and keeps what it learned from one task to the next.
 - **One task at a time.** The `tester` confirms a task's tests red just before that task
   is built, since they may need the code of earlier tasks. The builder starts the next

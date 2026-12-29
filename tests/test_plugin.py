@@ -119,6 +119,8 @@ class ConductorSkill(unittest.TestCase):
             if p.stem not in GENERIC:
                 self.assertEqual(guard.SETUPS[int(roster[p.stem]) - 1], setup, p.name)
         self.assertIn("--setups", section)
+        for verdict in ("use …", "instructions need work", "not in the table"):
+            self.assertIn(f"`{verdict}`", section)
 
     def test_only_plan_review_has_its_own_limit(self) -> None:
         workflows = (ROOT / "skills" / "conductor" / "references" / "workflows.md").read_text()
