@@ -164,8 +164,8 @@ Conductor rules, and rules for other subagents, apply only while
 deletes it when the run ends. In any other session the plugin does nothing.
 
 **Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
-by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir` and
-`sed -i`. It does not catch a script that writes files itself, such as `python -c "open(...)"`, or git
+by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir`, `sed -i`,
+`curl -o`, `sort -o`, `git diff --output`, `find -delete`, and `tar` or `unzip` extracting files. It does not catch a script that writes files itself, such as `python -c "open(...)"`, or git
 commands that restore a file, such as `git restore composer.json`.
 It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` as text, not as
 commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
@@ -174,6 +174,20 @@ It can't see what is inside a script file or a download (`bash setup.sh`, `cat x
 `curl … | bash`), what `docker cp`, `docker build`, `kubectl exec` or a tool around
 containers (`sail`, `ddev`, `lando`) does in or from one, what another language runs (`python3 -c`, `node -e`), or a command after `find -exec`
 that isn't a shell.
+
+These aren't caught either:
+
+- **Another program runs the command:** `find -exec rm`, `sudo -u x git push`, `nice -n 5 git push` (an option with a separate value).
+- **The command is hidden:** `G=git; $G push`, `git -c alias.p=push p`, `echo $(case $1 in a) git push;; esac)`,
+  `$(true) sh <<< 'git push'`, and a quoted `'$('` beside syntax the guard can't follow: `echo $'x' '$(' ; git push; echo ')'`.
+- **Other ways to write a file:** `awk '{ print > "file" }'`, `wget`, and creating an archive (`tar czf`, `zip`).
+- **Data changed without a visible SQL write:** `php artisan tinker --execute="User::truncate()"`, and PostgreSQL's
+  `SELECT … INTO new_table`.
+- **Files a command doesn't name:** the conductor isn't asked when `tar xf a.tar` or `find . -name composer.json -delete`
+  touches a dependency or migration file.
+
+One harmless command is denied: `docker compose run pytest tests/deploy_test.py`, because the test looks like a deploy script.
+
 The test lock is released when the command ends, whether it passes or fails
 (PostToolUse and PostToolUseFailure). Background test commands release it as soon as they start. When agent teams are on, a
 teammate is recognised by its `agent_type`. A session started with `--agent conductor` is the

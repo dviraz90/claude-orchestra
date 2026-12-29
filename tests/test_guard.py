@@ -708,6 +708,15 @@ class DataFinder(GuardCase):
         self.assertEqual(self.bash("data-finder", "mysql -e 'update users set x=1'"), "deny")
         self.assertEqual(self.bash("data-finder", "psql -f q.sql"), "deny")
 
+    def test_replace_in_a_select_is_no_write(self) -> None:
+        for sql, want in (("SELECT REPLACE(name,'a','b') FROM t", "allow"), ("select replace (name, 'a', 'b') from t", "allow"),
+                          ("REPLACE INTO t VALUES (1)", "deny"), ("REPLACE t VALUES (1)", "deny"),
+                          ("SELECT REPLACE(a,'b','c') FROM t; DELETE FROM t", "deny"),
+                          ("WITH x AS (SELECT 1) DELETE FROM t", "deny"), ("UPDATE t SET a = REPLACE(a,'b','c')", "deny"),
+                          ("SELECT * INTO OUTFILE '/tmp/a' FROM t", "deny"), ("SELECT a FROM t INTO DUMPFILE '/tmp/a'", "deny")):
+            for into in ("", "docker compose exec db "):
+                self.assertEqual(self.bash("data-finder", f'{into}mysql -e "{sql}"'), want, into + sql)
+
 
 class Registration(GuardCase):
     """Agents that aren't orchestra's, during a run: registered ones get their guards, others are read-only."""
@@ -1141,6 +1150,59 @@ class DeployRules(GuardCase):
         self.assertEqual(self.bash("builder", "terraform apply"), "deny")
         config.write_text(json.dumps({"deploy_commands": []}))
         self.assertEqual(self.bash("builder", "terraform apply"), "allow")
+
+
+class EverydayWrites(GuardCase):
+    """Commands that write files without looking like it, and the same commands when they only read."""
+
+    def check(self, role: str | None, want: str, *commands: str) -> None:
+        for cmd in commands:
+            with self.subTest(role=role, cmd=cmd):
+                self.assertEqual(self.bash(role, cmd), want)
+
+    def test_commands_behind_setsid_and_stdbuf(self) -> None:
+        self.check("reviewer", "deny", "setsid git push", "setsid -w git push", "stdbuf -o0 git push", "stdbuf -o 0 -e L git push",
+                   "stdbuf --output=L rm src/a.py")
+        self.check("reviewer", "allow", "stdbuf -oL git log", "setsid ls")
+
+    def test_find_delete(self) -> None:
+        self.check("reviewer", "deny", "find . -name '*.py' -delete", "find src/app -delete")
+        self.check("builder", "deny", "find . -name '*.py' -delete", "find -name x -delete", "find src/app src/lib -delete",
+                   "find . \\( -name a -o -name b \\) -delete", "find -L src -type f -delete")
+        self.check("builder", "allow", "find src/app -name '*.pyc' -delete", "find . -name '*.py'",
+                   "find src/app \\( -name a -o -name b \\) -delete")
+
+    def test_output_options(self) -> None:
+        commands = ("curl -o {} http://x/y", "curl -sSLo {} http://x/y", "curl -s http://x/y --output {}", "curl --output={} http://x/y",
+                    "sort -o {} a", "sort -uo {} a", "sort --output={} a", "git diff --output={}", "git diff --output {} main",
+                    "git log -p --output={}")
+        for cmd in commands:
+            self.check("reviewer", "deny", cmd.format("src/app/a.py"))
+            self.check("builder", "deny", cmd.format("src/lib/a.py"))
+            self.check("builder", "allow", cmd.format("src/app/a.py"))
+        self.check("builder", "deny", "curl -O http://x/a.py", "curl -sSLO $URL", "curl -O --output-dir src/lib http://x/a.py")
+        self.check("builder", "allow", "cd src/app && curl -fsSLO http://x/a.py?v=1", "curl -O --output-dir src/app http://x/a.py")
+        self.check("reviewer", "allow", "curl -s http://x/y", "curl -o /dev/null -w '%{http_code}' http://x", "curl -o - http://x",
+                   "curl -H 'Accept: application/json' http://x/y", "sort a", "sort -t o a", "git diff --stat", "sort -u a | head")
+
+    def test_extracting_archives(self) -> None:
+        (self.root / "src" / "app").mkdir(parents=True)
+        for cmd in ("tar xf a.tar", "tar -xzf a.tgz", "tar -zxvf a.tgz", "tar --extract -f a.tar", "tar -f a.tar -x", "unzip a.zip",
+                    "unzip -oq a.zip", "curl -s http://x/a.tgz | tar xz"):
+            self.check("reviewer", "deny", cmd)
+            self.check("builder", "deny", cmd)
+            self.check("builder", "allow", f"cd src/app && {cmd}")
+        self.check("builder", "deny", "tar xf a.tar -C src/lib", "unzip a.zip -d src/lib", "tar --directory=src -xf a.tar")
+        self.check("builder", "allow", "tar xf a.tar -C src/app", "tar -xzC src/app -f a.tgz", "unzip -o a.zip -d src/app/x",
+                   "tar xf a.tar --directory src/app")
+        self.check("reviewer", "allow", "tar tf a.tar", "tar -tzvf a.tgz", "tar xOf a.tar x", "tar -xzf a.tgz -O x", "unzip -l a.zip",
+                   "unzip -p a.zip x", "unzip -t a.zip")
+
+    def test_the_conductor_is_asked_as_for_other_writes(self) -> None:
+        self.start_run()
+        self.check(None, "ask", "curl -o composer.json http://x/y", "sort -o package.json a")
+        self.check(None, "deny", "tar xf a.tar -C vendor/pkg", "find vendor/pkg -delete", "setsid git push")
+        self.check(None, "allow", "tar xf a.tar", "curl -o a.html http://x/y", "find . -name '*.pyc' -delete")
 
 
 class Containers(GuardCase):
