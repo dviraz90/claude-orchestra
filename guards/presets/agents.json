@@ -1,13 +1,20 @@
 {
   "scout": { "read-only": {} },
   "planner": { "scoped-writer": { "paths": [".claude/plans/feature_*.md"] } },
-  "test-author": { "scoped-writer": { "paths": ["tests/**", "**/tests/**"] } },
+  "test-author": { "scoped-writer": { "paths": [
+    "tests/**", "**/tests/**", "**/__tests__/**", "**/*_test.go", "cypress/**", "**/database/factories/**",
+    "**/*.test.js", "**/*.test.jsx", "**/*.test.ts", "**/*.test.tsx", "**/*.test.mjs", "**/*.test.cjs", "**/*.test.mts", "**/*.test.cts",
+    "**/*.spec.js", "**/*.spec.jsx", "**/*.spec.ts", "**/*.spec.tsx", "**/*.spec.mjs", "**/*.spec.cjs", "**/*.spec.mts", "**/*.spec.cts",
+    "spec/**", "!spec/**/openapi*", "!spec/**/openapi*/**", "!spec/**/swagger*", "!spec/**/swagger*/**"
+  ] } },
   "builder": { "scoped-writer": { "owned": true } },
   "tester": { "test-runner": {}, "scoped-writer": { "paths": ["test_files/**"] } },
   "reviewer": { "read-only": {} },
   "auditor": { "read-only": {} },
   "debugger": { "scoped-writer": { "paths": ["test_files/**"] } },
-  "docs-keeper": { "scoped-writer": { "paths": ["docs/**/*.md"] } },
+  "docs-keeper": { "scoped-writer": { "paths": [
+    "docs/**/*.md", "README.md", "CHANGELOG.md", "docs/**/openapi.yaml", "docs/**/openapi.yml", "docs/**/openapi.json"
+  ] } },
   "data-finder": { "read-only": {} },
   "scribe": { "read-only": {} },
   "assessor": { "read-only": {}, "judge": {} }

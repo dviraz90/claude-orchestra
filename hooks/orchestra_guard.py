@@ -241,6 +241,10 @@ SQL_WRITE = re.compile(
     r"vacuum|call|do|set\s+role|reindex|cluster|comment\s+on|lock|upsert)\b",
     re.IGNORECASE,
 )
+SQL_READS = re.compile(r"\s*(select|show|with|explain|desc|describe|use)\b|\s*$", re.IGNORECASE)
+# Where a quote may not be what it seems, or where a text is run as SQL.
+SQL_UNSURE = re.compile(r"[\\`$#]|--|/\*|\b(delimiter|execute|exec|dblink\w*|\w+_to_xml\w*)\b", re.IGNORECASE)
+SHOW_CREATE = re.compile(r"(^|;)\s*show\s+create\s+(?=(table|view|database|schema|procedure|function|trigger|event)\b)", re.IGNORECASE)
 DENY_GIT_ALL = {"push", "merge", "pull"}
 GIT_MUTATING = {
     "add", "stage", "commit", "rm", "mv", "reset", "checkout", "restore", "switch",
@@ -372,8 +376,11 @@ def glob_to_regex(glob: str) -> re.Pattern[str]:
 
 
 def matches(rel: str, globs: Iterable[str]) -> bool:
+    """True if rel fits one of the globs, and none that starts with "!"."""
+    globs = [g.strip() for g in globs]
+    if any(g.startswith("!") and glob_to_regex(g[1:]).match(rel) for g in globs):
+        return False
     for g in globs:
-        g = g.strip()
         if g.startswith("./"):
             g = g[2:]
         if not g:
@@ -1405,6 +1412,91 @@ def output_targets(name: str, words: list[str]) -> list[str]:
     return [os.path.join(f, ANY_FILE) for f in folders]
 
 
+# Specialists may make new files in the scratch folder, for long output. Nothing may run from there:
+# the guard can't see what is in a file.
+SCRATCH = Path("/tmp")
+SCRATCH_CMDS = {"tee", "mkdir", "touch"}
+INTERPRETERS = re.compile(r"(python|php|node|ruby|perl|make|deno|tsx|ts-node|lua|tclsh|Rscript)[\d.]*")
+SCRATCH_PATH = re.compile(rf"(^|[^\w./]){SCRATCH}(/|$)")
+SCRATCH_READERS = SCRATCH_CMDS | {"cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "wc", "less", "more", "sort", "uniq", "cut", "tr",
+                                  "awk", "sed", "jq", "diff", "cmp", "comm", "column", "ls", "find", "stat", "file", "du", "cd",
+                                  "echo", "printf", "test", "[", "md5sum", "sha256sum"}
+SCRIPT_OPTION = {"awk", "gawk", "mawk", "sed"}
+LAUNCHERS = {"timeout", "find", "xargs", "watch", "flock", "parallel", "script"}  # they run the shell named after them
+TASK_RUNNERS = {"make", "npm", "pnpm", "yarn", "bun", "composer", "just", "rake"}  # they run what a file in the folder says
+
+
+def in_scratch(root: Path, path: str, folder: Path) -> bool:
+    """True for a path in the scratch folder that isn't in the project."""
+    full = Path(os.path.normpath(folder / path))
+    return SCRATCH in (full, *full.parents) and rel_path(root, path, folder) is None
+
+
+def scratch_file(root: Path, target: str) -> bool:
+    """True for a plain path in the scratch folder that leads nowhere else: no link, repository or hidden file."""
+    if not re.fullmatch(r"/[\w/.+@%:,=-]+", target) or re.search(r"/\.|^/tmp/*$", target) or not in_scratch(root, target, root):
+        return False
+    inside = [p for p in Path(target).parents if SCRATCH in p.parents]
+    return SCRATCH.resolve() in Path(target).resolve().parents and not any((p / ".git").exists() for p in inside)
+
+
+def only_reads_scratch(root: Path, parts: list[list[Segment]], variables: Variables) -> bool:
+    """False if something in the command may run a file from the scratch folder that the same command writes."""
+    def names(words: list[str]) -> bool:
+        return any(SCRATCH_PATH.search(v.replace(str(root), "")) for w in words for v in variables.expand(w))
+    for n, segs in enumerate(parts):
+        moved = piped = False  # the folder is the scratch folder; what comes in was read from there
+        for before, seg, _ in segs:
+            words, redirs = split_redirects(seg)
+            words = strip_wrappers(words)
+            name = os.path.basename(words[0]) if words else ""
+            if (script := shell_script(seg)) is not None and "$" not in script:
+                words = [name]  # what it runs is checked as commands of its own
+            uses = names(words + [t for op, t in redirs if op == "<"])
+            piped = piped and before in ("|", "|&")
+            reads = name in SCRATCH_READERS and not any(
+                re.match(r"-(exec|ok|delete|f)|--file", w) or "system" in w or "|" in w for w in words[1:])
+            if (uses or moved or piped) and not reads or uses and n and name not in SCRATCH_CMDS:
+                return False
+            moved = moved or uses and name == "cd"
+            piped = piped or uses
+    return True
+
+
+def runs_scratch(root: Path, words: list[str], redirs: list[tuple[str, str]], dirs: list[Path], reads: bool,
+                 variables: Variables) -> bool:
+    """True if a command runs a file from the scratch folder. `reads`: something in the same command names one."""
+    def hit(path: str) -> bool:
+        return any(in_scratch(root, p, d) for p in variables.expand(path) for d in dirs)
+    name = os.path.basename(words[0])
+    if name in LAUNCHERS:
+        start = next((i for i, w in enumerate(words) if os.path.basename(w) in SHELLS), None)
+        if start is None:
+            return False
+        if name in {"xargs", "parallel"}:
+            return reads
+        words, name = words[start:], os.path.basename(words[start])
+    if name in TASK_RUNNERS and (any(in_scratch(root, ".", d) for d in dirs) or any(
+            hit(p) for p in option_values(words, "", "[Cd]", "--prefix") + option_values(words, None, None, "--working-dir"))):
+        return True
+    if "/" in words[0] and hit(words[0]):
+        return True
+    if name in SCRIPT_OPTION:
+        return any(hit(p) for p in option_values(words, "nErsuz", "f", "--file"))
+    if name not in SHELLS | {"source", ".", "eval"} and not INTERPRETERS.fullmatch(name):
+        return False
+    for word in words[1:]:
+        if hit(word):
+            return True
+        if SUBST in word or XARGS in word or word.startswith("<("):
+            return reads
+        if word in ("-c", "-m") and any(SUBST in w for w in words):
+            return reads
+        if word in ("-c", "-m") or not word.startswith("-") and re.search(r"[./]", word) and "=" not in word:
+            return False  # its code, or a script from elsewhere: what follows are arguments
+    return reads or any(op == "<" and hit(t) for op, t in redirs)
+
+
 def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
     targets = [tgt for op, tgt in redirs
                if op.startswith(">") or op in ("&>", "&>>", "<>")]
@@ -1428,6 +1520,26 @@ def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
         in_option = any(re.match(r"--(expression|file)=|-[ef].", a) for a in words[1:])
         targets += args if in_option else args[1:]
     return targets
+
+
+def without_values(cmd: str, words: list[str]) -> str:
+    """cmd without the texts and the SHOW CREATE in the SQL that a database client is given.
+
+    A word such as 'update' in a text is no write. If the SQL isn't plainly a read, it stays as it is.
+    """
+    client = next((i for i, w in enumerate(words) if DB_CLIENT.fullmatch(os.path.basename(w))), len(words))
+    args = words[client + 1:]
+    given = option_values(args, "A-Za-z", "[ec]", "--execute") + option_values(args, None, None, "--command")
+    if "sqlite3" in words[client:client + 1]:
+        given += [w for w in args if " " in w]
+    for sql in given:
+        plain = re.sub(r"\\[gG]\s*$", "", sql)
+        if cmd.count(sql) != 1 or SQL_UNSURE.search(plain) or ("'" in plain and '"' in plain):
+            continue
+        plain = re.sub(r"'[^']*'|\"[^\"]*\"", "''", plain)
+        if all(SQL_READS.match(statement) for statement in plain.split(";")):
+            cmd = cmd.replace(sql, SHOW_CREATE.sub(r"\1 show ", plain))
+    return cmd
 
 
 def approval_for_write(root: Path, name: str, words: list[str], target: str, folder: Path,
@@ -1520,9 +1632,15 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
     decisions: list[Decision] = []
     is_test = False
+    scratch = role is not None and role != UNREGISTERED
+    reads = False  # something here names a file in the scratch folder, other than to redirect into it
     for segs in parts:
         for _, seg, _ in segs:
             variables.learn(seg)
+            words, redirs = split_redirects(seg)
+            reads = reads or any(SCRATCH_PATH.search(w.replace(str(root), ""))
+                                 for w in words + [t for op, t in redirs if op == "<"])
+    may_write_scratch = scratch and only_reads_scratch(root, parts, variables)
     inner, inner_part, contained, seen = where, 0, False, []
     for part, (before, seg, after) in ((n, seg) for n, segs in enumerate(parts) for seg in segs):
         words, redirs = split_redirects(seg)
@@ -1544,6 +1662,15 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
         name = os.path.basename(words[0])
         line = " ".join(words)
         targets = write_targets(words, redirs)
+        if scratch and not contained:
+            if may_write_scratch:
+                made, sent = write_targets(words, []), write_targets([], redirs)
+                if name in SCRATCH_CMDS:
+                    made = [t for t in made if not scratch_file(root, t)]
+                targets = made + [t for t in sent if not scratch_file(root, t)]
+            if runs_scratch(root, words, redirs, dirs, reads, variables):
+                decisions.append(("deny", f"orchestra guard: {role} may not run a file from {SCRATCH}, because the guard "
+                                          "can't see what is in it. Run its commands directly."))
         earlier = len(decisions)
 
         # git
@@ -1609,14 +1736,14 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
         if rules is None:
             continue
         if "select-only" in rules.checks and DB_CLIENT.search(line):
-            if SQL_WRITE.search(cmd):
+            if SQL_WRITE.search(without_values(cmd, words)):
                 decisions.append(("deny", f"orchestra guard: {role} may run SELECT queries only."))
             if re.search(r"(^|\s)(-f|--file)(\s|=|$)", line) or any(op == "<" for op, _ in redirs):
                 decisions.append(("deny", "orchestra guard: put the SELECT inline (-c / -e) so it can be checked."))
 
         # read-only roles: no writing commands at all
         if not rules.writes:
-            if name in WRITE_CMDS or (name in {"sed", "perl"} and re.search(r"\s(-i\S*|--in-place)\b", line)):
+            if (name in WRITE_CMDS and (targets or name not in SCRATCH_CMDS)) or (name in {"sed", "perl"} and re.search(r"\s(-i\S*|--in-place)\b", line)):
                 decisions.append(("deny", f"orchestra guard: {role} is read-only ({name})."))
             elif targets:
                 decisions.append(("deny", f"orchestra guard: {role} is read-only (writes a file)."))
@@ -1630,10 +1757,12 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
         # scoped roles: each written path must be in scope
         scope = scope_for(role, root, cfg)
+        # A test file that may be anywhere (**/*_test.go) doesn't make every folder one for tests.
+        folders = [g for g in scope if not (g.startswith("**/*") and g in rules.paths)]
         for t, rel in ((t, rel_path(root, t, d)) for w in targets
                        for t in variables.expand(w) for d in dirs):
             if (name == "mkdir" and rel is not None and not matches(rel, scope)
-                    and not is_real_vendor(root, rel) and dir_in_scope(rel, scope)):
+                    and not is_real_vendor(root, rel) and dir_in_scope(rel, folders)):
                 continue  # a folder for files this role may write
             decisions.append(check_path_write(role, root, rel, cfg, t, holder_id(data)))
             if decisions[-1][0] != "ask":
