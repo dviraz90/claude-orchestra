@@ -5,7 +5,9 @@ Locally they skip when composer install fails, unless ORCHESTRA_EVAL_E2E=1 is se
 """
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -578,6 +580,27 @@ class Comparison(unittest.TestCase):
             prompt = ev.load_fixture(path.name)[1]["plain_prompt"]
             self.assertNotRegex(prompt, "(?i)orchestra|conductor", path.name)
 
+    def test_plain_prompts_ask_for_no_file_outside_the_scope(self) -> None:
+        for path in sorted(ev.FIXTURES.iterdir()):
+            fx = ev.load_fixture(path.name)[1]
+            for plan in re.findall(r"\.claude/plans/\w+\.md", fx["plain_prompt"]):
+                self.assertTrue(ev.glob_match(plan, fx["allowed_paths"]), f"{path.name}: {plan}")
+
+    def test_table_skips_unfinished_and_older_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("new", "older", "unfinished"):
+                (Path(tmp) / name).mkdir()
+            new = {"fixture": "a", "setup": "plain", "date": "2026-12-29", "plugin_version": None, "model": None,
+                   **ev.summarize([{"passed": True, "checks": {}, "run": {"model": "seen-model"}}])}
+            (Path(tmp) / "new" / "summary.json").write_text(json.dumps(new))
+            (Path(tmp) / "older" / "summary.json").write_text(json.dumps({"fixture": "a", "trials": 1}))
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = ev.main(["table", *(str(Path(tmp) / n) for n in ("new", "older", "unfinished"))])
+        self.assertEqual(code, 0)
+        self.assertIn("| seen-model |", out.getvalue())
+        self.assertRegex(err.getvalue(), "older[\\s\\S]*unfinished")
+
     def test_tables(self) -> None:
         def summary(setup: str, *passed: bool) -> dict:
             run = {"cost_usd": 2.0, "duration_s": 60, "model": "m", "claude_code_version": "2.1"}
@@ -935,6 +958,8 @@ for e in [
             self.assertNotIn("CLAUDE_EFFORT", env)
             self.assertEqual((summary["setup"], summary["passes"], summary["cost_per_pass_usd"]), (setup, 1, 0.5))
             self.assertEqual(bool(summary["plugin_version"]), setup == "plugin")
+            # The fake claude always loads orchestra, which must not go unnoticed in the other setups.
+            self.assertEqual("orchestra" in summary["other_plugins_loaded"], setup != "plugin")
 
     def test_early_stop_is_not_a_commit_gate(self) -> None:
         code, summary, trial = self.run_with_fake_claude(

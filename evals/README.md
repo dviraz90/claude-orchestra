@@ -26,7 +26,7 @@ an approval command that is mixed with file writes.
 | `--setup` | `plugin` (default), `rules` (Claude Code without the plugin, given the short `RULES` in `orchestra_eval.py`) or `plain` (without either). The last two use the fixture's `plain_prompt` |
 | `--trials N` | Runs per fixture; results vary, so compare means over 3+ trials |
 | `--plugin-dir` | Plugin checkout to test (default: this repo), e.g. a worktree of another branch |
-| `--label` | Name of the run in `results/` (default: the current branch) |
+| `--label` | Name of the run in `results/` (default: the current branch, or the setup when it isn't `plugin`) |
 | `--model` | Model for the main session |
 | `--agent` | Start the session as this agent, e.g. `conductor` (with a free-text `--prompt`) |
 | `--teams` | Turn on experimental agent teams |

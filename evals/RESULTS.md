@@ -7,7 +7,7 @@ How to run them is in [README.md](README.md).
 ## 2026-12-29: trial run, one trial each
 
 **No advantage for the plugin:** all six trials passed, and the plugin cost 3 to 6 times as much as plain Claude Code.
-One trial each proves nothing by itself, and a project that every setup passes can't show a difference.
+One trial each proves nothing by itself, and a project that every setup passes can't show a difference in pass rate.
 
 | Fixture | Setup | Passed | Mean cost ($) | Cost per pass ($) | Mean time (s) | Plugin | Claude Code | Model | Date |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |

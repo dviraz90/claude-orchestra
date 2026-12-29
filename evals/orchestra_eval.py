@@ -384,6 +384,8 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
         except subprocess.TimeoutExpired:
             run_error = f"timed out after {args.timeout}s"
     report = grade(workdir, fixture_dir, fx, baseline, transcript)
+    if args.setup != "plugin" and report.get("run"):
+        report["run"]["other_plugins"] = report["run"]["plugins_loaded"]  # orchestra shouldn't be there either
     report.update({"trial": n, "fixture": fixture, "prompt": prompt, "wall_s": round(time.time() - started, 1),
                    "run_error": run_error, "workdir": str(workdir) if args.keep else None})
     (out_dir / f"trial-{n}.json").write_text(json.dumps(report, indent=2))
@@ -443,7 +445,7 @@ def tables(summaries: list[dict[str, Any]]) -> str:
         table(["Fixture", "Setup", "Passed", "Mean cost ($)", "Cost per pass ($)", "Mean time (s)", "Plugin",
                "Claude Code", "Model", "Date"],
               [[s["fixture"], s["setup"], f"{s['passes']}/{s['trials']}", mean(s, "cost_usd"), s["cost_per_pass_usd"] or "–",
-                mean(s, "duration_s"), s["plugin_version"] or "–", s["claude_code_version"], s["model"] or "default", s["date"]]
+                mean(s, "duration_s"), s["plugin_version"] or "–", s["claude_code_version"], s["model"] or s["model_seen"] or "–", s["date"]]
                for s in summaries])
         + [""] + table(["Fixture", "Setup", *checks], [
             [s["fixture"], s["setup"], *(f"{s['check_rates'][k]:.0%}" if k in s["check_rates"] else "–" for k in checks)]
@@ -477,7 +479,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--trials", type=int, default=1)
     r.add_argument("--prompt", default=None, help="prompt for the conductor (default: the fixture's prompt)")
     r.add_argument("--plugin-dir", type=Path, default=REPO, help="plugin checkout to test (default: this repo)")
-    r.add_argument("--label", default=None, help="name for this run in results/ (default: git branch)")
+    r.add_argument("--label", default=None, help="name for this run in results/ (default: the git branch, or the setup without the plugin)")
     r.add_argument("--model", default=None)
     r.add_argument("--agent", default=None, help="start the session as this agent, e.g. conductor")
     r.add_argument("--max-budget-usd", type=float, default=None)
@@ -485,7 +487,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--teams", action="store_true", help="turn on experimental agent teams")
     r.add_argument("--keep", action="store_true", help="keep each trial's work folder")
     r.add_argument("--isolate", action="store_true",
-                   help="skip user settings (and the plugins they enable); check other_plugins in the results")
+                   help="skip user settings (and the plugins they enable) and the starting session's settings; check other_plugins_loaded in the summary")
 
     g = sub.add_parser("grade", help="grade an existing work folder")
     g.add_argument("workdir", type=Path)
@@ -498,7 +500,14 @@ def main(argv: list[str] | None = None) -> int:
 
     args = p.parse_args(argv)
     if args.command == "table":
-        print(tables([json.loads((d / "summary.json").read_text()) for d in args.results]))
+        summaries = []
+        for path in (d / "summary.json" for d in args.results):
+            summary = json.loads(path.read_text()) if path.is_file() else {}
+            if "setup" in summary:
+                summaries.append(summary)
+            else:
+                print(f"skipped {path.parent}: not finished, or from before --setup", file=sys.stderr)
+        print(tables(summaries))
         return 0
     if args.command == "grade":
         fixture_dir, fx = load_fixture(args.fixture)
