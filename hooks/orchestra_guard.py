@@ -255,7 +255,8 @@ WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown
 IN_PLACE = {"sed": re.compile(r"-[nErsuz]*i|--in-place"), "perl": re.compile(r"-[pnlaw0-7]*i")}
 # Heredoc text given to one of these is only copied, never run.
 HEREDOC_COPIERS = {"cat", "tee", "git commit"}
-# These read it as their own language or as data, not as shell commands.
+OUTPUT_READERS = {"tail", "head", "grep", "wc"}  # may follow in the pipeline: they only print
+# These read it as their own language or as data, not as shell commands. It is checked like `python3 -c '...'`.
 OTHER_LANGUAGE = re.compile(r"python[\d.]*|node|php|ruby")
 SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh", "parallel"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
@@ -991,9 +992,8 @@ def heredocs_only_copied(segs: list[Segment]) -> bool:
         if any(op == "<<" for op, _ in redirs):
             j = i
             while True:  # the whole pipeline it feeds
-                if j < len(cmds) and OTHER_LANGUAGE.fullmatch(cmds[j][0]):
-                    break
-                if j >= len(cmds) or cmds[j][0] not in HEREDOC_COPIERS:
+                if j >= len(cmds) or not (cmds[j][0] in HEREDOC_COPIERS | OUTPUT_READERS
+                                          or OTHER_LANGUAGE.fullmatch(cmds[j][0])):
                     return False
                 if cmds[j][3] not in ("|", "|&"):
                     break
@@ -1196,6 +1196,10 @@ def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True,
     nested += [(s, contained) for script in scripts for s in variables.expand(script)]
     nested += [(s, True) for script in boxed for s in variables.expand(script)]
     nested += [(text, reads) for text in found.heredocs if runs]
+    for _, seg, _ in segs:
+        words = strip_wrappers(split_redirects(seg)[0])
+        if not runs and words and OTHER_LANGUAGE.fullmatch(os.path.basename(words[0])):
+            seg += found.heredocs
     for sub, inside in nested:
         parts = segments(sub, runs, depth + 1, strict, printed_runs and sub in found.commands, inside)
         if parts is None:

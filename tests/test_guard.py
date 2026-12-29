@@ -328,6 +328,19 @@ class ShellParsing(GuardCase):
                        "python3 - <<'A'; unknown <<'E'\nx\nA" + run)
         self.check("data-finder", "deny", "python3 - <<'A'; psql <<'E'\nx\nA\nDELETE FROM goals;\nE")
 
+    def test_a_heredoc_for_another_language_needs_the_same_approval_as_an_argument(self) -> None:
+        self.start_run()
+        for role in ("test-author", "scout", None):
+            self.check(role, "ask", "python3 - <<'E'\ncur.execute('DROP TABLE goals')\nE", "node - <<'E'\ndb.query('DROP TABLE goals')\nE",
+                       "php artisan tinker <<'E'\nArtisan::call('migrate:fresh');\nE", "python3 manage.py dbshell <<'E'\nDROP TABLE goals;\nE")
+        self.check("test-author", "deny", "python3 - <<'E'\nos.system('alembic upgrade head')\nE")
+        self.check("data-finder", "deny", "python3 - <<'E'\nrun(['psql', '-c', 'DELETE FROM goals'])\nE")
+
+    def test_a_shell_after_another_language_is_checked(self) -> None:
+        for shell in ("docker exec -i app sh", "sudo -u app bash", "nice -n 5 bash", "busybox sh"):
+            self.check("test-author", "deny", f"python3 x.py <<'E' | {shell}\nrm -rf src\nE",
+                       f"cat <<'E' | python3 x.py | {shell}\nrm -rf src\nE")
+
     def test_what_only_looks_like_a_heredoc(self) -> None:
         self.check("test-author", "deny",
                    "echo '<<EOF'\nrm -rf src\nEOF", 'echo "<<EOF"\nrm -rf src\nEOF',
