@@ -130,14 +130,15 @@ TEST_RUNNERS = " and ".join(sorted(role for role, rules in AGENT_RULES.items() i
 UNREGISTERED = "unregistered agent"
 AGENT_RULES[UNREGISTERED] = UNREGISTERED_RULES
 
-_PHP = r"^(\S*/)?php[0-9.]*\s+(-[cdz]\s+\S+\s+|-\S+\s+)*"  # with its options: php -d memory_limit=-1
+_PHP = r"^(\S*/)?php[0-9.]*\s+(-[cdz]\s+\S+\s+|-(?![cdz]\s)\S+\s+)*"  # with its options: php -d memory_limit=-1
+_COMPOSER = r"^composer\s+((-d|--working-dir)\s+\S+\s+|-(?!(d|-working-dir)\s)\S+\s+)*"
 DEFAULT_TEST_PATTERNS = [
     r"^(\S*/)?pytest\b", r"^python[0-9.]*\s+-m\s+(pytest|unittest)\b",
     r"^(uv|poetry|pipenv|hatch|pdm)\s+run\s+(python[0-9.]*\s+-m\s+)?pytest\b",
     r"^(tox|nox)\b",
-    r"^(\S*/)?(phpunit|pest|paratest|codecept|behat)\b", _PHP + r"artisan\s+(test|dusk)\b",
+    r"^(\S*/)?(phpunit|pest|paratest|codecept|behat)\b", _PHP + r"(\S*/)?artisan\s+(test|dusk)\b",
     _PHP + r"(\S*/)?(phpunit|pest|paratest|codecept|behat)(\.phar)?(\s|$)",
-    r"^composer\s+(run(-script)?\s+)?test\b",
+    _COMPOSER + r"(run(-script)?\s+)?test\b",
     r"^(npm|pnpm|yarn|bun)\s+(run\s+)?(test|e2e|test:\S+)\b",
     r"^npx\s+(jest|vitest|mocha|cypress\s+run|playwright\s+test)\b",
     r"^(\S*/)?(jest|vitest|mocha)\b", r"^(\S*/)?playwright\s+test\b",
@@ -174,7 +175,7 @@ DEFAULT_CONDUCTOR_ONLY_PATHS = [
     ".claude/settings.json", ".claude/settings.local.json", ".git/**",
 ]
 DEFAULT_COMPOSER_COMMANDS = [
-    r"^composer\s+(require|update|upgrade|remove|install|bump|config|dump-autoload\s+--)\b",
+    _COMPOSER + r"(require|update|upgrade|remove|install|bump|config|dump-autoload\s+--)\b",
 ]
 # Options before the subcommand, with or without a value: npm --prefix app install
 _OPTS = r"\s+(?:-\S+\s+(?:[^-\s]\S*\s+)?)*?"
@@ -269,7 +270,7 @@ SSH_TAKES_VALUE = re.compile(r"-[46AaCfGgKkMNnqsTtVvXxYy]*[BbcDEeFIiJLlmOoPpQRSW
 CONTAINER_TOOLS = {"docker", "podman", "docker-compose", "podman-compose"}
 CONTAINER_FLAGS = {
     "--all-resources", "--build", "--compatibility", "--debug", "--detach", "--disable-content-trust", "--dry-run",
-    "--env-host", "--init", "--interactive", "--no-TTY", "--no-deps", "--no-healthcheck", "--no-hosts", "--no-tty",
+    "--env-host", "--init", "--interactive", "--no-TTY", "--no-ansi", "--no-deps", "--no-healthcheck", "--no-hosts", "--no-tty",
     "--oom-kill-disable", "--privileged", "--publish-all", "--quiet", "--quiet-build", "--quiet-pull", "--read-only",
     "--remote", "--remove-orphans", "--replace", "--rm", "--rmi", "--service-ports", "--sig-proxy", "--tls",
     "--tlsverify", "--tty", "--use-aliases", "--use-api-socket", "--verbose"}
@@ -278,7 +279,7 @@ CONTAINER_TAKES_VALUE = re.compile(r"-[DPTdiqt]*[^-DPTdiqt]")
 TOOL_IMAGES = {"composer", "npm", "pnpm", "yarn", "git", "phpunit", "pest", "pytest"}
 # Commands that write no file, so they may share a command line with one that needs approval.
 BESIDE_ASK = BLOCK_OPEN | BLOCK_CLOSE | {
-    ":", "[", "cat", "cd", "date", "echo", "exit", "export", "false", "grep", "head", "ls",
+    ":", "[", "cat", "cd", "date", "echo", "exit", "export", "false", "grep", "head", "id", "ls",
     "printf", "pwd", "set", "tail", "test", "true", "wc"}
 BESIDE_ASK_GIT = {"add", "branch", "checkout", "diff", "log", "ls-files", "reset", "rev-parse", "show", "stage", "status", "switch"}
 LOCK_STALE_SECONDS = 30 * 60
@@ -798,6 +799,7 @@ class Found:
 
 # $(( 1 + (2) )): no command inside. "$((a) b)" is a subshell in a substitution instead.
 ARITHMETIC = re.compile(r"\$\(\((?:(?!\$\()[^()`\n;]|\((?:(?!\$\()[^()`\n;])*\))*\)\)")
+SIMPLE_VARIABLE = re.compile(r"\$\{\w+(:?[-+=?][\w./:-]*)?\}")  # ${x} or ${x:-a}, with nothing to run in it
 HEREDOC = re.compile(r"<<(-?)[ \t]*(\\?[A-Za-z_][\w.-]*|'[\w.-]+'|\"[\w.-]+\")(?=[\s;&|<>()]|$)")
 
 
@@ -845,7 +847,7 @@ def scan(cmd: str, i: int, nested: bool, found: Found, depth: int = 0) -> tuple[
     """Scan shell code, setting aside heredoc texts and substituted commands in `found`.
 
     Returns the code and the index after it. `nested`: stop after the `)` that closes it.
-    An unquoted $( ) stays in place, because its parentheses already split the command.
+    A substitution leaves SUBST in its place, so the command around it stays one command.
     """
     if depth > MAX_NESTING:
         raise Unsure
@@ -865,6 +867,14 @@ def scan(cmd: str, i: int, nested: bool, found: Found, depth: int = 0) -> tuple[
             parens += 2
             out.append(cmd[i:cmd.index("((", i) + 2])
             i = cmd.index("((", i) + 2
+        elif m := SIMPLE_VARIABLE.match(cmd, i):
+            out.append(m.group(0))
+            i = m.end()
+        elif cmd.startswith("$(", i) and not maybe_arithmetic:
+            _, after = scan(cmd, i + 2, True, Found(), depth + 1)
+            found.commands.append(cmd[i + 2:after - 1])
+            out.append(SUBST)
+            i = after
         elif cmd.startswith(("$'", "${", "$["), i):
             raise Unsure  # quoting or arithmetic this scanner does not follow
         elif c == "`":
@@ -986,25 +996,32 @@ def heredocs_only_copied(segs: list[Segment]) -> bool:
     return True
 
 
-def container_command(words: list[str]) -> list[str]:
-    """The command that `docker exec`, `docker compose run` and the like run in a container, or []."""
+def container_commands(words: list[str]) -> list[list[str]]:
+    """What `docker exec`, `docker compose run` and the like may run in a container: more than one
+    command if the image or service can be a tool itself, none if this is no such call."""
     if not words or os.path.basename(words[0]) not in CONTAINER_TOOLS:
         return []
-    rest, action, entrypoint = words[1:], "", []
+    rest, action, entrypoint, named = words[1:], "", [], False
     while rest:
         word = rest.pop(0)
         if word.startswith("-") and len(word) > 1:
             name, _, value = word.partition("=")
+            if action == "exec" and name in ("-l", "--latest"):  # podman: no container is named
+                named = True
+                continue
             takes = name not in CONTAINER_FLAGS if word.startswith("--") else CONTAINER_TAKES_VALUE.fullmatch(word)
             if takes and "=" not in word and word != "--":
                 value = rest.pop(0) if rest else ""
             if name == "--entrypoint" and value:
                 entrypoint = [value]
+        elif named:
+            return [[word] + rest]
         elif action:  # the container, service or image
-            image = re.split("[:@]", os.path.basename(word))[0]
-            if action == "run" and not entrypoint and image in TOOL_IMAGES and rest[:1] != [image]:
-                entrypoint = [image]
-            return entrypoint + rest
+            tool = re.split("[:@]", os.path.basename(word))[0]
+            if action == "run" and not entrypoint and tool in TOOL_IMAGES:
+                # "npm install x" is not the program install, which writes files
+                return [[tool] + rest] + ([rest] if rest[:1] not in ([], ["install"]) else [])
+            return [entrypoint + rest] if entrypoint + rest else []
         elif word in ("exec", "run"):
             action = word
         elif word not in ("compose", "container"):
@@ -1012,12 +1029,11 @@ def container_command(words: list[str]) -> list[str]:
     return []
 
 
-def container_script(seg: list[str]) -> str | None:
-    """The command a segment runs in a container, as text to check, or None."""
+def container_scripts(seg: list[str]) -> list[str]:
+    """The commands a segment may run in a container, as text to check."""
     words, redirs = split_redirects(seg)
-    command = container_command(strip_wrappers(words))
     here = "".join(f" <<< {shlex.quote(text)}" for op, text in redirs if op == "<<<")
-    return shlex.join(command) + here if command else None
+    return [shlex.join(command) + here for command in container_commands(strip_wrappers(words))]
 
 
 def shell_script(seg: list[str]) -> str | None:
@@ -1031,8 +1047,8 @@ def shell_call(seg: list[str]) -> tuple[str | None, bool]:
     stripped = strip_wrappers(words)
     if not stripped:
         return None, False
-    if inside := container_command(stripped):
-        return shell_call(inside + [t for redir in redirs for t in redir])
+    if inside := container_commands(stripped):
+        return shell_call(inside[-1] + [t for redir in redirs for t in redir])
     here = next((text for op, text in redirs if op == "<<<"), None)
     first = os.path.basename(stripped[0])
     if first == "eval":
@@ -1145,7 +1161,7 @@ def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True,
         code, _ = scan(cmd, 0, False, found)
         sure = True
     except Unsure:
-        code, sure = cmd, False  # heredoc text stays in and is checked as commands
+        code, sure = re.sub(r"\$\([^()]*\)", SUBST, cmd), False  # heredoc text stays in and is checked as commands
         found = Found()  # best effort: innermost substitutions, wherever they are
         found.commands = [a or b for a, b in re.findall(r"`([^`]*)`|\$\(+([^()]*)\)", cmd)]
     try:
@@ -1159,16 +1175,22 @@ def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True,
     variables = Variables()
     for _, seg, _ in segs:
         variables.learn(seg)
-    boxed = [script for _, seg, _ in segs if (script := container_script(seg))]
-    scripts = [script for _, seg, _ in segs if not container_script(seg) and (script := shell_script(seg))]
+    boxed = [script for _, seg, _ in segs for script in container_scripts(seg)]
+    scripts = [script for _, seg, _ in segs if not container_scripts(seg) and (script := shell_script(seg))]
     scripts += [script for i in range(len(segs)) if (script := xargs_command(segs, i))]
+    for _, seg, _ in segs:  # $(true) git push: if the first word turns out empty, the rest is the command
+        words = strip_wrappers(split_redirects(seg)[0])
+        if words[:1] == [SUBST] and len(words) > 1:
+            scripts.append(shlex.join(words[1:]))
     printed_runs = printed_runs or runs_output(segs)
+    # A shell in a container that reads its script from a pipe or heredoc: those texts run in there.
+    reads = contained or any(container_scripts(seg) and shell_call(seg)[1] for _, seg, _ in segs)
     if printed_runs:
-        scripts += [text for _, seg, _ in segs for text in printed(seg)]
+        (boxed if reads else scripts).extend(text for _, seg, _ in segs for text in printed(seg))
     nested = [(sub, contained) for sub in found.commands]
     nested += [(s, contained) for script in scripts for s in variables.expand(script)]
     nested += [(s, True) for script in boxed for s in variables.expand(script)]
-    nested += [(text, contained) for text in found.heredocs if runs]
+    nested += [(text, reads) for text in found.heredocs if runs]
     for sub, inside in nested:
         parts = segments(sub, runs, depth + 1, strict, printed_runs and sub in found.commands, inside)
         if parts is None:
@@ -1523,7 +1545,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                     # if they can make Claude Code drop the question: see the end of this function.
                     rest = [t for t in rest if re.search(r"(^|/)\.(?!\.?(/|$))", t)]
                 beside += [f"writes {t}" for t in rest]
-        elif name == "xargs" or container_command(words) or ((script := shell_script(seg)) is not None and "$" not in script):
+        elif name == "xargs" or contained or container_commands(words) or ((script := shell_script(seg)) is not None and "$" not in script):
             pass  # what it runs is checked as commands of its own
         elif not any(d[0] == "ask" for d in decisions[earlier:]):
             harmless = git_sub(words) in BESIDE_ASK_GIT if name == "git" else name in BESIDE_ASK

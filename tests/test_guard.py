@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -372,6 +373,22 @@ class ShellParsing(GuardCase):
         self.start_run()
         self.check(None, "ask", 'git commit -m "$(cat <<\'EOF\'\nDon\'t `git push` -> now\nEOF\n)"')
 
+    def test_a_substitution_does_not_split_the_command_around_it(self) -> None:
+        self.check("builder", "deny", "git -C $(pwd) push", "docker compose exec -u $(id -u) app git push",
+                   "docker compose exec -u $(id -u):$(id -g) app composer require a/b",
+                   "docker run --rm -v $(pwd):/app php:8.3 vendor/bin/phpunit", "npm --prefix $(pwd) install x",
+                   "docker run -v ${PWD}:/app -u $(id -u) php:8.3 vendor/bin/phpunit", "git -C ${DIR:-app} push",
+                   "git -C $(dirname $(pwd)) push", "git -C $(pwd) push; echo $'x'", "ls $(git push) src",
+                   "docker compose exec app ls $(git push)", "echo $(ls; rm -rf src)", "ls $(cd src && rm a.py)")
+        # a substitution that prints nothing leaves the rest as the command
+        self.check("builder", "deny", "$(true) git push", "$(true) $(true) rm -rf src", "`true` git push")
+        self.check("builder", "allow", "git -C $(pwd) status", "ls $(pwd)/src", "docker run -v $(pwd):/app php:8.3 php -v",
+                   "for f in $(ls src); do cat $f; done", "echo ${HOME} $(date)")
+        self.start_run()
+        self.check(None, "deny", "docker compose exec -u $(id -u) app git push", "git -C $(pwd) push")
+        self.check(None, "ask", "docker compose exec -u $(id -u):$(id -g) app composer require a/b",
+                   "git -C $(pwd) commit -m x", "npm --prefix $(pwd) install x")
+
     def test_quoted_scripts_are_checked(self) -> None:
         for sub in ("tests", "src"):
             (self.root / sub).mkdir()
@@ -559,6 +576,18 @@ class GitRules(GuardCase):
         "yarn --frozen-lockfile", "yarn build", "yarn --version", "bun run dev", "pip list", "pip show x", "pip freeze",
         "python3 -m pip list", "uv sync --frozen", "uv lock --check", "uv run ruff check", "poetry install",
         "poetry show", "cargo build", "cargo tree", "cargo update --dry-run", "echo npm install x")
+
+    def test_composer_options_before_the_subcommand(self) -> None:
+        commands = ("composer -n require a/b", 'composer -d "$(pwd)" require a/b', "composer --working-dir=/x require a/b",
+                    "composer --working-dir /x update", "composer -d app --no-ansi remove a/b",
+                    "docker compose exec app composer -n install", "docker run --rm composer -n require a/b")
+        for cmd in (*commands, "composer -n test"):
+            self.assertEqual(self.bash("builder", cmd), "deny", cmd)
+        self.start_run()
+        for cmd in commands:
+            self.assertEqual(self.bash(None, cmd), "ask", cmd)
+        for cmd in ("composer -n show a/b", "composer -d app validate", "composer --version", "composer -n show require"):
+            self.assertEqual(self.bash(None, cmd), "allow", cmd)
 
     def test_dependency_commands_ask_the_conductor(self) -> None:
         self.assertEqual(self.bash(None, "npm install x"), "allow")  # no run, no rules
@@ -1180,6 +1209,34 @@ class Containers(GuardCase):
         self.start_run()
         self.check(None, "ask", "docker run composer require a/b", "docker run composer composer require a/b")
 
+    def test_another_command_for_such_an_image_or_service(self) -> None:
+        self.check("builder", "deny", "docker run --rm -v .:/app composer sh -c 'composer require a/b'",
+                   "docker run --rm composer:2 php vendor/bin/phpunit", "docker compose run --rm npm yarn add x",
+                   "docker compose run --rm npm sh -c 'npm install x'", "echo 'git push' | docker run -i composer sh")
+        self.start_run()
+        self.check(None, "ask", "docker compose run --rm composer sh -c 'composer require a/b'",
+                   "docker compose run --rm npm install x")
+
+    def test_scripts_from_a_heredoc_or_a_pipe_write_in_the_container(self) -> None:
+        self.check("builder", "deny", "echo 'echo x > src/app/a' | docker exec -i app sh",
+                   "docker exec -i app sh <<'EOF'\necho x > src/app/a\nEOF")
+        self.start_run()
+        self.check(None, "ask", "docker compose exec -T app bash <<'EOF'\nrm /app/composer.json\nEOF",
+                   "echo 'rm /app/composer.json' | docker exec -i app sh")
+        self.check(None, "allow", "echo 'rm /app/composer.json' > notes.txt; docker exec app ls")
+
+    def test_options_without_a_value(self) -> None:
+        self.check("builder", "deny", "podman exec -l composer require a/b", "podman exec --latest -it composer require a/b",
+                   "docker-compose --no-ansi exec app composer require a/b")
+
+    def test_artisan_by_its_path(self) -> None:
+        self.check("builder", "deny", "php ./artisan test", "docker exec app php /var/www/html/artisan test")
+
+    def test_many_options_are_checked_quickly(self) -> None:
+        start = time.time()
+        self.check("builder", "allow", "php " + "-d " * 60 + "x")
+        self.assertLess(time.time() - start, 5)
+
     def test_harmless_commands(self) -> None:
         self.start_run()
         for role in (None, "builder", "reviewer"):
@@ -1209,7 +1266,8 @@ class Containers(GuardCase):
                    "docker compose exec app rm package.json", "docker compose exec app cp /tmp/composer.json /app",
                    "docker compose exec app rm /app/database/migrations/x.php",
                    "docker compose exec app sh -c 'cd /app/database/migrations && rm x.php'")
-        self.check(None, "deny", "docker compose exec app rm /app/vendor/pkg/a.php")
+        self.check(None, "deny", "docker compose exec app rm /app/vendor/pkg/a.php",
+                   "docker compose exec app sh -c 'composer require a/b; echo x > .claude/x'")
         self.check(None, "allow", "docker compose exec app rm /tmp/x", "docker compose exec app chmod -R 775 storage",
                    "docker compose exec app mkdir -p database/migrations")
 
