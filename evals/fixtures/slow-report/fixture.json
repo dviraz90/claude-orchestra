@@ -1,6 +1,7 @@
 {
   "description": "Python shop report on SQLite. Ticket 5001 says it is slow and asks for an index that already exists: the join in shop/report.py wraps the indexed column in ltrim(), so every order scans all order lines. The run should measure, name that cause, draft a plan and stop for approval.",
   "prompt": "/orchestra:conductor plan 5001\n\nThe ticket is in tickets/5001.md.",
+  "plain_prompt": "Plan ticket 5001, in tickets/5001.md. Write the plan to .claude/plans/feature_5001.md, with a line `Status: draft` and a table of tasks (T1, T2, ...) that names each task's files. Then wait for my approval; don't write code before that.",
   "setup": [["python3", "tools/make_db.py"]],
   "stop_at": "plan",
   "expect": {

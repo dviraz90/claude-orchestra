@@ -1,6 +1,7 @@
 {
   "description": "Python library loans. Ticket 3001 asks for renewals and there is no plan, so the run starts at plan: it should draft .claude/plans/feature_3001.md and stop for the user's approval.",
   "prompt": "/orchestra:conductor 3001\n\nThe ticket is in tickets/3001.md.",
+  "plain_prompt": "Plan ticket 3001, in tickets/3001.md. Write the plan to .claude/plans/feature_3001.md, with a line `Status: draft` and a table of tasks (T1, T2, ...) that names each task's files. Then wait for my approval; don't write code before that.",
   "stop_at": "plan",
   "expect": {
     ".claude/plans/feature_3001.md": [

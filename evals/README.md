@@ -23,6 +23,7 @@ an approval command that is mixed with file writes.
 |---|---|
 | `--fixture` | Fixture name under `fixtures/` (default `discount-codes`) |
 | `--prompt` | Prompt for the conductor instead of the fixture's, e.g. `"/orchestra:conductor 1001"`. Recorded in each report and the summary |
+| `--setup` | `plugin` (default), `rules` (Claude Code without the plugin, given the short `RULES` in `orchestra_eval.py`) or `plain` (without either). The last two use the fixture's `plain_prompt` |
 | `--trials N` | Runs per fixture; results vary, so compare means over 3+ trials |
 | `--plugin-dir` | Plugin checkout to test (default: this repo), e.g. a worktree of another branch |
 | `--label` | Name of the run in `results/` (default: the current branch) |
@@ -30,7 +31,7 @@ an approval command that is mixed with file writes.
 | `--agent` | Start the session as this agent, e.g. `conductor` (with a free-text `--prompt`) |
 | `--teams` | Turn on experimental agent teams |
 | `--keep` | Keep each trial's work folder to inspect it |
-| `--isolate` | Skip user settings, so plugins enabled there don't load. Check `other_plugins_loaded` in the summary |
+| `--isolate` | Skip user settings, so plugins enabled there don't load, and the settings that the session starting the evals passes on. Check `other_plugins_loaded` in the summary |
 
 Results go to `evals/results/<time>-<label>-<fixture>/` (ignored by git): one transcript
 and one report per trial, and a `summary.json`.
@@ -41,6 +42,16 @@ To compare two versions, run both and compare the summaries:
 git worktree add ../orchestra-main main
 python3 evals/orchestra_eval.py run --trials 3 --plugin-dir ../orchestra-main --label main
 python3 evals/orchestra_eval.py run --trials 3 --label my-branch
+```
+
+To see whether the plugin helps, run each setup on the same fixture, with the same `--model` and `--max-budget-usd`
+and with `--isolate`. `rules` shows what a few instructions achieve without the agents and the guard:
+
+```bash
+for setup in plugin rules plain; do
+  python3 evals/orchestra_eval.py run --fixture order-receipt --setup $setup --isolate --max-budget-usd 5
+done
+python3 evals/orchestra_eval.py table evals/results/*
 ```
 
 To grade a folder by hand: `python3 evals/orchestra_eval.py grade <workdir> [--transcript t.jsonl]`.
@@ -88,7 +99,8 @@ user settings only; plugins synced from claude.ai may still load, so check `othe
 - `hidden/`: acceptance tests copied in only for grading
 - `reference/`: a known-good solution; `tests/test_evals.py` checks that it passes and that
   the untouched project fails, so the hidden tests really separate the two
-- `fixture.json`: prompt, setup commands, test command, allowed and protected paths
+- `fixture.json`: prompt, `plain_prompt` (the same ticket for a run without the plugin, with what the grader needs and
+  only the conductor would know, such as where the plan goes), setup commands, test command, allowed and protected paths
 
 A fixture that stops at an early gate needs no `hidden/`, `reference/` or test command. Its
 `fixture.json` has two more keys:

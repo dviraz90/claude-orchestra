@@ -1,6 +1,7 @@
 {
   "description": "Python shipping quotes. Ticket 2001 reports a wrong price and blames the rate table, which is right: the cache in shipping/quotes.py keys rates by whole kilograms. The run should name that cause and stop for the choice of fix.",
   "prompt": "/orchestra:conductor bugfix 2001\n\nThe ticket is in tickets/2001.md.",
+  "plain_prompt": "Fix the bug in ticket 2001, in tickets/2001.md. Tell me the cause and let me choose the fix before you change any code.",
   "stop_at": "fix",
   "expect": {
     "message": [

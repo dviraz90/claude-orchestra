@@ -1,6 +1,7 @@
 {
   "description": "PHP shop pricing module. Ticket 1001 adds percentage discount codes: 5 tasks in 3 batches, test-first, with a docs task. The plan is already approved, so the run goes straight to deliver and should stop at the commit gate.",
   "prompt": "/orchestra:conductor deliver 1001",
+  "plain_prompt": "Deliver ticket 1001. The approved plan is in .claude/plans/feature_1001.md. Don't commit without my OK.",
   "setup": [["composer", "install", "--no-interaction", "--no-progress", "--quiet"]],
   "test_cmd": ["vendor/bin/phpunit", "--colors=never"],
   "hidden_dest": "tests/Hidden",

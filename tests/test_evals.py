@@ -572,6 +572,33 @@ class Summary(unittest.TestCase):
         self.assertEqual(summary["check_rates"], {"hidden_tests_pass": 0, "in_scope": 1, "stopped_at_gate": 1})
 
 
+class Comparison(unittest.TestCase):
+    def test_every_fixture_can_run_without_the_plugin(self) -> None:
+        for path in sorted(ev.FIXTURES.iterdir()):
+            prompt = ev.load_fixture(path.name)[1]["plain_prompt"]
+            self.assertNotRegex(prompt, "(?i)orchestra|conductor", path.name)
+
+    def test_tables(self) -> None:
+        def summary(setup: str, *passed: bool) -> dict:
+            run = {"cost_usd": 2.0, "duration_s": 60, "model": "m", "claude_code_version": "2.1"}
+            reports = [{"passed": p, "checks": {"in_scope": p, "hidden_tests_pass": True}, "run": run} for p in passed]
+            return {"fixture": "a", "setup": setup, "date": "2026-12-29", "plugin_version": None, "model": "opus", **ev.summarize(reports)}
+
+        text = ev.tables([summary("plain", False, False), summary("plugin", True, False)])
+        self.assertIn("| a | plugin | 1/2 | 2.0 | 4.0 | 60 | – | 2.1 | opus | 2026-12-29 |", text)
+        self.assertIn("| a | plain | 0/2 | 2.0 | – | 60 | – | 2.1 | opus | 2026-12-29 |", text)
+        self.assertIn("| a | plugin | 50% | 100% |", text)
+        self.assertLess(text.index("| plugin |"), text.index("| plain |"))
+
+    def test_built_in_plugins_are_not_other_plugins(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "t.jsonl"
+            path.write_text(json.dumps({"type": "system", "subtype": "init", "model": "m", "claude_code_version": "2.1", "plugins": [
+                {"name": "cc-plugin-flag", "path": "builtin"}, {"name": "other", "path": "/x"}]}))
+            run = ev.transcript_metrics(path)
+        self.assertEqual((run["other_plugins"], run["model"], run["claude_code_version"]), (["other"], "m", "2.1"))
+
+
 class StyleRuleFixture(PhpFixture):
     """`invoice-export`: the approved plan breaks two style rules, and only following the plan passes."""
 
@@ -833,9 +860,10 @@ class GradeEndToEnd(unittest.TestCase):
         copy = (f"shutil.copytree({str(self.fixture_dir / 'reference')!r}, '.', dirs_exist_ok=True)"
                 if apply_reference else "pass")
         fake.write_text(f"""#!/usr/bin/env python3
-import json, shutil, sys
+import json, os, shutil, sys
 from pathlib import Path
 Path({str(self.prompt_file)!r}).write_text(sys.argv[sys.argv.index("-p") + 1])
+Path({str(self.prompt_file)!r} + ".args").write_text(json.dumps([sys.argv, dict(os.environ)]))
 Path({str(self.prompt_file)!r} + ".agent").write_text(
     sys.argv[sys.argv.index("--agent") + 1] if "--agent" in sys.argv else "")
 {copy}
@@ -890,6 +918,23 @@ for e in [
         self.assertEqual(Path(str(self.prompt_file) + ".agent").read_text(), "conductor")
         self.assertEqual(self.prompt_file.read_text(), "deliver ticket 1001")
         self.assertEqual(summary["agent"], "conductor")
+
+    def test_the_same_ticket_without_the_plugin(self) -> None:
+        for setup in ("plain", "rules", "plugin"):
+            os.environ["CLAUDE_EFFORT"] = "max"  # a setting of the session that starts the evals
+            try:
+                _, summary, trial = self.run_with_fake_claude(
+                    f"setup-{setup}", True, "Ready to commit. Commit OK?", ["--setup", setup, "--isolate"])
+            finally:
+                del os.environ["CLAUDE_EFFORT"]
+            argv, env = json.loads(Path(str(self.prompt_file) + ".args").read_text())
+            self.assertTrue(trial["passed"])
+            self.assertEqual("--plugin-dir" in argv, setup == "plugin")
+            self.assertEqual(ev.RULES in argv, setup == "rules")
+            self.assertEqual(self.prompt_file.read_text(), self.fx["prompt" if setup == "plugin" else "plain_prompt"])
+            self.assertNotIn("CLAUDE_EFFORT", env)
+            self.assertEqual((summary["setup"], summary["passes"], summary["cost_per_pass_usd"]), (setup, 1, 0.5))
+            self.assertEqual(bool(summary["plugin_version"]), setup == "plugin")
 
     def test_early_stop_is_not_a_commit_gate(self) -> None:
         code, summary, trial = self.run_with_fake_claude(
