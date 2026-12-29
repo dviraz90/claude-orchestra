@@ -2,6 +2,7 @@
 name: specialist-reader
 description: "Orchestra specialist for a read-only job that the conductor designs. Use only with a registration in .claude/orchestra/agents.json; without one, use a named specialist."
 model: opus
+effort: medium
 disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Agent
 ---
 

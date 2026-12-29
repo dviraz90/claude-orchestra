@@ -2,6 +2,7 @@
 name: scribe
 description: "Orchestra specialist. Drafts commit messages, Redmine notes and replies from the diff, the plan and the conductor's notes. Writes nothing; returns drafts as text."
 model: sonnet
+effort: low
 disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Agent
 ---
 

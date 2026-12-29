@@ -180,7 +180,7 @@ joined by `agent_id`:
 
 | Event | When | Fields besides `time`, `agent_id` and `role` |
 |---|---|---|
-| `start` | the agent starts | `ticket`, `workflow`, `mode` |
+| `start` | the agent starts | `ticket`, `workflow`, `mode`, `run` (when the run started) |
 | `deny` | the guard denies one of its calls | `tool` |
 | `stop` | its report is accepted | `model`, `effort`, `tokens`, `result`, `deciding_check`; of an assessor also `assessment` |
 
@@ -211,6 +211,23 @@ python3 <path to the plugin>/hooks/orchestra_guard.py --scores
 
 Set another bar with `"score_bar": 60` in `.claude/orchestra.json`: 100 replaces an agent after any
 mistake, and 0 only after a second one on the same step.
+
+## Model and effort
+
+Each agent has a normal model and effort, set in its file, from Sonnet at low effort for searching to Opus at high
+effort for debugging. The conductor picks another row of its table when the task needs it, and starts a
+replacement one row up. The effort in the file wins over the one you picked with `/effort`. To set one effort for
+everything, use the environment variable `CLAUDE_CODE_EFFORT_LEVEL`. A different effort for one start needs Claude Code 2.1.292.
+
+At the start of a run the conductor looks at the score of each setup (role, model and effort): the average
+score of its agents over its last 20 runs. Under the bar after at least 10 runs, it uses a stronger setup from then on
+and tells you. To see the table, from the project folder:
+
+```bash
+python3 <path to the plugin>/hooks/orchestra_guard.py --setups
+```
+
+It reads the spawn log, so deleting the log starts the scores over. Runs from before 2.1 don't count.
 
 ## Per-project overrides: `.claude/orchestra.json`
 

@@ -2,6 +2,7 @@
 name: scout
 description: "Orchestra specialist. Read-only code mapping: finds where things live, sibling implementations and callers, and answers with file:line. Writes nothing."
 model: sonnet
+effort: low
 disallowedTools: Write, Edit, MultiEdit, NotebookEdit, Agent
 ---
 

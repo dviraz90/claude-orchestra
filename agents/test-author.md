@@ -2,6 +2,7 @@
 name: test-author
 description: "Orchestra specialist. Writes the red tests for the plan's test-first tasks up front, under tests/. Does not run tests; the tester confirms red."
 model: sonnet
+effort: medium
 disallowedTools: Agent
 ---
 

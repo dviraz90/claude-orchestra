@@ -2,6 +2,7 @@
 name: planner
 description: "Orchestra specialist. Drafts or updates the ticket plan at .claude/plans/feature_<ticket>.md from the ticket, the scout's map and review findings."
 model: opus
+effort: medium
 disallowedTools: Agent
 ---
 

@@ -2,6 +2,7 @@
 name: docs-keeper
 description: "Orchestra specialist. Updates the project's docs to match the diff, guided by the docs index in the project's CLAUDE.md. Writes only docs/**/*.md."
 model: sonnet
+effort: medium
 disallowedTools: Agent
 ---
 

@@ -2,6 +2,7 @@
 name: specialist-writer
 description: "Orchestra specialist for a job that writes files and that the conductor designs. Use only with a registration in .claude/orchestra/agents.json; without one it can only read."
 model: opus
+effort: medium
 disallowedTools: Agent
 ---
 
