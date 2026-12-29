@@ -255,6 +255,9 @@ WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown
 IN_PLACE = {"sed": re.compile(r"-[nErsuz]*i|--in-place"), "perl": re.compile(r"-[pnlaw0-7]*i")}
 # Heredoc text given to one of these is only copied, never run.
 HEREDOC_COPIERS = {"cat", "tee", "git commit"}
+# These read it as their own language, where ">" doesn't write to a file. Their output may go to one that only prints.
+OTHER_LANGUAGE = re.compile(r"python[\d.]*|node|php|ruby")
+OUTPUT_READERS = {"tail", "head", "grep", "wc"}
 SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh", "parallel"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 # Shell words that come before a command without being one.
@@ -947,6 +950,10 @@ class InContainer(list[Segment]):
     """Segments that run inside a container, so their paths aren't project paths."""
 
 
+class OtherLanguage(list[Segment]):
+    """Segments of a heredoc that Python, Node, PHP or Ruby reads, so a ">" in it is no redirect."""
+
+
 def split_segments(toks: list[str]) -> list[Segment]:
     """Split on separators. Parentheses stay as segments of their own."""
     out: list[Segment] = []
@@ -972,8 +979,10 @@ def rough_segments(cmd: str) -> list[Segment]:
     return [("", part.split(), "") for part in re.split(r"&&|\|\||[;|\n]|(?<![<>])&(?!>)", cmd) if part.strip()]
 
 
-def heredocs_only_copied(segs: list[Segment]) -> bool:
-    """True if every heredoc feeds cat, tee or git commit and nothing in the command could run its text."""
+def heredocs_only_copied(segs: list[Segment], or_other_language: bool = False) -> bool:
+    """True if every heredoc feeds cat, tee or git commit and nothing in the command could run its text.
+
+    `or_other_language`: also true if it feeds Python, Node, PHP or Ruby and no shell could run its text."""
     cmds = []
     for _, seg, after in segs:
         words, redirs = split_redirects(seg)
@@ -989,7 +998,8 @@ def heredocs_only_copied(segs: list[Segment]) -> bool:
         if any(op == "<<" for op, _ in redirs):
             j = i
             while True:  # the whole pipeline it feeds
-                if j >= len(cmds) or cmds[j][0] not in HEREDOC_COPIERS:
+                if j >= len(cmds) or not (cmds[j][0] in HEREDOC_COPIERS or or_other_language and (
+                        cmds[j][0] in OUTPUT_READERS or OTHER_LANGUAGE.fullmatch(cmds[j][0]))):
                     return False
                 if cmds[j][3] not in ("|", "|&"):
                     break
@@ -1171,6 +1181,7 @@ def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True,
         return None
     if not sure:
         segs.insert(0, ("", ["{"], ""))  # as in an open block: no cd here is certain
+    other = not runs and heredocs_only_copied(segs, or_other_language=True)
     runs = runs or not heredocs_only_copied(segs)
     out = [InContainer(segs) if contained else segs]
     variables = Variables()
@@ -1191,13 +1202,16 @@ def segments(cmd: str, runs: bool = False, depth: int = 0, strict: bool = True,
     nested = [(sub, contained) for sub in found.commands]
     nested += [(s, contained) for script in scripts for s in variables.expand(script)]
     nested += [(s, True) for script in boxed for s in variables.expand(script)]
+    first_text = len(nested)
     nested += [(text, reads) for text in found.heredocs if runs]
-    for sub, inside in nested:
+    for n, (sub, inside) in enumerate(nested):
         parts = segments(sub, runs, depth + 1, strict, printed_runs and sub in found.commands, inside)
         if parts is None:
             if sure and strict:
                 return None
             parts = [InContainer(rough_segments(sub)) if inside else rough_segments(sub)]
+        if other and n >= first_text:
+            parts = [part if isinstance(part, InContainer) else OtherLanguage(part) for part in parts]
         out += parts
     return out
 
@@ -1563,6 +1577,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
     for part, (before, seg, after) in ((n, seg) for n, segs in enumerate(parts) for seg in segs):
         words, redirs = split_redirects(seg)
         words = strip_wrappers(words)
+        if isinstance(parts[part], OtherLanguage):
+            redirs = [(op, target) for op, target in redirs if ">" not in op]
         if part != inner_part:  # a nested command may run from any folder used so far
             if not contained:
                 seen = list(dict.fromkeys(seen + inner.seen))

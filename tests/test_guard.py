@@ -311,6 +311,25 @@ class ShellParsing(GuardCase):
                    "cat > tests/a.sh <<'EOF'" + run + "\nchmod +x tests/a.sh && ./tests/a.sh",
                    "cat > tests/a <<EOF\n$(rm -rf src)\nEOF")
 
+    def test_a_comparison_in_another_language_writes_no_file(self) -> None:
+        for body in ("def f() -> FamilySetup:\n    pass", "x = 1 if a > b else 2"):
+            self.check("test-author", "allow", *(f"{run} <<'E'\n{body}\nE" for run in (
+                "python3 -", "python3", "python3.12 -", "timeout 5 python3 -", "cd src && python3 -", "python3 tools/x.py")),
+                f"python3 - <<'E' | tail -n 5\n{body}\nE", f"cat <<'E' | python3 -\n{body}\nE", f"python3 - <<E\n{body}\nE")
+        self.check("scout", "allow", "node - <<'E'\nconst f = (a) => a > b\nE", "ruby - <<'E'\nx = {a => 1}\nE")
+
+    def test_the_rest_of_another_language_is_still_checked(self) -> None:
+        self.start_run()
+        write = "\necho x > src/a\nE"
+        for role in ("test-author", "scout"):
+            self.check(role, "deny", "python3 - <<'E'\nrm -rf src\nE", "python3 - <<'E'\ncur.execute('DROP TABLE goals')\nE",
+                       "python3 - <<E\nx = '$(echo x > src/a)'\nE", "python3 - <<E\n$(echo x > src/a)\nE", "python3 - <<'E' > src/a.py\nx\nE",
+                       "python3 - <<'E'\nx\nE\necho x > src/a", "python3 - <<'A'; bash <<'E'\nx\nA" + write,
+                       *(f"{run} | {shell}{write}" for run in ("python3 x.py <<'E'", "cat <<'E' | python3 x.py")
+                         for shell in ("bash", "docker exec -i app sh", "sudo -u app bash", "nice -n 5 bash", "tee >(bash)")))
+            self.check(role, "deny", "python3 -m pip install evil <<'E'\nx --dry-run\nE")
+        self.check("test-author", "allow", "cat > tests/x.py <<'E'\nrun('alembic upgrade head')\nE\npython3 -m py_compile tests/x.py")
+
     def test_what_only_looks_like_a_heredoc(self) -> None:
         self.check("test-author", "deny",
                    "echo '<<EOF'\nrm -rf src\nEOF", 'echo "<<EOF"\nrm -rf src\nEOF',
