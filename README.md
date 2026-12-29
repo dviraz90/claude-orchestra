@@ -92,7 +92,7 @@ folder from git locally).
 |---|---|
 | No agent runs `git push` / `git merge` (or `git pull`) | denied |
 | Only the conductor stages and commits, and commits only on your OK | denied for specialists; `git commit` by the conductor **asks you**, `git add` doesn't |
-| Throwing work away stops for approval: `git reset --hard`, `git clean -f`, `git checkout -- .`, `git restore`, `git branch -D`… | **asks you**; denied for every other agent during a run, specialists always. Not covered: `git stash drop`, `git worktree remove --force`, `rm` |
+| Throwing work away stops for approval: `git reset --hard`, `git clean -f`, `git checkout -- .`, `git restore`, `git branch -D`… | **asks you**; denied for every other agent during a run, specialists always. Not covered: `git stash drop`, `git worktree remove --force`, `rm`, and git behind `nice` or `env -u` |
 | Opening a pull request with `gh pr create` | **asks you**; denied for every other agent during a run, specialists always |
 | No agent deploys or publishes (`kubectl apply`, `terraform apply`, `docker push`, `npm publish`…) | denied for every other agent during a run, specialists always; the conductor isn't checked |
 | Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
@@ -169,10 +169,11 @@ deletes it when the run ends. In any other session the plugin does nothing.
 `mkdir` and `touch`, and with the full path. Deleting, moving, copying and linking there stay denied, and so do hidden
 files, a repository in `/tmp`, and links that lead out of it. Because the guard can't see what is in a file, a
 specialist may not run one from there with a shell or a common interpreter (`bash /tmp/x.sh`, `cat /tmp/x.sh | sh`,
-`make -C /tmp/x`), and a command that writes a file there may only read it back (`cat`, `grep`, `tail`…).
+`make -C /tmp/x`), and after a command has written a file there, only plain readers may follow in it (`cat`, `grep`, `tail`…).
 
 **Reading a database.** `SHOW CREATE` is allowed, and a word inside a text is no write: `WHERE status='update'`. If the
-SQL has comments, backslashes, `$` or both kinds of quotes, such a word still counts as one.
+SQL has comments, backslashes, `$`, `[`, both kinds of quotes or a function that the guard doesn't know, such a word
+still counts as one.
 
 **Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
 by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir`, `sed -i`,

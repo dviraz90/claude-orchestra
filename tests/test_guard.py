@@ -780,10 +780,28 @@ class NeedlessDenials(GuardCase):
         self.check("scout", "allow", "npm run build > /tmp/x 2>&1; tail -n 20 /tmp/x", "git log | tee /tmp/x | tail -n 5",
                    "git log > /tmp/x && git status", "git log > /tmp/x; grep fix /tmp/x | sort | uniq -c", "find /tmp/x -name a | wc -l")
 
+    def test_after_a_scratch_file_is_written_only_readers_follow(self) -> None:
+        for role in ("scout", "builder"):
+            self.check(role, "deny", *(f"echo x > /tmp/x.sh && {use}" for use in (
+                "bash //tmp/x.sh", "bash /t*/x.sh", "bash /{tmp,x}/x.sh", "ruby -I/tmp -rx -e 1", "env -C / bash tmp/x.sh",
+                "bash /private/tmp/x.sh", "BASH_ENV=/tmp/x.sh bash -c true", "PYTHONPATH=/tmp python3 -m x",
+                "NODE_OPTIONS='--require /tmp/x.sh' node tools/a.js", "sed -n '1e bash /tmp/x.sh' README.md", "sed 's/$//e' /tmp/x.sh",
+                "rg --pre bash a /tmp/x.sh", "sort --compress-program=/tmp/x.sh README.md", "D=/t; bash ${D}mp/x.sh", "npm test",
+                "LD_PRELOAD=/tmp/x.sh cat a", "find / -name x.sh -exec bash {} ';'", "git -c core.pager=x log", "./cat a")),
+                "for i in 1 2; do bash $D/x.sh; echo x > /tmp/x.sh; done", "bash $D/x.sh & echo x > /tmp/x.sh",
+                "cat() { bash $D/x.sh; }; echo x > /tmp/x.sh; cat a", "trap 'bash $D/x.sh' EXIT; echo x > /tmp/x.sh",
+                "alias cat='bash $D/x.sh'; echo x > /tmp/x.sh; cat a", "bash //tmp/x.sh | tee /tmp/x.sh", "uv run /tmp/x.sh | tee /tmp/x.sh",
+                "bash -c 'echo x > /tmp/x.sh'; bash $D/x.sh", "echo x > /tmp/x.sh; echo $(bash $D/x.sh)",
+                "PATH=$D:$PATH; echo x > /tmp/cat; cat a", "bash -c 'echo x > /tmp/x.sh'; bash $D/x.sh > /tmp/y")
+        self.check("scout", "allow", "php artisan route:list | tee /tmp/r.txt", "php artisan route:list > /tmp/r.txt; tail /tmp/r.txt",
+                   "php artisan about; cat /tmp/r.txt", "cat /tmp/r.txt; php --version", "git log > /tmp/x; sed -n 1,20p /tmp/x",
+                   "git log > /tmp/x || true; wc -l /tmp/x", "npm run build 2>&1 | tee /tmp/x | grep -i error",
+                   "npx eslint $(git diff --name-only) > /tmp/x")
+
     def test_words_in_sql_values_and_show_create(self) -> None:
         for sql in ("SELECT id FROM t WHERE status='update'", "SELECT id FROM t WHERE a IN ('delete', 'it''s create')",
                     "SHOW CREATE TABLE t", "show create view v", "SELECT 1; SHOW CREATE TABLE t",
-                    "SHOW CREATE TABLE t\\G"):
+                    "SHOW CREATE TABLE t\\G", "SELECT count(*), max(id) FROM t WHERE lower(a) = 'update'"):
             for into in ("", "docker compose exec db "):
                 self.check("data-finder", "allow", f'{into}mysql -e "{sql}"', f'{into}mysql -uroot -Ne "{sql}"')
         self.check("data-finder", "allow", "mysql -e 'SELECT id FROM t WHERE status=\"update\"'",
@@ -794,7 +812,9 @@ class NeedlessDenials(GuardCase):
                     "SELECT 1 AS a CREATE TABLE t", "SELECT 1 -- '\n; DELETE FROM t; -- '", "SELECT 1 # '\n; DELETE FROM t; # '",
                     "SELECT 1 /* ' */; DELETE FROM t; SELECT ' '", "PREPARE s FROM 'DELETE FROM t'; EXECUTE s",
                     "SELECT dblink_exec('x', 'DELETE FROM t')", "SELECT query_to_xml('DELETE FROM t RETURNING *', true, true, '')",
-                    "DO 'BEGIN DELETE FROM t; END'", "SELECT 'a; DELETE FROM t"):
+                    "DO 'BEGIN DELETE FROM t; END'", "SELECT 1 AS [a']; DELETE FROM t; SELECT 1 AS [']",
+                    "SELECT cron.schedule('* * * * *', 'DELETE FROM t')", "SELECT run ('DELETE' || ' FROM t')",
+                    "WITH a AS (SELECT run_it('DROP TABLE t')) SELECT 1", "SELECT 'a; DELETE FROM t"):
             self.check("data-finder", "deny", f'mysql -e "{sql}"')
         self.check("data-finder", "deny", "mysql -e 'UPDATE t SET a=1'", "bash -c \"mysql -e 'UPDATE t SET a=1'\"",
                    "docker compose exec db sh -c \"mysql -e 'DELETE FROM t'\"", "ssh h \"mysql -e 'DELETE FROM t'\"",
@@ -807,7 +827,7 @@ class NeedlessDenials(GuardCase):
                      "pkg/a_test.go", "cypress/e2e/a.cy.ts", "database/factories/F.php"):
             self.assertEqual(self.write("test-author", path), "allow", path)
         for path in ("src/a.ts", ".env.test.local", "config/app.test.php", "src/test.go", "spec/openapi.yaml", "spec/v1/swagger.json",
-                     "spec/openapi/paths.yaml", "database/seeders/S.php", "cypress/package.json", "spec/dummy/db/migrations/1.rb",
+                     "spec/openapi/paths.yaml", "spec/OpenAPI.yaml", "spec/v1/Swagger.json", "database/seeders/S.php", "cypress/package.json", "spec/dummy/db/migrations/1.rb",
                      "vendor/a/src/a.test.ts", ".claude/orchestra/a.test.ts"):
             self.assertEqual(self.write("test-author", path), "deny", path)
         for role in ("builder", "tester", "docs-keeper", "scout"):
@@ -828,12 +848,14 @@ class LostWork(GuardCase):
     DISCARDS = ("git reset --hard", "git reset --hard HEAD~1", "git reset --merge", "git clean -fd", "git clean -xdf", "git clean -f -e node",
                 "git checkout -- .", "git checkout .", "git checkout HEAD -- src/a.py", "git checkout -f main", "git checkout src/app/x.py",
                 "git checkout HEAD src/app", "git restore .", "git restore -SW .", "git switch -f main", "git switch --discard-changes main",
-                "git -C . reset --hard", "bash -c 'git reset --hard'", "git branch -D x", "git branch -d --force x", "git branch -df x")
-    PUBLISHES = ("gh pr create", "gh pr create --fill", "gh pr new", "gh -R a/b pr create")
+                "git -C . reset --hard", "bash -c 'git reset --hard'", "git branch -D x", "git branch -d --force x", "git branch -df x",
+                "git checkout :/", "git checkout '*.py'", "git checkout HEAD src/deleted.py", "git clean -f -e -n")
+    PUBLISHES = ("gh pr create", "gh pr create --fill", "gh pr new", "gh -R a/b pr create", "gh pr -R a/b create", "gh pr create --body --dry-run")
     FREE = ("git stash", "git stash -u", "git stash pop", "git switch -c x", "git switch main", "git fetch", "git checkout main",
             "git checkout -b src", "git reset", "git reset --soft HEAD~1", "git reset -- a", "git clean -n", "git clean -fdn",
             "git clean --dry-run -fd", "git restore --staged .", "git branch", "git branch -d x", "git branch --list", "gh pr list",
-            "gh pr view 1", "gh pr create --dry-run", "echo 'git reset --hard'")
+            "gh pr view 1", "gh pr create --dry-run", "gh pr create --fill --dry-run", "gh pr comment 1 --body 'use gh pr create'",
+            "gh issue create --title 'the pr create flow'", "git checkout -b x origin/main", "git checkout -t origin/x", "echo 'git reset --hard'")
 
     def setUp(self) -> None:
         super().setUp()

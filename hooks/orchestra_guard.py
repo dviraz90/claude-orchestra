@@ -243,7 +243,12 @@ SQL_WRITE = re.compile(
 )
 SQL_READS = re.compile(r"\s*(select|show|with|explain|desc|describe|use)\b|\s*$", re.IGNORECASE)
 # Where a quote may not be what it seems, or where a text is run as SQL.
-SQL_UNSURE = re.compile(r"[\\`$#]|--|/\*|\b(delimiter|execute|exec|dblink\w*|\w+_to_xml\w*)\b", re.IGNORECASE)
+SQL_UNSURE = re.compile(r"[\\`$#\[]|--|/\*|\b(delimiter|execute|exec)\b", re.IGNORECASE)
+# A function may run a text as SQL. These don't; the first ones are no functions.
+SQL_CALLS = re.compile(r"(in|and|or|not|where|as|on|from|join|exists|any|all|select|by|values|over|when|then|else|using|having|union|like|"
+                       r"count|sum|min|max|avg|lower|upper|trim|length|substr|substring|replace|coalesce|ifnull|nullif|isnull|if|concat|"
+                       r"group_concat|string_agg|date|now|year|month|day|cast|round|abs|distinct|left|right|find_in_set|row_number)",
+                       re.IGNORECASE)
 SHOW_CREATE = re.compile(r"(^|;)\s*show\s+create\s+(?=(table|view|database|schema|procedure|function|trigger|event)\b)", re.IGNORECASE)
 DENY_GIT_ALL = {"push", "merge", "pull"}
 GIT_MUTATING = {
@@ -378,7 +383,7 @@ def glob_to_regex(glob: str) -> re.Pattern[str]:
 def matches(rel: str, globs: Iterable[str]) -> bool:
     """True if rel fits one of the globs, and none that starts with "!"."""
     globs = [g.strip() for g in globs]
-    if any(g.startswith("!") and glob_to_regex(g[1:]).match(rel) for g in globs):
+    if any(g.startswith("!") and glob_to_regex(g[1:].lower()).match(rel.lower()) for g in globs):
         return False
     for g in globs:
         if g.startswith("./"):
@@ -1373,6 +1378,7 @@ def discards_work(words: list[str], dirs: list[Path]) -> bool:
     if sub == "reset":
         return "--hard" in options or "--merge" in options
     if sub == "clean":
+        options = [o for before, o in zip(["", *options], options) if not re.fullmatch(r"-[a-zA-Z]*e|--exclude", before)]
         return not any(o == "--dry-run" or re.match(r"-[a-df-zA-Z]*n", o) for o in options)
     if sub == "switch":
         return has("f", "--force", "--discard-changes")
@@ -1381,7 +1387,8 @@ def discards_work(words: list[str], dirs: list[Path]) -> bool:
     if sub == "branch":
         return has("D") or has("d", "--delete") and has("f", "--force")
     if sub == "checkout":
-        files = any((d / o).exists() for o in options if not o.startswith("-") for d in dirs)
+        names = [o for o in options if not o.startswith("-")]
+        files = len(names) > 1 or any(re.search(r"^:|[*?\[]", o) or o == XARGS or (d / o).exists() for o in names for d in dirs)
         return "--" in args or has("f", "--force") or files and not has("bB")
     return False
 
@@ -1438,15 +1445,22 @@ def output_targets(name: str, words: list[str]) -> list[str]:
     return [os.path.join(f, ANY_FILE) for f in folders]
 
 
+def opens_pull_request(words: list[str]) -> bool:
+    rest = [w for before, w in zip(words, words[1:]) if before not in ("-R", "--repo") and not re.match(r"-R|--repo", w)]
+    dry = any(w == "--dry-run" and (before in ("--fill", "--draft", "-f", "-d") or not before.startswith("-"))
+              for before, w in zip(rest, rest[1:]))
+    return rest[:2] in (["pr", "create"], ["pr", "new"]) and not dry
+
+
 # Specialists may make new files in the scratch folder, for long output. Nothing may run from there:
 # the guard can't see what is in a file.
 SCRATCH = Path("/tmp")
 SCRATCH_CMDS = {"tee", "mkdir", "touch"}
 INTERPRETERS = re.compile(r"(python|php|node|ruby|perl|make|deno|tsx|ts-node|lua|tclsh|Rscript)[\d.]*")
-SCRATCH_PATH = re.compile(rf"(^|[^\w./]){SCRATCH}(/|$)")
-SCRATCH_READERS = SCRATCH_CMDS | {"cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "wc", "less", "more", "sort", "uniq", "cut", "tr",
-                                  "awk", "sed", "jq", "diff", "cmp", "comm", "column", "ls", "find", "stat", "file", "du", "cd",
-                                  "echo", "printf", "test", "[", "md5sum", "sha256sum"}
+SCRATCH_PATH = re.compile(rf"(^|[^\w./]|^-\w)/*{SCRATCH}(/|$)")
+SCRATCH_READERS = SCRATCH_CMDS | {"cat", "head", "tail", "grep", "egrep", "fgrep", "rg", "wc", "sort", "uniq", "cut", "tr", "jq", "diff", "cmp",
+                                  "comm", "column", "ls", "find", "stat", "file", "du", "cd", "echo", "printf", "test", "[", "date", "true"}
+RUNS_LATER = {"for", "while", "until", "select", "trap", "alias", "function", "coproc", "hash", "enable"}
 SCRIPT_OPTION = {"awk", "gawk", "mawk", "sed"}
 LAUNCHERS = {"timeout", "find", "xargs", "watch", "flock", "parallel", "script"}  # they run the shell named after them
 TASK_RUNNERS = {"make", "npm", "pnpm", "yarn", "bun", "composer", "just", "rake"}  # they run what a file in the folder says
@@ -1454,7 +1468,7 @@ TASK_RUNNERS = {"make", "npm", "pnpm", "yarn", "bun", "composer", "just", "rake"
 
 def in_scratch(root: Path, path: str, folder: Path) -> bool:
     """True for a path in the scratch folder that isn't in the project."""
-    full = Path(os.path.normpath(folder / path))
+    full = Path(re.sub("^//+", "/", os.path.normpath(folder / path)))
     return SCRATCH in (full, *full.parents) and rel_path(root, path, folder) is None
 
 
@@ -1466,26 +1480,47 @@ def scratch_file(root: Path, target: str) -> bool:
     return SCRATCH.resolve() in Path(target).resolve().parents and not any((p / ".git").exists() for p in inside)
 
 
-def only_reads_scratch(root: Path, parts: list[list[Segment]], variables: Variables) -> bool:
-    """False if something in the command may run a file from the scratch folder that the same command writes."""
-    def names(words: list[str]) -> bool:
-        return any(SCRATCH_PATH.search(v.replace(str(root), "")) for w in words for v in variables.expand(w))
-    for n, segs in enumerate(parts):
-        moved = piped = False  # the folder is the scratch folder; what comes in was read from there
-        for before, seg, _ in segs:
-            words, redirs = split_redirects(seg)
-            words = strip_wrappers(words)
-            name = os.path.basename(words[0]) if words else ""
-            if (script := shell_script(seg)) is not None and "$" not in script:
-                words = [name]  # what it runs is checked as commands of its own
-            uses = names(words + [t for op, t in redirs if op == "<"])
-            piped = piped and before in ("|", "|&")
-            reads = name in SCRATCH_READERS and not any(
-                re.match(r"-(exec|ok|delete|f)|--file", w) or "system" in w or "|" in w for w in words[1:])
-            if (uses or moved or piped) and not reads or uses and n and name not in SCRATCH_CMDS:
-                return False
-            moved = moved or uses and name == "cd"
-            piped = piped or uses
+def plain_reader(seg: list[str]) -> bool:
+    """True if a segment only reads: it can't run the file that the command before it wrote."""
+    words, _ = split_redirects(seg)
+    while words and words[0] in KEYWORDS:
+        words = words[1:]
+    if not words or words[0] in SCRATCH_READERS or words[0] in BLOCK_CLOSE | {"(", ")", "for"}:
+        return not any(re.match(r"-(exec|ok|delete|f[lp])|--(pre|hostname-bin|compress-program)", w) for w in words)
+    if words[0] == "sed":
+        return len(words) > 2 and words[1] == "-n" and bool(re.fullmatch(r"[\d,$]+p", words[2])) and not any(
+            w.startswith("-") for w in words[3:])
+    return words[0] == "git" and words[1:2] in (["status"], ["log"], ["diff"], ["show"])
+
+
+def only_reads_scratch(root: Path, parts: list[list[Segment]]) -> bool:
+    """False if a command that writes a file in the scratch folder does more afterwards than read.
+
+    There are too many ways to run a file, so this lists what may follow and not what may not.
+    """
+    def writes(seg: list[str]) -> bool:
+        words, redirs = split_redirects(seg)
+        words = strip_wrappers(words)
+        return any(scratch_file(root, t) for t in write_targets(words if words[:1] == ["tee"] else [], redirs))
+    writing = [any(writes(seg) for _, seg, _ in segs) for segs in parts]
+    if not any(writing):
+        return True
+    # In a loop, in the background or in a function, what stands before the write may run after it.
+    any_order = sum(writing) > 1 or any(
+        after == "&" or after == "(" and seg != ["("] or RUNS_LATER & set(seg) or any(re.match(r"(PATH|LD_\w+)=", w) for w in seg)
+        for segs in parts for _, seg, after in segs)
+    for segs, own in zip(parts, writing):
+        written = any_order or not own
+        for _, seg, _ in segs:
+            script = shell_script(seg)
+            if script is not None and "$" not in script and len(parts) > 1 and "=" not in seg[0]:
+                continue  # what it runs is checked as commands of its own
+            if not plain_reader(seg):
+                words, redirs = split_redirects(seg)
+                used = [w.replace(str(root), "") for w in words + [t for op, t in redirs if "<" in op]]
+                if written or any("tmp" in w or re.search(r"(^|[=:])/\S*[*?\[{]", w) for w in used):
+                    return False
+            written = written or writes(seg)
     return True
 
 
@@ -1511,7 +1546,9 @@ def runs_scratch(root: Path, words: list[str], redirs: list[tuple[str, str]], di
         return any(hit(p) for p in option_values(words, "nErsuz", "f", "--file"))
     if name not in SHELLS | {"source", ".", "eval"} and not INTERPRETERS.fullmatch(name):
         return False
-    for word in words[1:]:
+    if len(words) == 2 and words[1] in ("-v", "-V", "--version"):
+        return False
+    for before, word in zip(words, words[1:]):
         if hit(word):
             return True
         if SUBST in word or XARGS in word or word.startswith("<("):
@@ -1520,6 +1557,8 @@ def runs_scratch(root: Path, words: list[str], redirs: list[tuple[str, str]], di
             return reads
         if word in ("-c", "-m") or not word.startswith("-") and re.search(r"[./]", word) and "=" not in word:
             return False  # its code, or a script from elsewhere: what follows are arguments
+        if name not in SHELLS | {"source", ".", "eval"} and re.fullmatch(r"\w+", word) and not before.startswith("-"):
+            return False  # a script without a dot, such as artisan, or a make target
     return reads or any(op == "<" and hit(t) for op, t in redirs)
 
 
@@ -1563,7 +1602,8 @@ def without_values(cmd: str, words: list[str]) -> str:
         if cmd.count(sql) != 1 or SQL_UNSURE.search(plain) or ("'" in plain and '"' in plain):
             continue
         plain = re.sub(r"'[^']*'|\"[^\"]*\"", "''", plain)
-        if all(SQL_READS.match(statement) for statement in plain.split(";")):
+        calls = re.findall(r"([\w.'\"]*)\s*\(", plain)
+        if all(c == "" or SQL_CALLS.fullmatch(c) for c in calls) and all(SQL_READS.match(statement) for statement in plain.split(";")):
             cmd = cmd.replace(sql, SHOW_CREATE.sub(r"\1 show ", plain))
     return cmd
 
@@ -1666,7 +1706,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
             words, redirs = split_redirects(seg)
             reads = reads or any(SCRATCH_PATH.search(w.replace(str(root), ""))
                                  for w in words + [t for op, t in redirs if op == "<"])
-    may_write_scratch = scratch and only_reads_scratch(root, parts, variables)
+    may_write_scratch = scratch and only_reads_scratch(root, parts)
     inner, inner_part, contained, seen = where, 0, False, []
     for part, (before, seg, after) in ((n, seg) for n, segs in enumerate(parts) for seg in segs):
         words, redirs = split_redirects(seg)
@@ -1714,7 +1754,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                                  ("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
         if name == "gh" and len(words) > 2 and words[1] == "pr" and words[2] == "merge":
             decisions.append(("deny", "orchestra guard: no agent merges."))
-        if name == "gh" and re.search(r" pr (create|new)\b", line) and "--dry-run" not in words:
+        if name == "gh" and opens_pull_request(words):
             decisions.append(("ask", "orchestra guard: opening a pull request needs the user's approval.") if role is None else
                              ("deny", "orchestra guard: only the conductor opens a pull request."))
 
