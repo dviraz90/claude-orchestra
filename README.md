@@ -262,6 +262,8 @@ version (`1.6.0-rc.1`) first.
 
 During a run, agents that aren't orchestra's could write files and end without a deciding check. Now they
 can only read, unless the conductor registers them, and a report without a deciding check is sent back once.
+They can't start orchestra's agents any more; only the conductor can. Teammates of an agent team that aren't
+orchestra's can't be registered, so they stay read-only.
 Nothing changes outside a run, for orchestra's own agents, or in `.claude/orchestra.json`. Finish an open run
 before you upgrade.
 
