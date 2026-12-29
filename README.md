@@ -92,7 +92,7 @@ folder from git locally).
 |---|---|
 | No agent runs `git push` / `git merge` (or `git pull`) | denied |
 | Only the conductor stages and commits, and commits only on your OK | denied for specialists; `git commit` by the conductor **asks you**, `git add` doesn't |
-| Throwing work away stops for approval: `git reset --hard`, `git clean -f`, `git checkout -- .`, `git restore`, `git branch -D`… | **asks you**; denied for every other agent during a run, specialists always. Not covered: `git stash drop`, `git worktree remove --force`, `rm`, and git behind `nice` or `env -u` |
+| Throwing work away stops for approval: `git reset --hard`, `git clean -f`, `git checkout -- .`, `git restore`, `git branch -D`… | **asks you**; denied for every other agent during a run, specialists always. Not covered: `git stash drop`, `git worktree remove --force`, `rm`, git behind `nice -n 5` or `env -u`, and `git checkout` of a file named with `git -C` or a variable |
 | Opening a pull request with `gh pr create` | **asks you**; denied for every other agent during a run, specialists always |
 | No agent deploys or publishes (`kubectl apply`, `terraform apply`, `docker push`, `npm publish`…) | denied for every other agent during a run, specialists always; the conductor isn't checked |
 | Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |

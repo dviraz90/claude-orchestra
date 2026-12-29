@@ -739,6 +739,11 @@ class TestAndDocsPaths(GuardCase):
         self.check("test-author", "deny", "mkdir -p src/new", "mkdir ../x", "mkdir -p ~/x", "mkdir CLAUDE.md")
         self.check("test-author", "allow", "mkdir -p src/__tests__/a", "mkdir -p database/factories/a")
 
+    def test_a_scope_set_by_the_project_allows_its_folders(self) -> None:
+        (self.root / ".claude").mkdir(exist_ok=True)
+        (self.root / ".claude" / "orchestra.json").write_text('{"scopes": {"test-author": ["tests/**", "**/*.test.ts"]}}')
+        self.check("test-author", "allow", "mkdir src/new")
+
     def test_where_docs_are_written(self) -> None:
         for path in ("README.md", "CHANGELOG.md", "docs/openapi.yaml", "docs/api/openapi.json"):
             self.assertEqual(self.write("docs-keeper", path), "allow", path)
@@ -760,6 +765,7 @@ class LostWork(GuardCase):
             "git clean --dry-run -fd", "git restore --staged .", "git branch", "git branch -d x", "git branch --list", "gh pr list",
             "gh pr view 1", "gh pr create --dry-run", "gh pr create --fill --dry-run", "gh pr comment 1 --body 'use gh pr create'",
             "gh issue create --title 'the pr create flow'", "git checkout -b x origin/main", "git checkout -t origin/x",
+            "git checkout main --", "gh pr create --help", "gh pr create --title=x --dry-run",
             "git switch -cfix", "git switch -Cfix", "git checkout -bfix", "git checkout --orphan x main", "echo 'git reset --hard'")
 
     def setUp(self) -> None:
@@ -825,6 +831,13 @@ class Registration(GuardCase):
 
     def writes(self, agent: str, rel: str) -> str:
         return self.does(agent, "Write", file_path=str(self.root / rel), content="x")
+
+    def test_a_registered_agent_may_make_folders_for_its_files(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").unlink()  # its paths would overlap with the builder's
+        self.register(**{"perf-1": {"role": "handbook-writer", "guards": {"scoped-writer": {"paths": ["**/*.adoc"]}}}})
+        self.assertEqual(self.start("t1"), "")
+        self.begin("a1", "t1")
+        self.assertEqual(self.does("a1", "Bash", command="mkdir -p guide/new && echo x > guide/new/a.adoc"), "allow")
 
     def test_a_registered_agent_gets_its_guards(self) -> None:
         self.register(**{"perf-1": self.WRITER})

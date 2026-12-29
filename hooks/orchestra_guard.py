@@ -1378,7 +1378,7 @@ def discards_work(words: list[str], dirs: list[Path]) -> bool:
     if sub == "checkout":
         names = [o for o in options if not o.startswith("-")]
         files = len(names) > 1 or any(re.search(r"^:|[*?\[]", o) or o == XARGS or (d / o).exists() for o in names for d in dirs)
-        return "--" in args or has("f", "--force") or files and not has("bB", "--orphan")
+        return "--" in args[:-1] or has("f", "--force") or files and not has("bB", "--orphan")
     return False
 
 
@@ -1436,9 +1436,9 @@ def output_targets(name: str, words: list[str]) -> list[str]:
 
 def opens_pull_request(words: list[str]) -> bool:
     rest = [w for before, w in zip(words, words[1:]) if before not in ("-R", "--repo") and not re.match(r"-R|--repo", w)]
-    dry = any(w == "--dry-run" and (before in ("--fill", "--draft", "-f", "-d") or not before.startswith("-"))
+    dry = any(w == "--dry-run" and (before in ("--fill", "--draft", "-f", "-d") or "=" in before or not before.startswith("-"))
               for before, w in zip(rest, rest[1:]))
-    return rest[:2] in (["pr", "create"], ["pr", "new"]) and not dry
+    return rest[:2] in (["pr", "create"], ["pr", "new"]) and not dry and "--help" not in rest[2:3]
 
 
 def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
@@ -1673,8 +1673,10 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
         # scoped roles: each written path must be in scope
         scope = scope_for(role, root, cfg)
-        # A test file that may be anywhere (**/*_test.go) doesn't make every folder one for tests.
-        folders = [g for g in scope if not (g.startswith("**/*") and g in rules.paths)]
+        folders = scope
+        if role in ROLES and scope == list(rules.paths):  # built in, with no scope set by the project
+            # A test file that may be anywhere (**/*_test.go) doesn't make every folder one for tests.
+            folders = [g for g in scope if not g.startswith("**/*")]
         for t, rel in ((t, rel_path(root, t, d)) for w in targets
                        for t in variables.expand(w) for d in dirs):
             if (name == "mkdir" and rel is not None and not matches(rel, scope)
