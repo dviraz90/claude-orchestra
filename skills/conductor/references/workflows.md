@@ -21,7 +21,7 @@ scout (sibling check) → planner ⇄ reviewer (plan review loop)
 2. **planner ⇄ reviewer.** The planner writes `.claude/plans/feature_<ticket>.md`
    (template below) from the ticket and the scout's map. The reviewer reviews
    the plan against the ticket/spec and `CLAUDE.md`. Loop until the reviewer has
-   no blockers. Blockers are a mistake of the planner: follow *Mistakes and scores* in `SKILL.md`.
+   no blockers; max 3 rounds, then stop and report.
 3. **Conductor verifies in the code.** Spot-check every file:line the plan
    relies on, and that each task's files exist (or are new by design).
 4. **[gate]** Show the task table, test-first tasks, new agents, risks and open questions.

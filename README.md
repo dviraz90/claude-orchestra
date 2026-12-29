@@ -202,15 +202,15 @@ When a check fails, the reviewer finds a blocking problem or you say that someth
 judges that mistake: whose fault it is, and how bad it is from 1 to 100. An agent starts at 100 and loses the
 weight of its own mistakes; a fault in the brief or the plan costs it nothing. Under the bar, 75, or after
 a second mistake on the same step, the conductor replaces it with a new agent that knows what went wrong. If that
-one makes a mistake on the step too, the conductor stops and asks you. The guard takes the weights from the assessor's own reports. To see the scores
-of a run, from the project folder:
+one makes a mistake on the step too, the conductor stops and asks you. The guard takes the weights from
+the assessor's own reports. To see the scores of a run, from the project folder:
 
 ```bash
 python3 <path to the plugin>/hooks/orchestra_guard.py --scores
 ```
 
-Set another bar with `"score_bar": 60` in `.claude/orchestra.json`: 0 never replaces an agent, 100 replaces it after
-any mistake.
+Set another bar with `"score_bar": 60` in `.claude/orchestra.json`: 100 replaces an agent after any
+mistake, and 0 only after a second one on the same step.
 
 ## Per-project overrides: `.claude/orchestra.json`
 

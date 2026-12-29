@@ -233,19 +233,23 @@ At the end, check what it promises: its own word isn't enough.
 | scout, auditor | the exact questions, and where to look | each is answered with file:line, or "not found" |
 | planner | the ticket's text and the scout's map | each task has its files and its check |
 | test-author | the approved plan, and the names of the tests | the tests exist, and no other code changed |
-| builder | the approved plan, its paths in `.claude/orchestra-owners`, a check for each task, and the confirmed red before it builds a test-first task | its tasks are done, and only its paths changed |
+| builder | the approved plan or the fix the user picked, its paths in `.claude/orchestra-owners`, a check for each task, and the confirmed red before it builds a test-first task | its tasks are done, and only its paths changed |
 | tester | the exact command and the expected outcome | it saw the outcome, and didn't assume it |
 | reviewer | the diff or plan, and what to compare it with | each finding is a blocker or a note, with file:line |
 | debugger | the bug report, or one candidate cause | the bug is reproduced, or the cause confirmed or ruled out |
-| docs-keeper, scribe | the final diff and the plan | the text matches the diff |
+| docs-keeper, scribe | the final diff, and the plan if there is one | the text matches the diff |
 | data-finder | the acceptance test steps | each step has a record, or "none found" |
 | assessor | what *Mistakes and scores* lists | its report names the fault and the weight |
 | registered agents | their entry, their gap and their check | their check passes |
 
 **The check of a task.** The plan sets it before the work starts: a command and its expected result. Copy it word for
-word into the brief. A task without a check isn't started. In an approved plan from before this rule, the check of a
-test-first task is that its test passes; for any other task without one, write the check in `state.md` before you
-start it, and list it in the final message.
+word into the brief of the agent that builds the task. A task without a check isn't started.
+
+- New tests that must be red (the test-author, and the tester's red run): the check is that they fail for the named
+  reason, not the check of the task.
+- A bugfix without a plan: the task is the fix the user picked, and its check is that the regression test passes.
+- An approved plan from before this rule: the check of a test-first task is that its test passes. For any other task
+  without one, write the check in `state.md` before you start it, and list it in the final message.
 
 ## Ownership file: `.claude/orchestra-owners`
 
@@ -319,8 +323,8 @@ Deciding check: <one command> → <expected result>
 ```
 
 Re-run that command yourself before accepting the report. If the result differs, that is a mistake.
-For a plan task, it must be the check from the plan. If the report names another one, run the plan's check and
-go by that.
+For work that had a `Check:` in its brief, it must be that check. If the report names another one, run the one from
+the brief and go by that. With several tasks, run the check of each.
 
 ## Mistakes and scores
 
@@ -332,7 +336,8 @@ on purpose isn't one. You don't judge the mistake: you wrote the brief.
    the brief you gave that agent word for word, the plan task, the agent's report, and the evidence. Don't add your
    opinion, the score or the bar. One review or one test run is one mistake per agent, also with several findings;
    several reports of one mistake count once.
-2. Fault `brief`: correct the brief and send it to the agent. Fault `plan`: stop and report (below).
+2. Fault `brief`: correct the brief and send it to the agent; the second time on the same step, stop and report. Fault
+   `plan`: stop and report (below).
 3. Fault `agent`: run, from the project folder, `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py" --scores`. An agent starts at 100 and
    loses the weight of each mistake. The verdict decides, not you:
    - `keep`: send the same agent the feedback word for word. Never tell it its score.
@@ -343,8 +348,9 @@ on purpose isn't one. You don't judge the mistake: you wrote the brief.
 4. The new agent makes a mistake on that step too: stop and report, with what was tried each time and why it failed.
    There is no third agent for the same step.
 
-Only mistakes with fault `agent` count here. The limit holds for every step and every agent, also a registered one;
-no workflow has a limit of its own.
+Only mistakes with fault `agent` count for replacing. The limit holds for every step and every agent, also a
+registered one. The one exception is plan review: a draft is meant to change, so its blockers aren't mistakes, and it
+has 3 rounds.
 
 Keep each mistake in `state.md`: agent, step, fault, weight, the reason, and who replaced whom. The bar is 75, or
 `score_bar` in `.claude/orchestra.json`, which only the user changes.

@@ -506,7 +506,7 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 **Goal:** each agent states what it needs and promises, and repeated failure stops at the user.
 **Depends on:** F19
 **Modules / areas:** `skills/conductor/`, `tests/test_plugin.py`
-**Rules that apply:** one limit replaces the separate round limits in `workflows.md`
+**Rules that apply:** one limit for every step except plan review, which keeps its 3 rounds
 **Size:** M
 
 ### Tasks
@@ -681,5 +681,5 @@ Claude Code doesn't fire SubagentStop for such an agent, and a message wakes it 
 5. **F11 (answered):** the hook reference lists `effort` and `model` in the SubagentStop input; F13 logs them.
 6. **F11:** how large may the log get? Suggested: keep it all for now, since a line is a few hundred bytes.
 7. **F14 (decided):** by the id of the Agent call. When the conductor calls the Agent tool, the hook checks the registration and keeps it under the call's `tool_use_id`. At an agent's tool call it reads `toolUseId` from `subagents/agent-<agent_id>.meta.json`, beside the agent's transcript. In 40 sessions of Claude Code 2.1.358 with 120 agents, three started in one message, in the foreground and background, and one resumed, this was right at every call. The brief in the transcript was not there yet at 64 of the 120 first calls, and agents often started in another order than asked. The file isn't in the hook reference, so without it an agent counts as unregistered: read-only. Not checked: teammates of an agent team.
-8. **F20:** does the F23 limit also apply to plan review, which may take 3 rounds today? Suggested: keep the 3 rounds there.
+8. **F20:** plan review keeps its 3 rounds, because a draft is meant to change. The F23 limit applies to every other step.
 9. **F28 (decided):** deploy commands are denied for every specialist since 1.7.1. Plain `ssh` stays allowed; a command given to it is checked.

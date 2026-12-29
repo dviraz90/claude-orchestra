@@ -12,7 +12,7 @@ Files you may write: <exact paths / globs, or "nothing">
 Inputs: <file:line references, the confirmed red list, findings to fix …>
 Hand over to: <teammate name, or "the conductor">
 Done when: <observable result>
-Check: <for a plan task: its command → expected result, word for word from the plan>
+Check: <command → expected result; one line for each task, see *Before an agent starts* in SKILL.md>
 ```
 
 Rules for the conductor:

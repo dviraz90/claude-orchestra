@@ -99,10 +99,11 @@ class ConductorSkill(unittest.TestCase):
         for p in AGENTS:
             self.assertIn("`Check:`", p.read_text(), p.name)
 
-    def test_there_is_one_limit_for_repeated_failure(self) -> None:
-        text = "".join((ROOT / "skills" / "conductor" / p).read_text()
-                       for p in ("SKILL.md", "references/workflows.md", "references/briefs.md"))
-        self.assertNotRegex(text, r"(?i)\bmax(imum)? \d+|\d+ rounds")
+    def test_only_plan_review_has_its_own_limit(self) -> None:
+        workflows = (ROOT / "skills" / "conductor" / "references" / "workflows.md").read_text()
+        limits = [line for line in workflows.splitlines() if re.search(r"(?i)\bmax\b|\d+ rounds", line)]
+        self.assertEqual(len(limits), 1, limits)
+        self.assertIn(limits[0], workflows.split("## plan\n")[1].split("\n## ")[0])
 
     def test_the_form_gives_guards_that_can_be_registered(self) -> None:
         skill = (ROOT / "skills" / "conductor" / "SKILL.md").read_text()
