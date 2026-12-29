@@ -179,8 +179,9 @@ These aren't caught either:
 
 - **Another program runs the command:** `find -exec rm`, `sudo -u x git push`, `nice -n 5 git push` (an option with a separate value).
 - **The command is hidden:** `G=git; $G push`, `git -c alias.p=push p`, `echo $(case $1 in a) git push;; esac)`,
-  `$(true) sh <<< 'git push'`, and a quoted `'$('` beside syntax the guard can't follow: `echo $'x' '$(' ; git push; echo ')'`.
-- **Other ways to write a file:** `awk '{ print > "file" }'`, `wget`, and creating an archive (`tar czf`, `zip`).
+  `$(true) sh <<< 'git push'`, and a quoted `'$('` beside syntax the guard can't follow: `echo $'x' '$(' ; git push; echo ')'`. Also `find . '(' -name a ')' -delete`
+  with quoted parentheses; `\(` and `\)` work.
+- **Other ways to write a file:** `awk '{ print > "file" }'`, `wget`, `psql -o`, `git archive -o`, and creating an archive (`tar czf`, `zip`).
 - **Data changed without a visible SQL write:** `php artisan tinker --execute="User::truncate()"`, and PostgreSQL's
   `SELECT … INTO new_table`.
 - **Files a command doesn't name:** the conductor isn't asked when `tar xf a.tar` or `find . -name composer.json -delete`

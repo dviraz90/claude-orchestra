@@ -1380,9 +1380,9 @@ def output_targets(name: str, words: list[str]) -> list[str]:
         return option_values(words, "bdfghiMnRrVcCmsuz", "o", "--output")
     if name == "curl":
         flags = "0-46aBfgGiIjJklLMnNOpqRsSvZ#"
-        targets = option_values(words, flags, "o", "--output")
+        folder = (option_values(words, None, None, "--output-dir") or [""])[-1]
+        targets = [t if NO_FILE.fullmatch(t) else os.path.join(folder, t) for t in option_values(words, flags, "o", "--output")]
         if any(re.match(rf"-[{flags}]*O|--remote-name", w) for w in words):
-            folder = (option_values(words, None, None, "--output-dir") or [""])[-1]
             names = [os.path.basename(a.split("?")[0]) for a in args if "/" in a and " " not in a and a != folder]
             targets += [os.path.join(folder, n or ANY_FILE) for n in names or [""]]
         return targets

@@ -1180,8 +1180,10 @@ class EverydayWrites(GuardCase):
             self.check("reviewer", "deny", cmd.format("src/app/a.py"))
             self.check("builder", "deny", cmd.format("src/lib/a.py"))
             self.check("builder", "allow", cmd.format("src/app/a.py"))
-        self.check("builder", "deny", "curl -O http://x/a.py", "curl -sSLO $URL", "curl -O --output-dir src/lib http://x/a.py")
-        self.check("builder", "allow", "cd src/app && curl -fsSLO http://x/a.py?v=1", "curl -O --output-dir src/app http://x/a.py")
+        self.check("builder", "deny", "curl -O http://x/a.py", "curl -sSLO $URL", "curl -O --output-dir src/lib http://x/a.py",
+                   "cd src/app && curl --output-dir ../lib -o a http://x")
+        self.check("builder", "allow", "cd src/app && curl -fsSLO http://x/a.py?v=1", "curl -O --output-dir src/app http://x/a.py",
+                   "curl --output-dir src/app -o a.py http://x", "curl --output-dir src/lib -o /dev/null http://x")
         self.check("reviewer", "allow", "curl -s http://x/y", "curl -o /dev/null -w '%{http_code}' http://x", "curl -o - http://x",
                    "curl -H 'Accept: application/json' http://x/y", "sort a", "sort -t o a", "git diff --stat", "sort -u a | head")
 
