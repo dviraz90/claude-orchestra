@@ -1360,6 +1360,32 @@ def git_sub(words: list[str]) -> str | None:
     return None
 
 
+def discards_work(words: list[str], dirs: list[Path]) -> bool:
+    """git commands that throw away changes that aren't committed, or a branch that may not be merged."""
+    sub = git_sub(words)
+    if sub is None:
+        return False
+    args = words[words.index(sub, 1) + 1:]
+    options = args[:args.index("--")] if "--" in args else args
+
+    def has(short: str, *long: str) -> bool:
+        return any(o in long or re.match(rf"-[A-Za-z]*[{short}]", o) for o in options)
+    if sub == "reset":
+        return "--hard" in options or "--merge" in options
+    if sub == "clean":
+        return not any(o == "--dry-run" or re.match(r"-[a-df-zA-Z]*n", o) for o in options)
+    if sub == "switch":
+        return has("f", "--force", "--discard-changes")
+    if sub == "restore":
+        return not has("S", "--staged") or has("W", "--worktree")
+    if sub == "branch":
+        return has("D") or has("d", "--delete") and has("f", "--force")
+    if sub == "checkout":
+        files = any((d / o).exists() for o in options if not o.startswith("-") for d in dirs)
+        return "--" in args or has("f", "--force") or files and not has("bB")
+    return False
+
+
 NO_FILE = re.compile(r"&?\d|-|/dev/(null|stdout|stderr|tty)")
 ANY_FILE = "any-file"  # stands for the files in a folder when the command doesn't name them
 
@@ -1682,8 +1708,15 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 decisions.append(("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
             elif role is None and sub == "commit":
                 decisions.append(("ask", "orchestra guard: git commit needs the user's commit OK."))
+            elif discards_work(words, dirs):
+                decisions.append(("ask", f"orchestra guard: this git {sub} can throw work away and needs the user's approval.")
+                                 if role is None else
+                                 ("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
         if name == "gh" and len(words) > 2 and words[1] == "pr" and words[2] == "merge":
             decisions.append(("deny", "orchestra guard: no agent merges."))
+        if name == "gh" and re.search(r" pr (create|new)\b", line) and "--dry-run" not in words:
+            decisions.append(("ask", "orchestra guard: opening a pull request needs the user's approval.") if role is None else
+                             ("deny", "orchestra guard: only the conductor opens a pull request."))
 
         # tests
         if any(r.search(line) for r in test_res):

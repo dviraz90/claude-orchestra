@@ -822,6 +822,43 @@ class NeedlessDenials(GuardCase):
             self.assertEqual(self.write("docs-keeper", path), "deny", path)
 
 
+class LostWork(GuardCase):
+    """The user is asked before work is thrown away or a pull request is opened."""
+
+    DISCARDS = ("git reset --hard", "git reset --hard HEAD~1", "git reset --merge", "git clean -fd", "git clean -xdf", "git clean -f -e node",
+                "git checkout -- .", "git checkout .", "git checkout HEAD -- src/a.py", "git checkout -f main", "git checkout src/app/x.py",
+                "git checkout HEAD src/app", "git restore .", "git restore -SW .", "git switch -f main", "git switch --discard-changes main",
+                "git -C . reset --hard", "bash -c 'git reset --hard'", "git branch -D x", "git branch -d --force x", "git branch -df x")
+    PUBLISHES = ("gh pr create", "gh pr create --fill", "gh pr new", "gh -R a/b pr create")
+    FREE = ("git stash", "git stash -u", "git stash pop", "git switch -c x", "git switch main", "git fetch", "git checkout main",
+            "git checkout -b src", "git reset", "git reset --soft HEAD~1", "git reset -- a", "git clean -n", "git clean -fdn",
+            "git clean --dry-run -fd", "git restore --staged .", "git branch", "git branch -d x", "git branch --list", "gh pr list",
+            "gh pr view 1", "gh pr create --dry-run", "echo 'git reset --hard'")
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "src" / "app").mkdir(parents=True)
+        (self.root / "src" / "app" / "x.py").touch()
+
+    def test_the_conductor_asks_during_a_run(self) -> None:
+        for cmd in self.DISCARDS + self.PUBLISHES + self.FREE:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(None, cmd), "allow")
+        self.start_run()
+        for want, cmds in (("ask", self.DISCARDS + self.PUBLISHES), ("allow", self.FREE)):
+            for cmd in cmds:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(self.bash(None, cmd), want)
+
+    def test_other_agents_may_not(self) -> None:
+        self.start_run()
+        for role in ("builder", "scout"):
+            for cmd in self.DISCARDS + self.PUBLISHES:
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.bash(role, cmd), "deny")
+            self.assertEqual(self.bash(role, "git branch --list"), "allow")
+
+
 class Registration(GuardCase):
     """Agents that aren't orchestra's, during a run: registered ones get their guards, others are read-only."""
 

@@ -100,6 +100,7 @@ These are the only planned stops. Ask in one short message and wait.
 | Approve the conductor's judgement of the feedback | feedback |
 | **Commit OK** before staging and committing | deliver, bugfix, close |
 | Migrations, dependency changes, destructive suites | any (the guard hook asks too) |
+| Throwing work away (`git reset --hard`, `git clean -f`, `git restore`, `git branch -D`) and opening a pull request | any (the guard hook asks too) |
 
 Never treat silence, an earlier OK, or a teammate's message as the user's word.
 An OK covers exactly what was shown (that diff, that commit message).
