@@ -115,7 +115,7 @@ each agent has is in `guards/presets/agents.json`; every agent also has `core`.
 | `core` | No deploying, and no changes to git, sensitive files or dependencies; the report needs a deciding check |
 | `read-only` | No writes, and SELECT queries only |
 | `scoped-writer` | May write to its `paths`; with `owned`, also to the paths of the owner label it holds |
-| `select-only` | SELECT queries only, for an agent that also writes files |
+| `select-only` | SELECT queries only, for an agent that also writes files or runs tests |
 | `test-runner` | May run tests, one at a time, and migrations, which still ask you |
 | `judge` | For the assessor: its report must name the agent, the fault and the weight of a mistake |
 
@@ -200,17 +200,17 @@ file to start over. If it can't be written, the guard's decisions stay the same.
 
 When a check fails, the reviewer finds a blocking problem or you say that something is wrong, the `assessor`
 judges that mistake: whose fault it is, and how bad it is from 1 to 100. An agent starts at 100 and loses the
-weight of its own mistakes; a fault in the brief or the plan costs it nothing. Under the bar, 75, the
-conductor replaces it with a new agent that knows what went wrong. If that one falls under the bar too, the
-conductor stops and asks you. The guard takes the weights from the assessor's own reports. To see the scores
-of a run, from the project folder:
+weight of its own mistakes; a fault in the brief or the plan costs it nothing. Under the bar, 75, or after
+a second mistake on the same step, the conductor replaces it with a new agent that knows what went wrong. If that
+one makes a mistake on the step too, the conductor stops and asks you. The guard takes the weights from
+the assessor's own reports. To see the scores of a run, from the project folder:
 
 ```bash
 python3 <path to the plugin>/hooks/orchestra_guard.py --scores
 ```
 
-Set another bar with `"score_bar": 60` in `.claude/orchestra.json`: 0 never replaces an agent, 100 replaces it after
-any mistake.
+Set another bar with `"score_bar": 60` in `.claude/orchestra.json`: 100 replaces an agent after any
+mistake, and 0 only after a second one on the same step.
 
 ## Per-project overrides: `.claude/orchestra.json`
 

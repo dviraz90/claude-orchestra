@@ -24,7 +24,7 @@ scout (sibling check) → planner ⇄ reviewer (plan review loop)
    no blockers; max 3 rounds, then stop and report.
 3. **Conductor verifies in the code.** Spot-check every file:line the plan
    relies on, and that each task's files exist (or are new by design).
-4. **[gate]** Show the task table, test-first tasks, risks and open questions.
+4. **[gate]** Show the task table, test-first tasks, new agents, risks and open questions.
    The user approves or edits.
 
 ### Plan template (`.claude/plans/feature_<ticket>.md`)
@@ -37,9 +37,9 @@ Spec: <link or summary> · Status: draft | approved (<date>)
 - AC1 ...
 
 ## Tasks
-| ID | Task | Files | Test-first | Depends on | Batch |
-|----|------|-------|-----------|------------|-------|
-| T1 | ...  | path/a.py, path/b.py | yes: tests/test_x.py::test_y | — | A |
+| ID | Task | Files | Test-first | Check | Depends on | Batch |
+|----|------|-------|-----------|-------|------------|-------|
+| T1 | ...  | path/a.py, path/b.py | yes: tests/test_x.py::test_y | `pytest tests/test_x.py` → passes | — | A |
 
 ## Acceptance tests
 - AT1: steps, expected result, auto (script path) or manual

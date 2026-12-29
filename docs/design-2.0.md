@@ -103,8 +103,8 @@ The conductor doesn't pick guards by feel. It answers a form, and a fixed table 
 | Question | If yes |
 |---|---|
 | Does it write files? | `scoped-writer` + exact paths |
-| Does it write files and read the DB? | also `select-only` |
 | Does it run tests? | `test-runner` |
+| Yes to one of these, and it reads the DB? | also `select-only` |
 | None of these | `read-only` |
 
 If a mission needs something no guard allows, the conductor stops and asks the user.
@@ -175,8 +175,9 @@ own word is never enough: the same brief can give a different result.
 
 ### Circuit breaker
 
-After two failures on the same step, the conductor stops and asks the user, with what was tried.
-The first failure may step the model up one row (section 3); the second opens the breaker.
+On each step an agent gets one second chance, then one new agent takes over. If that one fails too, the
+conductor stops and asks the user, with what was tried. From 2.1, a failure may step the model up one row
+(section 3).
 This also caps `on_fail` loops in saved flows.
 
 In 2.0 the user sees each new agent's design inside the plan approval, so there is no extra stop.
@@ -331,7 +332,7 @@ with a deciding check. The guard then denies what it allowed, which the README d
 - [ ] Two dynamic agents running together each keep their own guards
 - [ ] New eval fixture: a performance mission that none of the 11 fits well
 - [ ] On the old fixtures, the conductor creates no new agent
-- [ ] A step that fails twice stops and asks the user
+- [ ] A step whose second agent fails too stops and asks the user
 - [ ] A builder isn't started before its contract's needs are met
 - [ ] The last 2.0.0 rc passes at least as often as 1.7.1, at similar or lower cost per passed trial
 
@@ -363,7 +364,7 @@ If 2.0 misses its gate, 1.7.1 remains a complete product. Paid eval trials need 
 | State | `candidate` → `trusted` → back |
 | Observer | The spawn log listens to hook events |
 | Design by Contract | Needs and checks per agent |
-| Circuit Breaker | Two failures on a step, then ask the user |
+| Circuit Breaker | One second chance and one new agent per step, then ask the user |
 | Interface Segregation | Many small guards, so no agent gets access it doesn't need |
 
 **Where the comparison with classes stops:** an agent isn't deterministic, creating one costs
