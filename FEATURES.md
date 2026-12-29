@@ -21,7 +21,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F13 | Effort level in the spawn log | — | S | 1.6.3 | done |
 | F14 | Check how a hook can tell dynamic agents apart | — | S | no bump | done |
 | F15 | Guard rules in files, same behaviour | F10, F12, F24 | L | 1.7.0 | done |
-| F16 | Model and effort routing, with a score for each setup | F05, F08, F09, F13, F15, F20, F23 | M | 2.1.0-rc.2 | done, trials to run |
+| F16 | Model and effort routing, with a score for each setup | F05, F08, F09, F13, F15, F20, F23 | M | 2.1.0-rc.2 | done, trials skipped |
 | F17 | Eval fixture: performance mission | F07 | M | no bump | done |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.2 | done |
 | F19 | Designing a new agent: gap, form and two general agents | F17, F18, F23 | M | 2.0.0-rc.4 | done |
@@ -45,7 +45,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | 3 | no bump | F04, F07, F08, F09, F06, F17 | three trials per fixture are the baseline |
 | 4 | 1.7.0 | F15 | the existing guard tests pass unedited |
 | 5 | 2.0.0-rc.1 → 2.0.0 | F05, F18, F23, F19, F20, in that order | the last rcs pass three trials on every fixture, and the owner ran a real ticket |
-| 6 | 2.1.0 | F16 | no fixture passes less often than on 2.0.0 |
+| 6 | 2.1.0 | F16 | released without the paid trials: the owner decided to skip them |
 | 7 | 2.2.0, 2.3.0 | F21, F22 | — |
 | 8 | 2.4.0, 2.5.0 | F27, F28 | each new agent passes its own fixture, or is dropped |
 
@@ -432,7 +432,7 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 - [x] A replacement agent (F23) starts one row up; an agent on its second chance keeps its model
 
 ### Acceptance criteria
-- [ ] No fixture passes less often than on 2.0.0; cost per passed trial is reported (costs money: owner's OK)
+- [ ] No fixture passes less often than on 2.0.0; cost per passed trial is reported (skipped: the owner decided to release 2.1.0 without these trials)
 - [ ] The log shows the model and effort used, and every step up
 
 ---
