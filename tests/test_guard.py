@@ -311,6 +311,23 @@ class ShellParsing(GuardCase):
                    "cat > tests/a.sh <<'EOF'" + run + "\nchmod +x tests/a.sh && ./tests/a.sh",
                    "cat > tests/a <<EOF\n$(rm -rf src)\nEOF")
 
+    def test_a_heredoc_for_another_language_is_no_shell_code(self) -> None:
+        for body in ("def f() -> FamilySetup:\n    pass", "x = 1 if a > b else 2", 'print("""it\'s""")'):
+            self.check("test-author", "allow", *(f"{run} <<'E'\n{body}\nE" for run in (
+                "python3 -", "python3", "python3.12 -", "timeout 5 python3 -", "cd src && python3 -", "python3 tools/x.py")),
+                f"python3 - <<'E' | tail -n 5\n{body}\nE", f"cat <<'E' | python3 -\n{body}\nE", f"python3 - <<E\n{body}\nE")
+        self.check("scout", "allow", "node - <<'E'\nconst f = (a) => a > b\nE", "php <<'E'\n<?php if ($a->b() > $c) {}\nE",
+                   "ruby - <<'E'\nx = {a => 1}\nE")
+
+    def test_what_a_shell_runs_next_to_another_language_is_checked(self) -> None:
+        run = "\nrm -rf src\nE"
+        for role in ("test-author", "scout"):
+            self.check(role, "deny", "python3 - <<E\nx = '$(rm -rf src)'\nE", "python3 - <<'E' > src/a.py\nx\nE",
+                       "python3 - <<'E'\nx\nE\nrm -rf src", "python3 - <<'E' && git push\nx\nE", "python3 - <<'E' | bash" + run,
+                       "python3 - <<'A'; bash <<'E'\nx\nA" + run, "cat > python3 <<'E'" + run + "\n./python3",
+                       "python3 - <<'A'; unknown <<'E'\nx\nA" + run)
+        self.check("data-finder", "deny", "python3 - <<'A'; psql <<'E'\nx\nA\nDELETE FROM goals;\nE")
+
     def test_what_only_looks_like_a_heredoc(self) -> None:
         self.check("test-author", "deny",
                    "echo '<<EOF'\nrm -rf src\nEOF", 'echo "<<EOF"\nrm -rf src\nEOF',

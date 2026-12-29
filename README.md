@@ -170,8 +170,8 @@ by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touc
 `curl -o`, `sort -o`, `git diff --output`, `find -delete`, and `tar` or `unzip` extracting files. It does not catch a script that writes files itself, such as `python -c "open(...)"`, or git
 commands that change files, such as `git stash pop` or `git switch main`.
 Specialists can't write to `/tmp` either; the tester and debugger have `test_files/` for that.
-It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` as text, not as
-commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
+It follows `cd`, and it treats a heredoc given to `cat`, `tee`, `git commit`, `python3`, `node`, `php`
+or `ruby` as text, not as commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
 line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` are checked too.
 It can't see what is inside a script file or a download (`bash setup.sh`, `cat x.sh | bash`,
 `curl … | bash`), what `docker cp`, `docker build`, `kubectl exec` or a tool around

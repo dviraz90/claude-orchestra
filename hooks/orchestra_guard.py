@@ -255,6 +255,8 @@ WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown
 IN_PLACE = {"sed": re.compile(r"-[nErsuz]*i|--in-place"), "perl": re.compile(r"-[pnlaw0-7]*i")}
 # Heredoc text given to one of these is only copied, never run.
 HEREDOC_COPIERS = {"cat", "tee", "git commit"}
+# These read it as their own language or as data, not as shell commands.
+OTHER_LANGUAGE = re.compile(r"python[\d.]*|node|php|ruby")
 SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh", "parallel"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 # Shell words that come before a command without being one.
@@ -973,7 +975,7 @@ def rough_segments(cmd: str) -> list[Segment]:
 
 
 def heredocs_only_copied(segs: list[Segment]) -> bool:
-    """True if every heredoc feeds cat, tee or git commit and nothing in the command could run its text."""
+    """True if every heredoc feeds cat, tee, git commit or another language, and no shell could run its text."""
     cmds = []
     for _, seg, after in segs:
         words, redirs = split_redirects(seg)
@@ -989,6 +991,8 @@ def heredocs_only_copied(segs: list[Segment]) -> bool:
         if any(op == "<<" for op, _ in redirs):
             j = i
             while True:  # the whole pipeline it feeds
+                if j < len(cmds) and OTHER_LANGUAGE.fullmatch(cmds[j][0]):
+                    break
                 if j >= len(cmds) or cmds[j][0] not in HEREDOC_COPIERS:
                     return False
                 if cmds[j][3] not in ("|", "|&"):
