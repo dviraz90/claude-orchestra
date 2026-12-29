@@ -21,10 +21,10 @@ scout (sibling check) → planner ⇄ reviewer (plan review loop)
 2. **planner ⇄ reviewer.** The planner writes `.claude/plans/feature_<ticket>.md`
    (template below) from the ticket and the scout's map. The reviewer reviews
    the plan against the ticket/spec and `CLAUDE.md`. Loop until the reviewer has
-   no blockers; max 3 rounds, then stop and report.
+   no blockers. Blockers are a mistake of the planner: follow *Mistakes and scores* in `SKILL.md`.
 3. **Conductor verifies in the code.** Spot-check every file:line the plan
    relies on, and that each task's files exist (or are new by design).
-4. **[gate]** Show the task table, test-first tasks, risks and open questions.
+4. **[gate]** Show the task table, test-first tasks, new agents, risks and open questions.
    The user approves or edits.
 
 ### Plan template (`.claude/plans/feature_<ticket>.md`)
@@ -37,9 +37,9 @@ Spec: <link or summary> · Status: draft | approved (<date>)
 - AC1 ...
 
 ## Tasks
-| ID | Task | Files | Test-first | Depends on | Batch |
-|----|------|-------|-----------|------------|-------|
-| T1 | ...  | path/a.py, path/b.py | yes: tests/test_x.py::test_y | — | A |
+| ID | Task | Files | Test-first | Check | Depends on | Batch |
+|----|------|-------|-----------|-------|------------|-------|
+| T1 | ...  | path/a.py, path/b.py | yes: tests/test_x.py::test_y | `pytest tests/test_x.py` → passes | — | A |
 
 ## Acceptance tests
 - AT1: steps, expected result, auto (script path) or manual

@@ -25,7 +25,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F17 | Eval fixture: performance mission | F07 | M | no bump | built, trials to run |
 | F18 | Agent registration; unregistered agents are read-only | F14, F15 | L | 2.0.0-rc.2 | done |
 | F19 | Designing a new agent: gap, form and two general agents | F17, F18, F23 | M | 2.0.0-rc.4 | built, trials to run |
-| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.5, then 2.0.0 | todo |
+| F20 | Contracts and circuit breaker | F19 | M | 2.0.0-rc.5, then 2.0.0 | built, trials to run |
 | F21 | Saved flows | F20 | L | 2.2.0 | todo |
 | F22 | Lessons, and suggesting a new permanent agent | F21 | M | 2.3.0 | todo |
 | F23 | Agent score: second chance, then a fresh agent | F24 | M | 2.0.0-rc.3 | built, trials to run |
@@ -510,9 +510,9 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 **Size:** M
 
 ### Tasks
-- [ ] Needs and promises for the 11 agents and for registered ones
-- [ ] The plan sets each task's check (command and expected result) before the work starts, and the brief passes it on; the agent doesn't choose its own
-- [ ] Extend the F23 limit to every step and to registered agents: second chance, one replacement, then the user, with what was tried
+- [x] Needs and promises for the 12 agents and for registered ones
+- [x] The plan sets each task's check (command and expected result) before the work starts, and the brief passes it on; the agent doesn't choose its own
+- [x] Extend the F23 limit to every step and to registered agents: second chance, one replacement, then the user, with what was tried
 
 ### Acceptance criteria
 - [ ] A builder isn't started before its needs are met

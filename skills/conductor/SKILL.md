@@ -181,7 +181,8 @@ conductor, the main session.
 
 During a run, any other agent (`Explore`, `general-purpose`, another plugin's) is **read-only**: it
 can't write or run tests, and its report needs a deciding check. Use one of the agents above when
-one fits. To let an agent do more, register it before you start it, in `.claude/orchestra/agents.json`:
+one fits. To let an agent do more, follow *Designing a new agent* below, whatever its type, and register it before
+you start it, in `.claude/orchestra/agents.json`:
 
 ```json
 { "perf-1": { "role": "query-optimizer", "guards": { "scoped-writer": { "paths": ["src/db/**"] } } } }
@@ -201,7 +202,7 @@ one fits. To let an agent do more, register it before you start it, in `.claude/
 
 The default is no. Design an agent only when you can name what the closest one in the table would do
 badly on this task. "More specialised" is no answer, and neither is a task that a better brief solves.
-Lite mode gets no new agent.
+A plan small enough for lite mode lists none; a `read-only` one may still measure something for it.
 
 1. **Name the gap:** the closest agent, and what it would do badly.
 2. **Let the form pick the guards.** Answer each question; don't add a guard yourself:
@@ -219,8 +220,32 @@ Lite mode gets no new agent.
    only after the user approved it there; later in a run, that is a plan change: ask. A `read-only` agent may
    start before that, for example to measure something for the plan.
 5. **Register and start it:** `orchestra:specialist-writer` if it writes files, else
-   `orchestra:specialist-reader`. Its brief says after the first line what every brief says, plus its check and
-   whether it may run tests. Both run on opus; pass `model: "sonnet"` for searching or a mechanical change.
+   `orchestra:specialist-reader`. After the first line, its brief is like any other: with its check, and whether
+   it may run tests. Both run on opus; pass `model: "sonnet"` for searching or a mechanical change.
+
+## Before an agent starts
+
+Check that the agent has what it needs. If something is missing, get it first; never let an agent guess it.
+At the end, check what it promises: its own word isn't enough.
+
+| Agent | Needs before it starts | Must be true when it ends |
+|---|---|---|
+| scout, auditor | the exact questions, and where to look | each is answered with file:line, or "not found" |
+| planner | the ticket's text and the scout's map | each task has its files and its check |
+| test-author | the approved plan, and the names of the tests | the tests exist, and no other code changed |
+| builder | the approved plan, its paths in `.claude/orchestra-owners`, a check for each task, and the confirmed red before it builds a test-first task | its tasks are done, and only its paths changed |
+| tester | the exact command and the expected outcome | it saw the outcome, and didn't assume it |
+| reviewer | the diff or plan, and what to compare it with | each finding is a blocker or a note, with file:line |
+| debugger | the bug report, or one candidate cause | the bug is reproduced, or the cause confirmed or ruled out |
+| docs-keeper, scribe | the final diff and the plan | the text matches the diff |
+| data-finder | the acceptance test steps | each step has a record, or "none found" |
+| assessor | what *Mistakes and scores* lists | its report names the fault and the weight |
+| registered agents | their entry, their gap and their check | their check passes |
+
+**The check of a task.** The plan sets it before the work starts: a command and its expected result. Copy it word for
+word into the brief. A task without a check isn't started. In an approved plan from before this rule, the check of a
+test-first task is that its test passes; for any other task without one, write the check in `state.md` before you
+start it, and list it in the final message.
 
 ## Ownership file: `.claude/orchestra-owners`
 
@@ -294,6 +319,8 @@ Deciding check: <one command> → <expected result>
 ```
 
 Re-run that command yourself before accepting the report. If the result differs, that is a mistake.
+For a plan task, it must be the check from the plan. If the report names another one, run the plan's check and
+go by that.
 
 ## Mistakes and scores
 
@@ -309,12 +336,17 @@ on purpose isn't one. You don't judge the mistake: you wrote the brief.
 3. Fault `agent`: run, from the project folder, `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py" --scores`. An agent starts at 100 and
    loses the weight of each mistake. The verdict decides, not you:
    - `keep`: send the same agent the feedback word for word. Never tell it its score.
+   - Its second mistake on the same step (a plan task, or a step of a workflow) means `replace`, whatever the score.
    - `replace`: stop it for good (see *Ownership file*) and start a new agent of the same role, with the same files
      and rules. Its brief is the original one, plus the feedback word for word, what was tried and why it failed, and
      the files that hold unfinished work. Tell the user in one line who was replaced and why.
-4. The new agent falls under the bar too: stop and report. There is no third agent for the same task.
+4. The new agent makes a mistake on that step too: stop and report, with what was tried each time and why it failed.
+   There is no third agent for the same step.
 
-Keep each mistake in `state.md`: agent, task, fault, weight, the reason, and who replaced whom. The bar is 75, or
+Only mistakes with fault `agent` count here. The limit holds for every step and every agent, also a registered one;
+no workflow has a limit of its own.
+
+Keep each mistake in `state.md`: agent, step, fault, weight, the reason, and who replaced whom. The bar is 75, or
 `score_bar` in `.claude/orchestra.json`, which only the user changes.
 
 ## Conflicts with an approved plan
@@ -353,7 +385,7 @@ review fixes stay inside those files.
 ## Stop and report
 
 Stop and report to the user (problem, evidence, options with a recommendation)
-when: an agent and its replacement both fell under the bar; the same class of defect returns
+when: an agent and its replacement both failed on the same step; the same class of defect returns
 after a corrected brief, or after your own fix (lite mode); the plan has a conflict that
 needs a stop (see above); a guard denial blocks the plan; or the approach cannot
 meet the acceptance criteria. Do not try further workarounds until the user

@@ -83,6 +83,27 @@ class ConductorSkill(unittest.TestCase):
             self.assertIn(f"--{mode}", skill.split("\n---\n")[0])
 
 
+    def test_every_agent_has_needs_and_promises(self) -> None:
+        skill = (ROOT / "skills" / "conductor" / "SKILL.md").read_text()
+        section = skill.split("## Before an agent starts")[1].split("\n## ")[0]
+        rows = re.findall(r"(?m)^\| ([^|]+) \| ([^|]+) \| ([^|]+) \|$", section)[1:]
+        self.assertEqual({name for names, _, _ in rows for name in names.split(", ")}, guard.ROLES | {"registered agents"})
+
+    def test_the_plan_sets_each_tasks_check_and_the_brief_passes_it_on(self) -> None:
+        references = ROOT / "skills" / "conductor" / "references"
+        (header,) = re.findall(r"(?m)^\| ID \|.*$", (references / "workflows.md").read_text())
+        self.assertIn("| Check |", header)
+        self.assertIn("Check", (ROOT / "agents" / "planner.md").read_text().split("## Rules")[0])
+        brief = (references / "briefs.md").read_text().split("```")[1]
+        self.assertRegex(brief, r"(?m)^Check: ")
+        for p in AGENTS:
+            self.assertIn("`Check:`", p.read_text(), p.name)
+
+    def test_there_is_one_limit_for_repeated_failure(self) -> None:
+        text = "".join((ROOT / "skills" / "conductor" / p).read_text()
+                       for p in ("SKILL.md", "references/workflows.md", "references/briefs.md"))
+        self.assertNotRegex(text, r"(?i)\bmax(imum)? \d+|\d+ rounds")
+
     def test_the_form_gives_guards_that_can_be_registered(self) -> None:
         skill = (ROOT / "skills" / "conductor" / "SKILL.md").read_text()
         section = skill.split("### Designing a new agent")[1].split("\n## ")[0]

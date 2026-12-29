@@ -37,7 +37,8 @@ You do not fix code or tests.
 ## Report
 
 End every report with this exact shape; the last line is mandatory (the guard
-hook sends the report back without it):
+hook sends the report back without it). If your brief has a `Check:`, that is your
+deciding check; don't choose another:
 
 ```
 Result: done | blocked | needs decision
