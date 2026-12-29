@@ -774,6 +774,28 @@ class Registration(GuardCase):
             self.assertEqual(out.get("decision"), "block", agent)
             self.assertEqual(self.does(agent, "SubagentHandback", message="Result: done"), "deny", agent)
 
+    def test_a_designed_agent_has_only_its_registered_guards(self) -> None:
+        def write(agent: str, kind: str, rel: str) -> str:
+            out = self.as_agent(agent, kind=kind, tool_name="Write", tool_input={"file_path": str(self.root / rel)})
+            return out.get("hookSpecificOutput", {}).get("permissionDecision", "allow")
+
+        writer = "orchestra:specialist-writer"
+        self.register(**{"perf-1": self.WRITER})
+        self.assertEqual(self.start("t1", kind=writer), "")
+        self.assertEqual(self.start("t2", "Task", writer), "")  # without a registration
+        self.begin("a1", "t1")
+        self.begin("a2", "t2")
+        self.assertEqual(write("a1", writer, "src/db/q.py"), "allow")
+        self.assertEqual(write("a1", writer, "src/api.py"), "deny")
+        self.assertEqual(write("a2", writer, "src/db/q.py"), "deny")
+
+        (self.folder / "run.json").unlink()  # outside a run nothing is registered, so both only read
+        for agent, kind in (("a1", writer), ("a2", "orchestra:specialist-reader"), ("a3", "specialist-writer")):
+            self.assertEqual(write(agent, kind, "src/db/q.py"), "deny", kind)
+            out = self.as_agent(agent, "SubagentStop", kind, last_assistant_message="All done.")
+            self.assertEqual(out.get("decision"), "block", kind)
+        self.assertEqual(write("a4", "orchestra:conductor", "a.py"), "allow")  # as before
+
     def test_bad_registrations_are_denied_with_a_reason(self) -> None:
         (self.root / ".claude" / "orchestra-owners").write_text("src/api/** builder-1 T1\n")
         def writer(*paths: object) -> dict:

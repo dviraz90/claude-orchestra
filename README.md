@@ -79,7 +79,7 @@ folder from git locally).
 |---|---|
 | `skills/conductor/` | The conductor: modes, gates, roster, routing, workflows, brief/report formats |
 | `agents/conductor.md` | The conductor as the main session: `claude --agent conductor` |
-| `agents/*.md` | 12 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe, assessor |
+| `agents/*.md` | 12 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe, assessor. Two general ones, specialist-reader and specialist-writer, are for agents the conductor designs |
 | `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop) |
 | `guards/` | What each specialist may do: named guards, and which of them each agent has |
 | `tests/` | Tests: `python3 -m unittest discover -s tests` |
@@ -147,6 +147,10 @@ above, except `owned` and `judge`; it then gets those rules, and `core`. The gua
 through a file that Claude Code keeps beside the agent's transcript. If it isn't there, the agent stays
 read-only. That also goes for teammates of an agent team, which can't be registered. Only starts made with the
 Agent tool are checked.
+
+**New agents.** When none of the 12 fits a task, the conductor may design an agent. It must name what the closest
+agent would do badly, a fixed form picks the guards, and you see the design in the plan. The agent runs as
+`orchestra:specialist-reader` or `orchestra:specialist-writer`, which can only read until they are registered.
 
 **When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
 Conductor rules, and rules for other subagents, apply only while

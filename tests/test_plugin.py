@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CONDUCTOR = ROOT / "agents" / "conductor.md"  # the main-session agent, not a specialist
 AGENTS = sorted(p for p in (ROOT / "agents").glob("*.md") if p != CONDUCTOR)
+GENERIC = {"specialist-reader", "specialist-writer"}  # for agents the conductor designs: no guards of their own
 SHARED_HEADING = "## Rules for every orchestra specialist"
 
 import importlib.util
@@ -82,10 +83,28 @@ class ConductorSkill(unittest.TestCase):
             self.assertIn(f"--{mode}", skill.split("\n---\n")[0])
 
 
+    def test_the_form_gives_guards_that_can_be_registered(self) -> None:
+        skill = (ROOT / "skills" / "conductor" / "SKILL.md").read_text()
+        section = skill.split("### Designing a new agent")[1].split("\n## ")[0]
+        rows = re.findall(r"(?m)^ *\| ([^|]+\?|None of these) \| [^|`]*`([\w-]+)`", section)
+        self.assertEqual([name for _, name in rows], ["scoped-writer", "test-runner", "select-only", "read-only"])
+        for _, name in rows:
+            self.assertIn(name, guard.GUARDS)
+        for name in GENERIC:
+            self.assertIn(f"orchestra:{name}", section)
+
+
 class Agents(unittest.TestCase):
     def test_roster_matches_guard(self) -> None:
         names = {frontmatter(p).get("name") for p in AGENTS}
-        self.assertEqual(names, guard.ROLES)
+        self.assertEqual(names, guard.ROLES | GENERIC)
+        self.assertEqual(guard.ROLES & GENERIC, set())
+
+    def test_generic_agents(self) -> None:
+        denied = {name: {t.strip() for t in frontmatter(ROOT / "agents" / f"{name}.md")["disallowedTools"].split(",")}
+                  for name in GENERIC}
+        self.assertTrue({"Agent", "Write", "Edit", "MultiEdit", "NotebookEdit"} <= denied["specialist-reader"])
+        self.assertEqual(denied["specialist-writer"], {"Agent"})
 
     def test_name_matches_file_and_model_set(self) -> None:
         for p in AGENTS:
