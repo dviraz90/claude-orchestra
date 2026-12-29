@@ -509,7 +509,7 @@ Model and tokens come from the agent's own transcript (`agent_transcript_path`).
 
 ### Acceptance criteria
 - [x] A builder isn't started before its needs are met
-- [x] A task without a check in the plan isn't started
+- [x] A task without a check isn't started; for an older plan the conductor writes the missing one first
 - [ ] A report whose deciding check isn't the one from the plan isn't accepted (in the instructions, not seen in a trial yet)
 - [ ] A step whose replacement agent fails too stops and asks (in the instructions, not seen in a trial yet)
 - [x] The last rcs pass 3 of 3 trials on every fixture. The owner dropped the comparison with 1.7.1
