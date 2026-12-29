@@ -1283,6 +1283,13 @@ class Setups(GuardCase):
         (self.root / ".claude" / "orchestra.json").write_text('{"score_bar": 80}')
         self.assertIn("75.0 use sonnet medium", self.setups())
 
+    def test_just_under_the_bar_is_under_it(self) -> None:
+        self.add(24, weight=25)
+        self.add(1, weight=26)
+        for n, e in enumerate(e for e in self.lines if e["event"] == "start"):
+            e["run"] = f"r{n % 10}"
+        self.assertIn("builder sonnet low 10 25 75.0 use sonnet medium", self.setups())
+
     def test_a_setup_that_is_under_the_bar_too_is_skipped(self) -> None:
         self.add(10, weight=30)
         self.add(10, weight=30, effort="medium")

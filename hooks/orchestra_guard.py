@@ -1879,7 +1879,7 @@ def setup_table(root: Path) -> str:
             setup = setups.setdefault((str(e.get("role")), model, str(e.get("effort") or "?")), {})
             setup.setdefault(run, []).append(lost.get(agent, 100))
     recent = {key: list(by_run.values())[-SETUP_RUNS:] for key, by_run in setups.items()}
-    score = {key: round(sum(map(sum, r)) / sum(map(len, r)), 1) for key, r in recent.items()}
+    score = {key: sum(map(sum, r)) / sum(map(len, r)) for key, r in recent.items()}
     weak = {key for key, r in recent.items() if len(r) >= MIN_SETUP_RUNS and score[key] < bar}
     rows = [["role", "model", "effort", "runs", "agents", "score", "verdict"]]
     for key, r in sorted(recent.items()):
@@ -1891,7 +1891,7 @@ def setup_table(root: Path) -> str:
             use = next((s for s in stronger if (key[0], *s) not in weak), None)
             parts = [f"use {' '.join(use or stronger[-1])}"] if stronger else []
             verdict = ", ".join(parts + ([] if use else ["instructions need work"]))
-        rows.append([*key, str(len(r)), str(sum(map(len, r))), str(score[key]), verdict])
+        rows.append([*key, str(len(r)), str(sum(map(len, r))), f"{score[key]:.1f}", verdict])
     table = as_table(rows) if len(rows) > 1 else "No setup in the log yet."
     return "\n".join(filter(None, [table, f"The bar is {bar}, from {MIN_SETUP_RUNS} runs on.", problem]))
 

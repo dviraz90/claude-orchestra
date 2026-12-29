@@ -187,11 +187,13 @@ conductor, the main session.
 | 4 | Unclear cause, wide impact, or hard to check | opus | high |
 
 - The roster gives each agent's row, and its file already sets it: pass nothing. For another row, pass that row's
-  `model` and `effort` together when you start it. If the Agent tool has no `effort`, pass only the model.
+  `model` and `effort` together when you start it. If the Agent tool has no `effort` (an older
+  Claude Code), only the model can change: one row up is then the next row with another model. If there is none, tell the user.
 - Go lower only where a check can catch a failure. Go to row 4 when the task fits it.
 - Before the first agent of a run, from the project folder: `python3 "${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py" --setups`.
   It scores each setup over its last runs. `use …`: don't start that role on that setup any more; use the one it names, and
   tell the user in one line. `instructions need work`: tell the user that the agent's instructions need work.
+  `not in the table`: tell the user that this setup scores under the bar; the table has no advice for it.
 - An agent keeps its row, also on its second chance. Its replacement starts one row up; from row 4 it stays on 4.
 - Keep each change of row in `state.md`: agent, old row, new row, why.
 
