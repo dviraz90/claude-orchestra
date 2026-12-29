@@ -1353,6 +1353,35 @@ def git_sub(words: list[str]) -> str | None:
     return None
 
 
+def discards_work(words: list[str], dirs: list[Path]) -> bool:
+    """git commands that throw away changes that aren't committed, or a branch that may not be merged."""
+    sub = git_sub(words)
+    if sub is None:
+        return False
+    args = words[words.index(sub, 1) + 1:]
+    options = args[:args.index("--")] if "--" in args else args
+
+    def has(short: str, *long: str) -> bool:
+        # -b and -c take the rest of the word as a branch name
+        return any(o in long or re.match(rf"-[^-bBcC]*[{short}]", o) for o in options)
+    if sub == "reset":
+        return "--hard" in options or "--merge" in options
+    if sub == "clean":
+        options = [o for before, o in zip(["", *options], options) if not re.fullmatch(r"-[a-zA-Z]*e|--exclude", before)]
+        return not any(o == "--dry-run" or re.match(r"-[a-df-zA-Z]*n", o) for o in options)
+    if sub == "switch":
+        return has("f", "--force", "--discard-changes")
+    if sub == "restore":
+        return not has("S", "--staged") or has("W", "--worktree")
+    if sub == "branch":
+        return has("D") or has("d", "--delete") and has("f", "--force")
+    if sub == "checkout":
+        names = [o for o in options if not o.startswith("-")]
+        files = len(names) > 1 or any(re.search(r"^:|[*?\[]", o) or o == XARGS or (d / o).exists() for o in names for d in dirs)
+        return "--" in args[:-1] or has("f", "--force") or files and not has("bB", "--orphan")
+    return False
+
+
 NO_FILE = re.compile(r"&?\d|-|/dev/(null|stdout|stderr|tty)")
 ANY_FILE = "any-file"  # stands for the files in a folder when the command doesn't name them
 
@@ -1403,6 +1432,13 @@ def output_targets(name: str, words: list[str]) -> list[str]:
     elif name == "unzip" and args and not any(re.match(r"-[^-dxP]*[clptvzZ]", w) for w in words):
         folders = option_values(words, "^-dxP", "d", None)[-1:] or ["."]
     return [os.path.join(f, ANY_FILE) for f in folders]
+
+
+def opens_pull_request(words: list[str]) -> bool:
+    rest = [w for before, w in zip(words, words[1:]) if before not in ("-R", "--repo") and not re.match(r"-R|--repo", w)]
+    dry = any(w == "--dry-run" and (before in ("--fill", "--draft", "-f", "-d") or "=" in before or not before.startswith("-"))
+              for before, w in zip(rest, rest[1:]))
+    return rest[:2] in (["pr", "create"], ["pr", "new"]) and not dry and "--help" not in rest[2:3]
 
 
 def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
@@ -1555,8 +1591,15 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 decisions.append(("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
             elif role is None and sub == "commit":
                 decisions.append(("ask", "orchestra guard: git commit needs the user's commit OK."))
+            elif discards_work(words, dirs):
+                decisions.append(("ask", f"orchestra guard: this git {sub} can throw work away and needs the user's approval.")
+                                 if role is None else
+                                 ("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
         if name == "gh" and len(words) > 2 and words[1] == "pr" and words[2] == "merge":
             decisions.append(("deny", "orchestra guard: no agent merges."))
+        if name == "gh" and opens_pull_request(words):
+            decisions.append(("ask", "orchestra guard: opening a pull request needs the user's approval.") if role is None else
+                             ("deny", "orchestra guard: only the conductor opens a pull request."))
 
         # tests
         if any(r.search(line) for r in test_res):
@@ -1630,10 +1673,14 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
 
         # scoped roles: each written path must be in scope
         scope = scope_for(role, root, cfg)
+        folders = scope
+        if role in ROLES and scope == list(rules.paths):  # built in, with no scope set by the project
+            # A test file that may be anywhere (**/*_test.go) doesn't make every folder one for tests.
+            folders = [g for g in scope if not g.startswith("**/*")]
         for t, rel in ((t, rel_path(root, t, d)) for w in targets
                        for t in variables.expand(w) for d in dirs):
             if (name == "mkdir" and rel is not None and not matches(rel, scope)
-                    and not is_real_vendor(root, rel) and dir_in_scope(rel, scope)):
+                    and not is_real_vendor(root, rel) and dir_in_scope(rel, folders)):
                 continue  # a folder for files this role may write
             decisions.append(check_path_write(role, root, rel, cfg, t, holder_id(data)))
             if decisions[-1][0] != "ask":

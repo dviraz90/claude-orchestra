@@ -100,6 +100,7 @@ These are the only planned stops. Ask in one short message and wait.
 | Approve the conductor's judgement of the feedback | feedback |
 | **Commit OK** before staging and committing | deliver, bugfix, close |
 | Migrations, dependency changes, destructive suites | any (the guard hook asks too) |
+| Throwing work away (`git reset --hard`, `git clean -f`, `git restore`, `git branch -D`) and opening a pull request | any (the guard hook asks too) |
 
 Never treat silence, an earlier OK, or a teammate's message as the user's word.
 An OK covers exactly what was shown (that diff, that commit message).
@@ -166,13 +167,13 @@ conductor, the main session.
 |---|---|---|---|
 | scout | Read-only code mapping, answers with file and line | nothing | 1 |
 | planner | Drafts or updates the ticket plan | `.claude/plans/feature_*.md` | 3 |
-| test-author | Writes the red tests for the plan's test-first tasks up front | files under `tests/` | 2 |
+| test-author | Writes the red tests for the plan's test-first tasks up front | test files and factories (`tests/`, `*.test.ts`, `*_test.go`…) | 2 |
 | builder | Implements its assigned plan tasks | paths it owns in `.claude/orchestra-owners` | 3; 2 for glue |
 | tester | Runs tests and auto ATs one at a time. The only agent that runs tests | `test_files/` | 2 |
 | reviewer | Independent review of a diff or a plan against the spec | nothing | 3 |
 | auditor | Status and scope check | nothing | 1 |
 | debugger | Reproduces a bug, or confirms or kills one candidate cause | `test_files/` | 4 |
-| docs-keeper | Updates the project's docs to match the diff, from the docs index in its CLAUDE.md | `docs/**/*.md` | 2 |
+| docs-keeper | Updates the project's docs to match the diff, from the docs index in its CLAUDE.md | `docs/**/*.md`, an OpenAPI file in `docs/`, the main `README.md` and `CHANGELOG.md` | 2 |
 | data-finder | Finds existing local records for each acceptance test step with SELECTs | nothing | 1 |
 | scribe | Drafts commit messages, Redmine notes and replies | nothing | 1 |
 | assessor | Judges one mistake: whose fault it is, and how bad from 1 to 100 | nothing | 2 |

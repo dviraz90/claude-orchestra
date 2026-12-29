@@ -92,6 +92,8 @@ folder from git locally).
 |---|---|
 | No agent runs `git push` / `git merge` (or `git pull`) | denied |
 | Only the conductor stages and commits, and commits only on your OK | denied for specialists; `git commit` by the conductor **asks you**, `git add` doesn't |
+| Throwing work away stops for approval: `git reset --hard`, `git clean -f`, `git checkout -- .`, `git restore`, `git branch -D`… | **asks you**; denied for every other agent during a run, specialists always. Not covered: `git stash drop`, `git worktree remove --force`, `rm`, git behind `nice -n 5` or `env -u`, and `git checkout` of a file named with `git -C` or a variable |
+| Opening a pull request with `gh pr create` | **asks you**; denied for every other agent during a run, specialists always |
 | No agent deploys or publishes (`kubectl apply`, `terraform apply`, `docker push`, `npm publish`…) | denied for every other agent during a run, specialists always; the conductor isn't checked |
 | Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
 | Nobody edits a real `vendor/` directory | denied (a symlinked `vendor` is not a real one) |
@@ -166,7 +168,8 @@ deletes it when the run ends. In any other session the plugin does nothing.
 **Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
 by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir`, `sed -i`,
 `curl -o`, `sort -o`, `git diff --output`, `find -delete`, and `tar` or `unzip` extracting files. It does not catch a script that writes files itself, such as `python -c "open(...)"`, or git
-commands that restore a file, such as `git restore composer.json`.
+commands that change files, such as `git stash pop` or `git switch main`.
+Specialists can't write to `/tmp` either; the tester and debugger have `test_files/` for that.
 It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` as text, not as
 commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
 line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` are checked too.

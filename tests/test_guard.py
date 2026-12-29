@@ -718,6 +718,80 @@ class DataFinder(GuardCase):
                 self.assertEqual(self.bash("data-finder", f'{into}mysql -e "{sql}"'), want, into + sql)
 
 
+class TestAndDocsPaths(GuardCase):
+    """Where test-author and docs-keeper may write."""
+
+    def check(self, role: str | None, want: str, *cmds: str) -> None:
+        for cmd in cmds:
+            with self.subTest(role=role, cmd=cmd):
+                self.assertEqual(self.bash(role, cmd), want)
+
+    def test_where_tests_are_written(self) -> None:
+        for path in ("src/a.test.ts", "src/a.spec.jsx", "src/__tests__/a.ts",
+                     "pkg/a_test.go", "cypress/e2e/a.cy.ts", "database/factories/F.php"):
+            self.assertEqual(self.write("test-author", path), "allow", path)
+        for path in ("src/a.ts", ".env.test.local", "config/app.test.php", "src/test.go", "spec/openapi.yaml",
+                     "database/seeders/S.php", "cypress/package.json",
+                     "vendor/a/src/a.test.ts", ".claude/orchestra/a.test.ts"):
+            self.assertEqual(self.write("test-author", path), "deny", path)
+        for role in ("builder", "tester", "docs-keeper", "scout"):
+            self.assertEqual(self.write(role, "lib/a.test.ts"), "deny", role)
+        self.check("test-author", "deny", "mkdir -p src/new", "mkdir ../x", "mkdir -p ~/x", "mkdir CLAUDE.md")
+        self.check("test-author", "allow", "mkdir -p src/__tests__/a", "mkdir -p database/factories/a")
+
+    def test_a_scope_set_by_the_project_allows_its_folders(self) -> None:
+        (self.root / ".claude").mkdir(exist_ok=True)
+        (self.root / ".claude" / "orchestra.json").write_text('{"scopes": {"test-author": ["tests/**", "**/*.test.ts"]}}')
+        self.check("test-author", "allow", "mkdir src/new")
+
+    def test_where_docs_are_written(self) -> None:
+        for path in ("README.md", "CHANGELOG.md", "docs/openapi.yaml", "docs/api/openapi.json"):
+            self.assertEqual(self.write("docs-keeper", path), "allow", path)
+        for path in ("CLAUDE.md", "src/README.md", "docs/conf.py", "docs/package.json", "docs/values.yaml", "openapi.yaml"):
+            self.assertEqual(self.write("docs-keeper", path), "deny", path)
+
+
+class LostWork(GuardCase):
+    """The user is asked before work is thrown away or a pull request is opened."""
+
+    DISCARDS = ("git reset --hard", "git reset --hard HEAD~1", "git reset --merge", "git clean -fd", "git clean -xdf", "git clean -f -e node",
+                "git checkout -- .", "git checkout .", "git checkout HEAD -- src/a.py", "git checkout -f main", "git checkout src/app/x.py",
+                "git checkout HEAD src/app", "git restore .", "git restore -SW .", "git switch -f main", "git switch --discard-changes main",
+                "git -C . reset --hard", "bash -c 'git reset --hard'", "git branch -D x", "git branch -d --force x", "git branch -df x",
+                "git checkout :/", "git checkout '*.py'", "git checkout HEAD src/deleted.py", "git clean -f -e -n")
+    PUBLISHES = ("gh pr create", "gh pr create --fill", "gh pr new", "gh -R a/b pr create", "gh pr -R a/b create", "gh pr create --body --dry-run")
+    FREE = ("git stash", "git stash -u", "git stash pop", "git switch -c x", "git switch main", "git fetch", "git checkout main",
+            "git checkout -b src", "git reset", "git reset --soft HEAD~1", "git reset -- a", "git clean -n", "git clean -fdn",
+            "git clean --dry-run -fd", "git restore --staged .", "git branch", "git branch -d x", "git branch --list", "gh pr list",
+            "gh pr view 1", "gh pr create --dry-run", "gh pr create --fill --dry-run", "gh pr comment 1 --body 'use gh pr create'",
+            "gh issue create --title 'the pr create flow'", "git checkout -b x origin/main", "git checkout -t origin/x",
+            "git checkout main --", "gh pr create --help", "gh pr create --title=x --dry-run",
+            "git switch -cfix", "git switch -Cfix", "git checkout -bfix", "git checkout --orphan x main", "echo 'git reset --hard'")
+
+    def setUp(self) -> None:
+        super().setUp()
+        (self.root / "src" / "app").mkdir(parents=True)
+        (self.root / "src" / "app" / "x.py").touch()
+
+    def test_the_conductor_asks_during_a_run(self) -> None:
+        for cmd in self.DISCARDS + self.PUBLISHES + self.FREE:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(None, cmd), "allow")
+        self.start_run()
+        for want, cmds in (("ask", self.DISCARDS + self.PUBLISHES), ("allow", self.FREE)):
+            for cmd in cmds:
+                with self.subTest(cmd=cmd):
+                    self.assertEqual(self.bash(None, cmd), want)
+
+    def test_other_agents_may_not(self) -> None:
+        self.start_run()
+        for role in ("builder", "scout"):
+            for cmd in self.DISCARDS + self.PUBLISHES:
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.bash(role, cmd), "deny")
+            self.assertEqual(self.bash(role, "git branch --list"), "allow")
+
+
 class Registration(GuardCase):
     """Agents that aren't orchestra's, during a run: registered ones get their guards, others are read-only."""
 
@@ -757,6 +831,13 @@ class Registration(GuardCase):
 
     def writes(self, agent: str, rel: str) -> str:
         return self.does(agent, "Write", file_path=str(self.root / rel), content="x")
+
+    def test_a_registered_agent_may_make_folders_for_its_files(self) -> None:
+        (self.root / ".claude" / "orchestra-owners").unlink()  # its paths would overlap with the builder's
+        self.register(**{"perf-1": {"role": "handbook-writer", "guards": {"scoped-writer": {"paths": ["**/*.adoc"]}}}})
+        self.assertEqual(self.start("t1"), "")
+        self.begin("a1", "t1")
+        self.assertEqual(self.does("a1", "Bash", command="mkdir -p guide/new && echo x > guide/new/a.adoc"), "allow")
 
     def test_a_registered_agent_gets_its_guards(self) -> None:
         self.register(**{"perf-1": self.WRITER})

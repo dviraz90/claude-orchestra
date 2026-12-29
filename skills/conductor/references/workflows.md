@@ -70,7 +70,7 @@ builder ⇄ tester (green) → reviewer ⇄ builder (fix loop)
    table: batches with no shared files go to different builders (one owner
    label each, rows as in *Model and effort*). 3 to 5 teammates at a time.
 2. **Red first.** `test-author` joins when the plan has **2 or more** test-first
-   tasks: it writes all their tests under `tests/`, then the `tester` runs each
+   tasks: it writes all their tests, then the `tester` runs each
    one and confirms it fails for the expected reason (not an import/syntax
    error). The tester hands the confirmed red list to the owning builder.
    With fewer than 2, the builder writes its own test and the tester still
