@@ -37,6 +37,20 @@ def git(root: Path, *args: str, deadline: float | None = None, env: dict[str, st
                           check=True, capture_output=True, text=True, errors="surrogateescape").stdout
 
 
+def first_own_commit(root: Path, branch: str) -> str | None:
+    """The oldest commit of this branch that was made in this clone, from git's log of the branch. None if there is none."""
+    for line in reversed(git(root, "reflog", "show", "--format=%H %gs", f"refs/heads/{branch}").splitlines()):
+        commit, _, action = line.partition(" ")
+        rebased = " (finish): " in action and not action.endswith(commit)  # it ends with the commit it was rebased onto
+        if action.startswith(("commit", "cherry-pick", "revert", "am:")) or rebased:
+            try:
+                git(root, "merge-base", "--is-ancestor", commit, "HEAD")
+                return commit
+            except subprocess.CalledProcessError:
+                pass  # amended or rebased since
+    return None
+
+
 def nearest_branch_point(root: Path) -> str | None:
     """The last commit that this branch shares with another branch on origin. None on a main branch, or if there is no such commit.
 
@@ -46,9 +60,11 @@ def nearest_branch_point(root: Path) -> str | None:
         return None
     pushed = f"refs/remotes/origin/{this}"
     remote = git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin").split()
-    # Not the pushed copy of this branch, and not the branches that somebody built on it.
-    others = (git(root, "for-each-ref", "--format=%(refname)", f"--no-contains={pushed}", "refs/remotes/origin").split()
-              if pushed in remote else remote)
+    # A branch with a commit of this one was built on it, or this one was merged into it. The history can't tell that from the branch
+    # that this one was made from, so ask which commit was the first here.
+    if own := first_own_commit(root, this) or (pushed if pushed in remote else None):
+        remote = git(root, "for-each-ref", "--format=%(refname)", f"--no-contains={own}", "refs/remotes/origin").split()
+    others = [branch for branch in remote if branch != pushed]
     if not others:
         return None
     commits = git(root, "rev-list", "--boundary", "HEAD", "--not", *others).split()
@@ -191,7 +207,8 @@ def main() -> int:
     print("\n".join(result["tail"]))
     print(f"\n{result_line(result)} (`{command}`, {result['seconds']} s, all output in {LOG})")
     if base and diff.exists():
-        print(f"The change since {base[:10]}, for the reviewer: {DIFF}")
+        title = git(root, "log", "-1", "--no-show-signature", "--format=%h %s", base).strip() or "none, all files are new"
+        print(f"The change for the reviewer: {DIFF}. It starts after this commit: {title}")
         if not complete:
             print("git can't tell where this branch left the main branch, so commits made before are NOT in that file.")
     if tree is None:

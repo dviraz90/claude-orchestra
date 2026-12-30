@@ -106,11 +106,12 @@ other branch on `origin`, new files included. So for a ticket branch made from a
 are called. On `main` or `master`, and without other branches on `origin`, it starts at the main branch as last fetched, or at the last commit.
 If git can't tell where the branch started, for example in a shallow clone, it holds only what isn't committed yet, and the script says so.
 
-The script prints the commit it starts from, because the start can be wrong:
+To tell the branch it was made from apart from a branch that somebody built on it, or a test branch it was merged into, the script looks up the first
+commit you made on it in this clone (`git reflog`). It prints the commit it starts after, because the start can still be wrong:
 - **Too early**, so the diff holds more than your change: on the release branch itself, without a branch checked out, after the ticket is merged into the
-  release, after you merged a third branch into the ticket, and when the branch was pushed before its first commit, until the next push.
-- **Too late**, so commits are missing: when another branch on `origin` has some of your commits, but not your last push. For example, somebody built on your
-  branch, or it was merged into a test branch, and then you pushed again. Also when `origin` has your commits only under another branch name.
+  release, and after you merged a third branch into the ticket.
+- **Too late**, so commits are missing: in a clone where you go on with a ticket that somebody else began, when an earlier state of that ticket
+  is in another branch, such as `staging`. Also when `origin` has your commits only under another branch name, and you made them in another clone.
 
 It has git ignore `.claude/orchestra/`, through `.git/info/exclude`.
 
