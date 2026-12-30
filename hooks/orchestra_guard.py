@@ -287,6 +287,11 @@ BESIDE_ASK = BLOCK_OPEN | BLOCK_CLOSE | {
     ":", "[", "cat", "cd", "date", "echo", "exit", "export", "false", "grep", "head", "id", "ls",
     "printf", "pwd", "set", "tail", "test", "true", "wc"}
 BESIDE_ASK_GIT = {"add", "branch", "checkout", "diff", "log", "ls-files", "reset", "rev-parse", "show", "stage", "status", "switch"}
+# Beside `git commit`, these leave the code as it was tested.
+SAME_CODE_GIT = {"add", "commit", "diff", "log", "ls-files", "rev-parse", "show", "stage", "status"}
+COMMIT_PICKS = re.compile(r"-[A-Za-ln-z]*[aiop]|--(all|include|only|patch|interactive|pathspec\S*)(=|$)")
+COMMIT_TAKES_VALUE = re.compile(r"-[A-Za-z]*[mFCct]|--(message|file|author|date|template|reuse-message|reedit-message|fixup|squash|trailer|cleanup)")
+DEADLINE = time.monotonic() + 7  # for git, in the whole call: a hook that takes over 10 seconds asks nothing
 LOCK_STALE_SECONDS = 30 * 60
 
 # ---------------------------------------------------------------- helpers
@@ -1537,23 +1542,46 @@ def release_lock(root: Path, data: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- bash check
 
 
+def same_code(parts: list[list[Segment]]) -> bool:
+    """True if nothing in the command changes which code or repository `git commit` works on."""
+    for seg in (seg for segs in parts for _, seg, _ in segs):
+        words = strip_wrappers(split_redirects(seg)[0])
+        if any(re.match(r"GIT_\w+=", w) for w in seg):
+            return False
+        if words[:1] == ["cd"] and any("$" in w or "`" in w or w == "-" for w in words[1:]):
+            return False
+        if words and os.path.basename(words[0]) == "git" and (
+                git_sub(words) not in SAME_CODE_GIT or any(re.match(r"-C|--git-dir|--work-tree", w) for w in words[1:words.index(git_sub(words))])):
+            return False
+    return True
+
+
+def picks_files(args: list[str]) -> bool:
+    """True if `git commit` with these arguments commits something else than what is staged."""
+    args = list(args)
+    while args:
+        arg = args.pop(0)
+        if not arg.startswith("-") or arg == "--" or COMMIT_PICKS.match(arg):
+            return True
+        if COMMIT_TAKES_VALUE.fullmatch(arg):
+            args = args[1:]
+    return False
+
+
 def tests_at_commit(root: Path, cfg: dict[str, Any], parts: list[list[Segment]], words: list[str], dirs: list[Path]) -> str:
     """In a lean run, what the question at `git commit` says about the tests."""
     try:
         if json_dict((root / ".claude" / "orchestra" / "run.json").read_text()).get("workflow") != "lean":
             return ""
-    except OSError:
+    except (OSError, ValueError):
         return ""
-    deadline = time.monotonic() + 7  # a hook that takes over 10 seconds asks nothing
-    before = words[:words.index("commit")]
-    if any(re.match(r"-C|--git-dir|--work-tree", w) for w in before):
-        return full_tests.NOT_RUN + ". "  # maybe another project
-    line = full_tests.commit_line(root, cfg.get(full_tests.KEY), dirs, deadline) + ". "
-    staging = any(git_sub(strip_wrappers(split_redirects(seg)[0])) in ("add", "stage", "rm", "mv", "reset")
-                  for segs in parts for _, seg, _ in segs)
-    if staging or any(re.match(r"-[A-Za-z]*[aiop]|--((all|include|only|patch|interactive|pathspec\S*)(=|$)|$)", w) for w in words[len(before) + 1:]):
+    if not same_code(parts):
+        return f"{full_tests.NOT_RUN}, because the command does more than commit. "
+    line = full_tests.commit_line(root, cfg.get(full_tests.KEY), dirs, DEADLINE) + ". "
+    staging = any(git_sub(strip_wrappers(split_redirects(seg)[0])) in ("add", "stage") for segs in parts for _, seg, _ in segs)
+    if staging or picks_files(words[words.index("commit") + 1:]):
         return line + "The same command picks the files, so files may be missing from this commit. "
-    if n := full_tests.left_out(root, deadline):
+    if n := full_tests.left_out(root, DEADLINE):
         line += f"{n} changed file{' is' if n == 1 else 's are'} not, or not completely, in this commit. "
     return line
 
@@ -1631,7 +1659,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                              ("deny", "orchestra guard: only the conductor opens a pull request."))
 
         # tests
-        if OTHER_LANGUAGE.fullmatch(name) and full_tests.RECORD in cmd:
+        if OTHER_LANGUAGE.fullmatch(name) and full_tests.RECORD in (cmd if any(op == "<<" for op, _ in redirs) else line):
             decisions.append(("deny", f"orchestra guard: only full_tests.py writes the test record ({full_tests.RECORD}). "
                                       "To read it, use cat."))
         if any(r.search(line) for r in test_res):

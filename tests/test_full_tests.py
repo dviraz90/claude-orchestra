@@ -26,6 +26,7 @@ class FullTests(unittest.TestCase):
         self.put("app.py", "x = 1\n")
         self.put(".claude/plans/feature_1.md", "plan\n")
         self.git("init", "-q")
+        self.put(".git/info/exclude", ".claude/orchestra/\n")  # as the start of a run does
         self.command("true")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "first")
@@ -77,7 +78,7 @@ class FullTests(unittest.TestCase):
     def test_how_many_failed(self) -> None:
         for summary, failed in (("==== 2 failed, 5 passed in 0.1s ====", "2 failed"), ("FAILED (failures=1, errors=2)", "3 failed"),
                                 ("Tests: 9, Assertions: 12, Errors: 1, Failures: 3.", "4 failed"),
-                                ("Tests:       1 failed, 4 passed, 5 total", "1 failed"), ("broken", "exit code 3")):
+                                ("Tests:       2 failed, 4 passed, 6 total\nSnapshots:   1 failed, 1 total", "2 failed"), ("broken", "exit code 3")):
             self.command(f"echo '{summary}'; exit 3")
             out = self.run_tests()
             self.assertEqual(out.returncode, 3)
@@ -129,11 +130,21 @@ class FullTests(unittest.TestCase):
             self.assertTrue(self.question().startswith(NOT_RUN))
 
     def test_what_is_not_code_does_not_count(self) -> None:
+        for n, exclude in enumerate((".claude/orchestra/\n", "")):  # also if git doesn't ignore the run's files
+            self.put(".git/info/exclude", exclude)
+            self.run_tests()
+            self.put(".claude/plans/feature_1.md", f"plan\n## Findings {n}\n")
+            self.put(".claude/orchestra/state.md", f"{n}")
+            self.put("cache/x", f"{n}")
+            self.assertTrue(self.question().startswith(GREEN))
+            self.assertNotIn("changed file", self.question())
+
+    def test_another_command_when_git_ignores_the_settings(self) -> None:
+        self.git("rm", "-q", "--cached", ".claude/orchestra.json")
+        self.put(".gitignore", ".claude/orchestra.json\n")
         self.run_tests()
-        self.put(".claude/plans/feature_1.md", "plan\n## Findings\n")
-        self.put(".claude/orchestra/state.md", "x")
-        self.put("cache/x", "x")
-        self.assertTrue(self.question().startswith(GREEN))
+        self.command("true && true")
+        self.assertTrue(self.question().startswith(NOT_RUN))
 
     def test_staging_does_not_change_the_code(self) -> None:
         self.put("new.py", "x")
@@ -152,7 +163,21 @@ class FullTests(unittest.TestCase):
         other.mkdir()
         subprocess.run(["git", "init", "-q"], cwd=other, env=ENV, check=True)
         self.assertTrue(self.question(f"git -C {other} commit -m x").startswith(NOT_RUN))
-        self.assertTrue(self.question(f"cd {other} && git commit -m x").startswith(NOT_RUN))
+        for command in (f"cd {other} && git commit -m x", "X=../other; cd $X && git commit -m x",
+                        'cd "$(echo ../other)" && git commit -m x', "GIT_DIR=../other/.git git commit -m x"):
+            self.assertTrue(self.question(command).startswith(NOT_RUN), command)
+
+    def test_a_command_that_changes_the_code_before_it_commits(self) -> None:
+        self.run_tests()
+        for command in ("git switch other && git commit -am x", "git checkout other && git commit --amend -m x",
+                        "git reset -q HEAD~1 && git commit -m x"):
+            self.assertTrue(self.question(command).startswith(NOT_RUN), command)
+        for command in ("git status && git commit -m x", "cd . && git commit -m x", "git commit -m \"$(cat <<'E'\nx\nE\n)\""):
+            self.assertTrue(self.question(command).startswith(GREEN), command)
+
+    def test_run_control_that_can_not_be_read_still_asks(self) -> None:
+        (self.root / ".claude/orchestra/run.json").write_bytes(b"\xff")
+        self.question()
 
     def test_files_left_out_of_the_commit(self) -> None:
         self.put("app.py", "x = 2\n")
@@ -164,8 +189,11 @@ class FullTests(unittest.TestCase):
         self.assertIn("2 changed files are not", self.question())
         self.git("add", "-A")
         self.assertNotIn("changed file", self.question("git commit --allow-empty -m x"))
-        for command in ("git add app.py && git commit -m x", "git commit -am x", "git commit --all -m x", "git commit -m x -- app.py"):
-            self.assertIn("The same command picks the files", self.question(command))
+        for command in ("git add app.py && git commit -m x", "git commit -am x", "git commit --all -m x", "git commit -m x -- app.py",
+                        "git commit -m x app.py", "git commit --message=x app.py"):
+            self.assertIn("The same command picks the files", self.question(command), command)
+        for command in ("git commit -m x -m y", "git commit -sm x", "git commit --author 'a <b>' -F msg"):
+            self.assertNotIn("The same command picks the files", self.question(command), command)
 
     def test_only_a_lean_run_says_it(self) -> None:
         self.put(".claude/orchestra/run.json", '{"workflow": "deliver"}')
@@ -181,7 +209,7 @@ class FullTests(unittest.TestCase):
                             "cd .claude/orchestra && echo x > tests.json", f"cat a | tee {RECORD}",
                             f"python3 -c \"open('{RECORD}', 'w').write('x')\"", f"python3 - <<'E'\nopen('{RECORD}', 'w')\nE"):
                 self.assertEqual(self.guard("Bash", agent, command=command)[0], "deny", (agent, command))
-        for command in (f"cat {RECORD}", "echo x > .claude/orchestra/state.md"):
+        for command in (f"cat {RECORD}", f"python3 {HOOKS}/full_tests.py && cat {RECORD}", f"cat {RECORD} | python3 -m json.tool", "echo x > .claude/orchestra/state.md"):
             self.assertEqual(self.guard("Bash", command=command)[0], "allow", command)
 
     def test_only_those_who_may_run_tests_run_the_script(self) -> None:

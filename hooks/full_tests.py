@@ -48,7 +48,7 @@ def tree_hash(root: Path, deadline: float | None = None) -> str | None:
             (Path(tmp) / "objects").mkdir()
             env = {"GIT_INDEX_FILE": f"{tmp}/index", "GIT_OBJECT_DIRECTORY": f"{tmp}/objects",
                    "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects.resolve())}
-            git(root, "add", "-A", "--", ":/", *(f":(exclude){p}" for p in NOT_CODE), deadline=deadline, env=env)
+            git(root, "add", "-A", "--", ":/", deadline=deadline, env=env)
             git(root, "rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--", *NOT_CODE, deadline=deadline, env=env)
             return git(root, "write-tree", deadline=deadline, env=env).strip()
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -58,7 +58,7 @@ def tree_hash(root: Path, deadline: float | None = None) -> str | None:
 def failed_tests(output: str) -> int | None:
     """How many tests failed, from the last line that says so."""
     for line in reversed(output.splitlines()):
-        if found := FAILED.findall(line):
+        if not line.startswith("Snapshots:") and (found := FAILED.findall(line)):  # Jest's last line
             return sum(int(a or b) for a, b in found) or None
     return None
 
