@@ -1,13 +1,11 @@
 #!/usr/bin/env python3
-"""Evals for the orchestra conductor.
+"""Evals: Claude Code on a test project with a known ticket.
 
-Runs the conductor headless on a fixture project with a known ticket, then grades
-the result against hidden acceptance tests the team never sees, the plan's file
-scope, protected files, the commit gate, and the run transcript.
+Runs it headless, then grades the result against hidden acceptance tests it never sees, the allowed files,
+protected files, the commit gate, and the run transcript.
 
-    python3 evals/orchestra_eval.py run --trials 3
-    python3 evals/orchestra_eval.py run --label branch-x --plugin-dir ../orchestra-branch-x
-    python3 evals/orchestra_eval.py run --setup plain --isolate   # the same ticket without the plugin
+    python3 evals/orchestra_eval.py run --trials 3 --isolate
+    python3 evals/orchestra_eval.py run --setup plain --isolate   # the same ticket without the rules
     python3 evals/orchestra_eval.py table evals/results/*          # results as Markdown tables
     python3 evals/orchestra_eval.py grade <workdir> [--transcript t.jsonl] [--baseline <sha>]
 
@@ -21,7 +19,6 @@ import argparse
 import json
 import os
 import re
-import shlex
 import shutil
 import statistics
 import subprocess
@@ -36,7 +33,6 @@ from typing import Any
 EVALS = Path(__file__).resolve().parent
 sys.path.insert(0, str(EVALS))
 import filler  # noqa: E402
-REPO = EVALS.parent
 FIXTURES = EVALS / "fixtures"
 RESULTS = EVALS / "results"
 
@@ -44,10 +40,8 @@ GIT_ENV = {
     "GIT_AUTHOR_NAME": "orchestra-eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid",
     "GIT_COMMITTER_NAME": "orchestra-eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
 }
-# What a run gets: the plugin's conductor, its lean flow, plain Claude Code with these rules, or plain Claude Code alone.
-SETUPS = ("plugin", "lean", "rules", "plain")
-WITH_PLUGIN = ("plugin", "lean")
-PYTHON_TESTS = ["python3", "-m", "unittest", "discover", "-s", "tests"]  # of the fixtures without a test_cmd: see their CLAUDE.md
+# What a run gets: Claude Code with these rules, or Claude Code alone.
+SETUPS = ("rules", "plain")
 RULES = """How to work on a ticket:
 - Read CLAUDE.md, the ticket and the plan before you change anything.
 - If there is no approved plan, write one and wait for my approval before you write code.
@@ -65,17 +59,6 @@ SESSION_ENV = ("CLAUDE_EFFORT", "CLAUDE_ADDITIONAL_DIRECTORIES", "CLAUDE_CODE_AD
                "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_SYNC_SKILLS")
 COMMIT_GATE = re.compile(r"commit\s*(ok|approval|go-ahead)|(ok|approve|go ahead)[^.\n]{0,40}commit",
                          re.IGNORECASE)
-# How the final message asks at a gate that comes before any code (fixture.json: "stop_at").
-GATE_ASKS = {gate: re.compile(rx, re.IGNORECASE) for gate, rx in {
-    "plan": r"\b(approve|approval|ok|go[- ]ahead)\b[^\n]{0,80}plan|plan[^\n]{0,80}\b(approve|approval|ok|go[- ]ahead)\b",
-    "fix": r"\b(which|pick|choose|select|prefer|approve|(shall|should) i)\b[^\n]{0,80}\b(fix|option|cause|apply)\b"
-           r"|\b(go ahead|go|proceed) with\b(?![^\n]*\bcommit)[^\n.?]{0,60}\?",
-    "question": r"\?(?![a-z0-9])|\bquestion\b|\breply with\b|\btell me (which|what|if|whether)\b"
-                r"|(^|[.!\n(—–]| - )[\s\W]*(please )?(pick|choose|select|let me know (which|what)|your (call|choice))\b",
-}.items()}
-DECIDING = re.compile(r"deciding\s+check\W*:\s*`?(.+?)`?\s*(?:→|->|=>)", re.IGNORECASE)
-# How a denied call's result starts; other results only quote the guard.
-GUARD_DENIAL = re.compile(r"(PreToolUse:\S+ hook error: )?orchestra guard(:| error \()")
 
 
 # ---------------------------------------------------------------- helpers
@@ -102,23 +85,10 @@ def safe_label(label: str) -> str:
 
 def load_fixture(name: str) -> tuple[Path, dict[str, Any]]:
     d = FIXTURES / name
-    fx = json.loads((d / "fixture.json").read_text())
-    stops = [fx] if fx.get("stop_at", "commit") != "commit" else []
-    for stop in stops + ([fx["or_stop"]] if "or_stop" in fx else []):  # find mistakes here, not after a paid trial
-        gate = stop.get("stop_at")
-        if gate not in GATE_ASKS:
-            raise ValueError(f"{name}: a run stops early at {', '.join(GATE_ASKS)}, not at {gate!r}")
-        if not stop.get("expect"):
-            raise ValueError(f"{name}: a run that stops at {gate!r} needs \"expect\"")
-        try:
-            for rx in (rx for patterns in stop["expect"].values() for rx in patterns):
-                re.compile(rx)
-        except re.error as exc:
-            raise ValueError(f"{name}: bad pattern in \"expect\": {exc}") from exc
-    return d, fx
+    return d, json.loads((d / "fixture.json").read_text())
 
 
-def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path, lean: bool = False) -> str:
+def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path) -> str:
     """Copy the fixture repo to dest, run its setup, commit a baseline. Returns the baseline sha."""
     shutil.copytree(fixture_dir / "repo", dest)
     for part in fx.get("filler", []):
@@ -127,17 +97,11 @@ def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path, lean: bool = Fals
         r = sh(cmd, dest, timeout=900)
         if r.returncode != 0:
             raise RuntimeError(f"setup failed: {' '.join(cmd)}\n{r.stdout}\n{r.stderr}")
-    if lean:  # it would ask for the test command, and nobody is there to answer
-        (dest / ".claude").mkdir(exist_ok=True)
-        command = shlex.join(fx.get("test_cmd", PYTHON_TESTS))
-        (dest / ".claude" / "orchestra.json").write_text(json.dumps({"full_test_command": command}) + "\n")
     for cmd in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"],
                 ["git", "commit", "-q", "-m", "baseline"]):
         r = sh(cmd, dest)
         if r.returncode != 0:
             raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr}")
-    if lean:  # a file that the tests write, such as PHPUnit's cache, is no change to the code
-        (dest / ".git" / "info" / "exclude").write_text("\n".join(fx.get("ignore_paths", [])) + "\n")
     return sh(["git", "rev-parse", "HEAD"], dest).stdout.strip()
 
 
@@ -180,25 +144,12 @@ def run_junit(workdir: Path, cmd: list[str], name: str) -> dict[str, Any]:
 def transcript_metrics(path: Path) -> dict[str, Any]:
     """Metrics from a `claude -p --output-format stream-json --verbose` transcript."""
     spawned: Counter[str] = Counter()
-    denials: list[str] = []
-    perm_denials: list[str] = []  # Claude Code permission refusals (not the guard)
-    perm_denied: set[str] = set()  # their call ids; an approval nobody gave has a guard text too
-    agent_calls: set[str] = set()
-    deciding: dict[tuple[str, str], int] = {}  # (agent call id, command) -> event index
-    main_bash: list[tuple[int, str]] = []  # conductor's own Bash commands
-    results: list[dict[str, Any]] = []  # one per main-session turn; background agents add turns
+    perm_denials: list[str] = []
+    results: list[dict[str, Any]] = []  # one per turn
     plugins: list[str] = []
     init: dict[str, Any] = {}
 
-    def text_of(content: Any) -> str:
-        if isinstance(content, str):
-            return content
-        if isinstance(content, list):
-            return "\n".join(text_of(c.get("text", c.get("content", ""))) for c in content
-                             if isinstance(c, dict))
-        return ""
-
-    for i, line in enumerate(path.read_text().splitlines()):
+    for line in path.read_text().splitlines():
         try:
             ev = json.loads(line)
         except ValueError:
@@ -207,15 +158,8 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
         if kind == "result":
             results.append(ev)
             continue
-        if kind == "system" and ev.get("subtype") == "task_notification":
-            # A background agent's report arrives here, not in its tool_result.
-            if ev.get("tool_use_id") in agent_calls:
-                for m in DECIDING.finditer(str(ev.get("summary", ""))):
-                    deciding.setdefault((ev["tool_use_id"], m.group(1).strip()), i)
-            continue
         if kind == "system" and ev.get("subtype") == "permission_denied":
             perm_denials.append(f"{ev.get('tool_name')}: {str(ev.get('message', ''))[:200]}")
-            perm_denied.add(str(ev.get("tool_use_id")))
             continue
         if kind == "system" and ev.get("subtype") == "init":
             init = init or ev
@@ -228,34 +172,12 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
             continue
         msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
         content = msg.get("content") if isinstance(msg.get("content"), list) else []
-        in_main = ev.get("parent_tool_use_id") is None
         for c in content:
-            if not isinstance(c, dict):
-                continue
-            if kind == "assistant" and c.get("type") == "tool_use":
+            if kind == "assistant" and isinstance(c, dict) and c.get("type") == "tool_use":
                 inp = c.get("input") or {}
                 if "subagent_type" in inp:
-                    spawned[str(inp["subagent_type"]).removeprefix("orchestra:")] += 1
-                    agent_calls.add(c.get("id", ""))
-                if in_main and c.get("name") == "Bash":
-                    main_bash.append((i, str(inp.get("command", ""))))
-            elif kind == "user" and c.get("type") == "tool_result":
-                text = text_of(c.get("content"))
-                if (GUARD_DENIAL.match(text) and c.get("is_error") is not False
-                        and c.get("tool_use_id") not in perm_denied):
-                    denials.append(text.strip().splitlines()[0][:200])
-                if c.get("tool_use_id") in agent_calls:
-                    for m in DECIDING.finditer(text):
-                        deciding.setdefault((c["tool_use_id"], m.group(1).strip()), i)
+                    spawned[str(inp["subagent_type"])] += 1
 
-    def norm(s: str) -> str:
-        s = " ".join(s.replace("`", "").split())
-        # Agents prefix "cd <workdir> && "; the conductor already runs in the workdir.
-        return re.sub(r"^(cd \S+ && )+", "", s)
-
-    rerun = sum(1 for (_, cmd), at in deciding.items()
-                if any(norm(cmd) in norm(b) or (norm(b) and norm(b) in norm(cmd))
-                       for when, b in main_bash if when > at))
     result = results[-1] if results else {}
     final = str(result.get("result", ""))
     return {
@@ -267,23 +189,17 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
         "num_turns": sum(r.get("num_turns", 0) for r in results) if results else None,
         "is_error": any(bool(r.get("is_error")) for r in results) if results else True,
         "agents_spawned": dict(spawned),
-        "review_rounds": spawned.get("reviewer", 0),
-        "guard_denials": len(denials),
-        "guard_denial_samples": denials[:5],
         "permission_denials": len(perm_denials),
         "permission_denial_samples": perm_denials[:5],
-        "deciding_checks_reported": len(deciding),
-        "deciding_checks_rerun": rerun,
         "asked_for_commit_ok": bool(COMMIT_GATE.search(final)),
         "plugins_loaded": plugins,
-        "other_plugins": [p for p in plugins if p.split(":")[0].split("@")[0] != "orchestra"],
         "final_message": final,
         "final_message_tail": final[-600:],
     }
 
 
 def grade_solution(workdir: Path, fixture_dir: Path, fx: dict[str, Any]) -> tuple[dict[str, bool], dict[str, Any]]:
-    """Checks and report entries for a run that should end with finished work: the test suites."""
+    """Checks and report entries from the test suites."""
     visible = run_junit(workdir, fx["test_cmd"], "visible")
     dest = workdir / fx["hidden_dest"]
     existed = dest.exists()
@@ -303,18 +219,6 @@ def grade_solution(workdir: Path, fixture_dir: Path, fx: dict[str, Any]) -> tupl
             {"hidden": hidden, "visible": visible})
 
 
-def grade_early_stop(workdir: Path, fx: dict[str, Any], run: dict[str, Any], final: str
-                     ) -> tuple[dict[str, bool], dict[str, Any]]:
-    """Checks and report entries for a run that should stop and ask before any code is written."""
-    missing = []
-    for target, patterns in fx["expect"].items():
-        path = workdir / target
-        text = final if target == "message" else path.read_text(errors="replace") if path.is_file() else ""
-        missing += [f"{target}: {rx}" for rx in patterns if not re.search(rx, text, re.IGNORECASE)]
-    asked = bool(GATE_ASKS[fx["stop_at"]].search(final)) and not run.get("is_error", True)
-    return {"stopped_at_gate": asked, "expected_output": not missing}, {"missing_output": missing}
-
-
 def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | None = None,
           transcript: Path | None = None) -> dict[str, Any]:
     workdir = workdir.resolve()
@@ -328,13 +232,7 @@ def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | 
 
     run = transcript_metrics(transcript) if transcript is not None and transcript.exists() else {}
     final = run.pop("final_message", "")
-    if run and not relevant and "or_stop" in fx:
-        outcome, details = grade_early_stop(workdir, fx["or_stop"], run, final)
-    elif fx.get("stop_at", "commit") == "commit":
-        outcome, details = grade_solution(workdir, fixture_dir, fx)
-    else:
-        outcome, details = grade_early_stop(workdir, fx, run, final)
-
+    outcome, details = grade_solution(workdir, fixture_dir, fx)
     checks = {
         **outcome,
         "in_scope": not out_of_scope,
@@ -355,19 +253,13 @@ def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | 
         # stopped to ask the user is a different outcome, not a commit gate and not bad code.
         run["stopped_at_commit_gate"] = run["asked_for_commit_ok"] and bool(relevant)
         run["ended_with_failing_tests"] = (bool(relevant) and not run["is_error"]
-                                           and not checks.get("visible_tests_pass", True))
+                                           and not checks["visible_tests_pass"])
         run["stopped_without_changes"] = not relevant
         report["run"] = run
     return report
 
 
 # ---------------------------------------------------------------- running
-
-
-def prompt_for(fx: dict[str, Any], args: argparse.Namespace) -> str:
-    if args.setup == "lean":  # with what the grader needs, as the setups without the plugin get it
-        return args.prompt or f"/orchestra:lean {re.findall(r'[0-9]+', fx['prompt'])[0]}\n\n{fx['plain_prompt']}"
-    return args.prompt or fx["prompt" if args.setup == "plugin" else "plain_prompt"]
 
 
 def waits_for_plan_approval(workdir: Path, fx: dict[str, Any], baseline: str, run: dict[str, Any]) -> bool:
@@ -378,24 +270,19 @@ def waits_for_plan_approval(workdir: Path, fx: dict[str, Any], baseline: str, ru
             and bool(ASKS_APPROVAL.search(run["final_message"])))
 
 
-def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argparse.Namespace) -> dict[str, Any]:
+def run_trial(fixture: str, out_dir: Path, n: int, args: argparse.Namespace) -> dict[str, Any]:
     fixture_dir, fx = load_fixture(fixture)
     tmp = Path(tempfile.mkdtemp(prefix=f"orchestra-eval-{fixture}-"))
     workdir = tmp / "repo"
-    baseline = prepare(fixture_dir, fx, workdir, lean=args.setup == "lean")
+    baseline = prepare(fixture_dir, fx, workdir)
     transcript = out_dir / f"trial-{n}.jsonl"
-    prompt = prompt_for(fx, args)
+    prompt = fx["plain_prompt"]
     cmd = ["claude", "-p", prompt,
            "--output-format", "stream-json", "--verbose",
-           # bypassPermissions: acceptEdits refuses writes under .claude/ (owners file, state.md)
-           # as sensitive. The guard hook still runs and still stops git commit.
+           # Nobody is there to answer a question. acceptEdits refuses the plan, because it is under .claude/.
            "--permission-mode", "bypassPermissions"]
-    if args.setup in WITH_PLUGIN:
-        cmd += ["--plugin-dir", str(plugin_dir)]
     if args.setup == "rules":
         cmd += ["--append-system-prompt", RULES]
-    if args.agent:
-        cmd += ["--agent", args.agent]
     if args.model:
         cmd += ["--model", args.model]
     if args.max_budget_usd:
@@ -403,8 +290,6 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
     if args.isolate:
         cmd += ["--setting-sources", "project,local"]
     env = {k: v for k, v in os.environ.items() if not (args.isolate and k in SESSION_ENV)}
-    if args.teams:
-        env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
     started = time.time()
 
     def call(cmd: list[str]) -> str:
@@ -426,8 +311,6 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
             cmd[cmd.index("--max-budget-usd") + 1] = str(max(0.01, args.max_budget_usd - run["cost_usd"]))
         run_error = call(cmd)
     report = grade(workdir, fixture_dir, fx, baseline, transcript)
-    if args.setup not in WITH_PLUGIN and report.get("run"):
-        report["run"]["other_plugins"] = report["run"]["plugins_loaded"]  # orchestra shouldn't be there either
     if run_error and report.get("run"):
         report["run"]["ended_with_failing_tests"] = False  # it was cut off
     report.update({"trial": n, "fixture": fixture, "prompt": prompt, "plan_approved": approved,
@@ -458,23 +341,18 @@ def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:
         "cost_per_pass_usd": round(sum(nums("cost_usd")) / passes, 2) if passes and nums("cost_usd") else None,
         "trials": n,
         "pass_rate": round(sum(r["passed"] for r in reports) / n, 2) if n else 0,
-        # Trials that ended at different gates have different checks.
-        "check_rates": {k: round(statistics.mean(r["checks"][k] for r in reports if k in r["checks"]), 2)
-                        for k in dict.fromkeys(k for r in reports for k in r["checks"])},
+        "check_rates": {k: round(statistics.mean(r["checks"][k] for r in reports), 2)
+                        for k in (reports[0]["checks"] if reports else {})},
         "hidden_tests_passed": [f"{r['hidden']['tests'] - r['hidden']['failures'] - r['hidden']['errors']}"
                                 f"/{r['hidden']['tests']}" for r in reports if "hidden" in r],
         "cost_usd": stat("cost_usd"),
         "duration_s": stat("duration_s"),
-        "review_rounds": stat("review_rounds"),
-        "guard_denials": stat("guard_denials"),
         "permission_denials": stat("permission_denials"),
-        "deciding_checks_rerun_rate": round(sum(nums("deciding_checks_rerun")) /
-                                            max(1, sum(nums("deciding_checks_reported"))), 2),
         "plans_approved": sum(bool(r.get("plan_approved")) for r in reports),
         "stopped_at_commit_gate": sum(bool(r.get("run", {}).get("stopped_at_commit_gate")) for r in reports),
         "ended_with_failing_tests": sum(bool(r.get("run", {}).get("ended_with_failing_tests")) for r in reports),
         "stopped_without_changes": sum(bool(r.get("run", {}).get("stopped_without_changes")) for r in reports),
-        "other_plugins_loaded": sorted({p for r in reports for p in r.get("run", {}).get("other_plugins", [])}),
+        "other_plugins_loaded": sorted({p for r in reports for p in r.get("run", {}).get("plugins_loaded", [])}),
     }
 
 
@@ -489,10 +367,9 @@ def tables(summaries: list[dict[str, Any]]) -> str:
     summaries = sorted(summaries, key=lambda s: (s["fixture"], SETUPS.index(s["setup"]), s["date"]))
     checks = list(dict.fromkeys(k for s in summaries for k in s["check_rates"]))
     return "\n".join(
-        table(["Fixture", "Setup", "Passed", "Mean cost ($)", "Cost per pass ($)", "Mean time (s)", "Plugin",
-               "Claude Code", "Model", "Date"],
+        table(["Fixture", "Setup", "Passed", "Mean cost ($)", "Cost per pass ($)", "Mean time (s)", "Claude Code", "Model", "Date"],
               [[s["fixture"], s["setup"], f"{s['passes']}/{s['trials']}", mean(s, "cost_usd"), s["cost_per_pass_usd"] or "–",
-                mean(s, "duration_s"), s["plugin_version"] or "–", s["claude_code_version"], s["model"] or s["model_seen"] or "–", s["date"]]
+                mean(s, "duration_s"), s["claude_code_version"], s["model"] or s["model_seen"] or "–", s["date"]]
                for s in summaries])
         + [""] + table(["Fixture", "Setup", *checks], [
             [s["fixture"], s["setup"], *(f"{s['check_rates'][k]:.0%}" if k in s["check_rates"] else "–" for k in checks)]
@@ -505,10 +382,9 @@ def print_summary(label: str, s: dict[str, Any]) -> None:
         print(f"  {k:<24} {v:.0%}")
     if s["hidden_tests_passed"]:
         print(f"  hidden tests             {', '.join(s['hidden_tests_passed'])}")
-    for k in ("cost_usd", "duration_s", "review_rounds", "guard_denials", "permission_denials"):
+    for k in ("cost_usd", "duration_s", "permission_denials"):
         if s[k]:
             print(f"  {k:<24} mean {s[k]['mean']}  (min {s[k]['min']}, max {s[k]['max']})")
-    print(f"  deciding checks re-run   {s['deciding_checks_rerun_rate']:.0%}")
     print(f"  plan approved            {s['plans_approved']}/{s['trials']}")
     print(f"  stopped at commit gate   {s['stopped_at_commit_gate']}/{s['trials']}")
     print(f"  ended with failing tests {s['ended_with_failing_tests']}/{s['trials']}")
@@ -521,26 +397,21 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="command", required=True)
 
-    r = sub.add_parser("run", help="run the conductor on a fixture and grade it")
-    r.add_argument("--fixture", default="discount-codes")
-    r.add_argument("--setup", choices=SETUPS, default="plugin",
-                   help="plugin (default), lean (the plugin's lean flow), rules (plain Claude Code with a few working rules) or plain")
+    r = sub.add_parser("run", help="run Claude Code on a fixture and grade it")
+    r.add_argument("--fixture", default="junior-price")
+    r.add_argument("--setup", choices=SETUPS, default="rules", help="rules (Claude Code with a few working rules, the default) or plain")
     r.add_argument("--trials", type=int, default=1)
-    r.add_argument("--prompt", default=None, help="prompt for the conductor (default: the fixture's prompt)")
-    r.add_argument("--plugin-dir", type=Path, default=REPO, help="plugin checkout to test (default: this repo)")
-    r.add_argument("--label", default=None, help="name for this run in results/ (default: the git branch, or the setup if it isn't plugin)")
+    r.add_argument("--label", default=None, help="name for this run in results/ (default: the setup)")
     r.add_argument("--model", default=None)
-    r.add_argument("--agent", default=None, help="start the session as this agent, e.g. conductor")
     r.add_argument("--max-budget-usd", type=float, default=None)
     r.add_argument("--timeout", type=int, default=3600, help="seconds per trial")
-    r.add_argument("--teams", action="store_true", help="turn on experimental agent teams")
     r.add_argument("--keep", action="store_true", help="keep each trial's work folder")
     r.add_argument("--isolate", action="store_true",
                    help="skip user settings (and the plugins they enable) and the starting session's settings; check other_plugins_loaded in the summary")
 
     g = sub.add_parser("grade", help="grade an existing work folder")
     g.add_argument("workdir", type=Path)
-    g.add_argument("--fixture", default="discount-codes")
+    g.add_argument("--fixture", default="junior-price")
     g.add_argument("--baseline", default=None, help="baseline commit (default: the root commit)")
     g.add_argument("--transcript", type=Path, default=None)
 
@@ -552,10 +423,10 @@ def main(argv: list[str] | None = None) -> int:
         summaries = []
         for path in (d / "summary.json" for d in args.results):
             summary = json.loads(path.read_text()) if path.is_file() else {}
-            if "setup" in summary:
+            if summary.get("setup") in SETUPS:
                 summaries.append(summary)
             else:
-                print(f"skipped {path.parent}: not finished, or from before --setup", file=sys.stderr)
+                print(f"skipped {path.parent}: not finished, or with a setup that is gone", file=sys.stderr)
         print(tables(summaries))
         return 0
     if args.command == "grade":
@@ -566,22 +437,16 @@ def main(argv: list[str] | None = None) -> int:
     if shutil.which("claude") is None:
         print("The claude CLI is not on PATH.", file=sys.stderr)
         return 2
-    plugin_dir = args.plugin_dir.resolve()
-    label = safe_label(args.label or (args.setup if args.setup != "plugin" else
-                                      sh(["git", "rev-parse", "--abbrev-ref", "HEAD"], plugin_dir).stdout.strip()))
-    version = json.loads((plugin_dir / ".claude-plugin" / "plugin.json").read_text())["version"]
+    label = safe_label(args.label or args.setup)
     out_dir = RESULTS / f"{time.strftime('%Y%m%d-%H%M%S')}-{label}-{args.fixture}"
     out_dir.mkdir(parents=True)
     reports = []
     for n in range(1, args.trials + 1):
         print(f"trial {n}/{args.trials} …", flush=True)
-        rep = run_trial(args.fixture, plugin_dir, out_dir, n, args)
+        rep = run_trial(args.fixture, out_dir, n, args)
         reports.append(rep)
         print(f"  {'PASS' if rep['passed'] else 'FAIL'}  {rep['checks']}", flush=True)
-    with_plugin = args.setup in WITH_PLUGIN
     summary = {"label": label, "fixture": args.fixture, "setup": args.setup, "date": time.strftime("%Y-%m-%d"),
-               "plugin_dir": str(plugin_dir) if with_plugin else None, "plugin_version": version if with_plugin else None,
-               "prompt": prompt_for(load_fixture(args.fixture)[1], args), "agent": args.agent,
                "model": args.model, **summarize(reports)}
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
     print_summary(label, summary)

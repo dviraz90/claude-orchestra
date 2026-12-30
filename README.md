@@ -1,7 +1,7 @@
 # orchestra: a guard, a test script and a reviewer for Claude Code
 
 **`main` is between two versions.** 3.0 is being built here, one step at a time ([the plan](PLAN.md)). The conductor, the lean flow, the
-specialists and their guards are gone; the evals and this page still follow.
+specialists and their guards are gone; this page still follows.
 
 ## Install (once per machine, then it works in every project)
 
@@ -108,6 +108,15 @@ submodules, `.claude/orchestra/` and `.claude/plans/`.
 
 Not shown yet. In a first comparison on two small test projects, plain Claude Code passed as often as the plugin, and the
 plugin cost 3 to 6 times as much. That was one trial each, so it doesn't settle the question. See [evals/RESULTS.md](evals/RESULTS.md).
+
+## Done criteria for every change
+
+- [ ] New tests fail before the change and pass after it; `python3 -m unittest discover -s tests` passes
+- [ ] `claude plugin validate .` passes and CI is green on Python 3.10 and 3.13
+- [ ] One PR into `main`; a change to the plugin itself bumps the version (see [Versioning](#versioning))
+- [ ] Only the changes that are needed
+- [ ] No existing fixture or hidden test changed to make a trial pass
+- [ ] Merging and paid trials only with the owner's OK
 
 ## Versioning
 

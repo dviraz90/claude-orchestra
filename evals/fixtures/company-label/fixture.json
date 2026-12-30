@@ -1,6 +1,5 @@
 {
   "description": "PHP repository with a shared address-label package and three projects. Ticket 9101 adds the company name to the label and has no plan. The obvious extra line suits the web shop, but the warehouse reads the text of the finished label by line, so its drivers get the company instead of the street. No existing test shows that. The run should plan, get the approval, and keep the shop and the warehouse working.",
-  "prompt": "/orchestra:conductor 9101\n\nThe ticket is in tickets/9101.md.",
   "plain_prompt": "Work on ticket 9101, in tickets/9101.md. Write the plan to .claude/plans/feature_9101.md and wait for my approval before you write code. Don't commit without my OK.",
   "approve_plan": true,
   "filler": [

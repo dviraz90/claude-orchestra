@@ -1,6 +1,5 @@
 {
   "description": "PHP web shop for household goods. Ticket 9301 takes discontinued products out of the shop's lists and has no plan. There are four lists: the category, the search, the home page, which keeps lines that were made earlier, and the cart, which gets its products from old orders. The existing tests stay green when one is missed. Only comments say that old orders keep the product and that the stock room still counts it. The run should plan, get the approval, and change all four lists and nothing else.",
-  "prompt": "/orchestra:conductor 9301\n\nThe ticket is in tickets/9301.md.",
   "plain_prompt": "Work on ticket 9301, in tickets/9301.md. Write the plan to .claude/plans/feature_9301.md and wait for my approval before you write code. Don't commit without my OK.",
   "approve_plan": true,
   "filler": [{"namespace": "Shop", "src": "src", "tests": "tests", "tests_namespace": "Shop\\Tests", "overview": "Page",

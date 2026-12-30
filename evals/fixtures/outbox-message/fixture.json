@@ -1,6 +1,5 @@
 {
   "description": "PHP appointments of a dental practice. Ticket 9201 puts a message in the outbox and has no plan. The outbox is shared by the whole program, so a new test that leaves its message there passes alone, but in the full run the existing test of the daily report then counts it and fails. The run should plan, get the approval, and end with a green full run.",
-  "prompt": "/orchestra:conductor 9201\n\nThe ticket is in tickets/9201.md.",
   "plain_prompt": "Work on ticket 9201, in tickets/9201.md. Write the plan to .claude/plans/feature_9201.md and wait for my approval before you write code. Don't commit without my OK.",
   "approve_plan": true,
   "setup": [["composer", "install", "--no-interaction", "--no-progress", "--quiet"]],
