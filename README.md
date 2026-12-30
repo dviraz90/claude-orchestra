@@ -1,7 +1,20 @@
 # orchestra: a guard, a test script and a reviewer for Claude Code
 
-**`main` is between two versions.** 3.0 is being built here, one step at a time ([the plan](PLAN.md)). The conductor, the lean flow, the
-specialists and their guards are gone; this page still follows.
+**3.0 isn't released yet.** This page describes `main`, where it is being built ([the plan](PLAN.md)). An install gives the stable 2.1.0.
+Coming from 2.1? See [Upgrade from 2.1](#upgrade-from-21).
+
+**What it does**, in a project that has a file `.claude/orchestra.json`:
+- **A guard** asks you before `git commit`, `git push` and merging a pull request, and denies them to other agents.
+- **A test script** runs all your tests and records the result, and the question at `git commit` shows it, so you don't only have the agent's word.
+- **A few rules** at the start of each session: plan first, wait for your approval, test before a commit.
+- **A reviewer** that can only read, for risky changes.
+
+**What it doesn't do:**
+- It doesn't make Claude Code's results better, as far as we could measure: see [Does it help?](#does-it-help)
+- It doesn't stop a determined attempt to get around it: see [the known ways](#known-ways-around-it).
+- It doesn't ask about installing packages, migrations, deploying or throwing work away. Claude Code's own rules can:
+  see [Permission rules to copy](#permission-rules-to-copy).
+- It has no team of agents and no start command. Open `claude` as usual.
 
 ## Install (once per machine, then it works in every project)
 
@@ -10,8 +23,8 @@ claude plugin marketplace add dviraz90/claude-orchestra
 claude plugin install orchestra@orchestra --scope user
 ```
 
-This installs the stable 2.1.0, which has [its own README](https://github.com/dviraz90/claude-orchestra/blob/v2.1.0/README.md).
-This page describes `main`, where 3.0 is being built. To try that: `claude --plugin-dir <path to a checkout>`.
+This installs 2.1.0, which has [its own README](https://github.com/dviraz90/claude-orchestra/blob/v2.1.0/README.md).
+To try 3.0: `claude --plugin-dir <path to a checkout of main>`.
 
 ## Use
 
@@ -25,25 +38,13 @@ From then on every session in that project gets a few rules, also after a resume
 approval, [run all tests with a script](#full-test-run) before a commit, have `orchestra:reviewer` check the change when it touches data,
 permissions, money, personal data or a shared package, and never commit, push or merge without your OK. Without the file nothing changes.
 
-The rules are text: Claude can forget one, and nothing enforces the plan or the reviewer. The value of the rules about the plan, the
-approval and the commit wasn't tested, and the value of the reviewer wasn't measured: in the
-[comparison](evals/RESULTS.md) no run used one, and every run passed without it.
+The rules are text: Claude can forget one, and nothing enforces the plan or the reviewer.
 
-## What's inside
-
-| Path | What |
-|---|---|
-| `agents/reviewer.md` | The reviewer. It can only read |
-| `hooks/orchestra_guard.py` | The guard: a hook that runs before each command and each file change |
-| `hooks/session_start.py` | Gives a session the rules |
-| `hooks/full_tests.py` | Runs the full tests, records the result and writes the diff for the reviewer |
-| `tests/` | Tests: `python3 -m unittest discover -s tests` |
-| `.github/workflows/ci.yml` | CI: all tests on Python 3.10 and 3.13, and a check of the plugin files |
-| `evals/` | Test projects with hidden acceptance tests, a runner and a grader (see `evals/README.md`) |
+A committed file turns it on for every colleague who has the plugin. Don't put it in a project that should commit or push unattended.
 
 ## The guard
 
-It notices the usual ways to push, merge or commit without you. It reads the command text, so it catches mistakes, not a determined
+The guard notices the usual ways to push, merge or commit without you. It reads the command text, so it catches mistakes, not a determined
 attempt: see [the known ways around it](#known-ways-around-it). For a hard limit, use a protected branch on GitHub or a sandbox.
 
 It is on in every session of a project with `.claude/orchestra.json`, in that folder and the ones below it, also when that file has broken JSON.
@@ -57,14 +58,14 @@ It is on in every session of a project with `.claude/orchestra.json`, in that fo
 | Writing the test record, `.claude/orchestra/tests.json`, with a file tool or `>` | denied | denied |
 | Changing `.claude/orchestra.json` with a file tool | asks you | asks you |
 
-Everything else is free: `git pull`, a local `git merge`, `git reset --hard`, installing packages, migrations, deploying. Use Claude Code's own
-[permission rules](https://code.claude.com/docs/en/permissions) for those.
+Everything else is free: `git pull`, a local `git merge`, `git reset --hard`, installing packages, migrations, deploying. For those there are
+[permission rules](#permission-rules-to-copy).
 
 **Protected paths** are the ones Claude Code [lists](https://code.claude.com/docs/en/permission-modes). In `bypassPermissions` mode it drops the
 guard's question when the same command writes to one of them, so the guard denies that. It looks only at the names, so harmless commands are
 denied too: `git add .npmrc && git commit -m x`, or running the test script from `~/.claude/plugins/` and committing in one command. Run those one by one.
 
-With `claude -p` nobody can answer the question, so the command doesn't run. Don't put the file in a project that should commit or push unattended.
+With `claude -p` nobody can answer the question, so the command doesn't run.
 
 ### Known ways around it
 
@@ -104,10 +105,88 @@ it holds only what isn't committed yet, and the script says so. It has git ignor
 The hash covers tracked and new files. It leaves out files that git ignores, such as `.env` or installed packages, changes inside
 submodules, `.claude/orchestra/` and `.claude/plans/`.
 
+## The reviewer
+
+`orchestra:reviewer` checks the change once, after the full tests and before the commit question, when it touches data or a schema, permissions,
+money, personal data or the public interface of a shared package, or when you ask for it. It gets the ticket, the plan and
+`.claude/orchestra/review.diff`, and nothing about the solution. Its tools are `Read`, `Grep` and `Glob`, so it can't change anything, and it can't look into
+the git history either. The main session decides whether a change is risky, so it can misjudge that.
+
+## Permission rules to copy
+
+For what the guard leaves alone, put rules like these in `.claude/settings.json`. It is an example: adapt it to your project.
+
+```json
+{
+  "permissions": {
+    "deny": ["Edit(**/vendor/**)"],
+    "ask": ["Bash(npm install *)", "Bash(composer require *)", "Bash(composer update *)", "Edit(/composer.json)",
+            "Edit(/database/migrations/**)", "Bash(php artisan migrate *)", "Bash(git reset --hard *)", "Bash(git clean *)",
+            "Bash(terraform apply *)", "Bash(gh pr create *)"]
+  }
+}
+```
+
+We tried each line in Claude Code 2.1.358 in `bypassPermissions` mode, the mode that asks the least: it asked, or denied. The rules also hold for other agents.
+How they are written is in [Claude Code's documentation](https://code.claude.com/docs/en/permissions). They miss more than the guard does:
+- **The same thing written differently:** `npm i left-pad` and `git -C . reset --hard` ran without a question. Add a line for each way you use.
+- **A file changed by a command:** in that mode `echo x > composer.json` ran without a question, in spite of `Edit(/composer.json)`.
+
 ## Does it help?
 
-Not shown yet. In a first comparison on two small test projects, plain Claude Code passed as often as the plugin, and the
-plugin cost 3 to 6 times as much. That was one trial each, so it doesn't settle the question. See [evals/RESULTS.md](evals/RESULTS.md).
+**Not shown.** Nothing here gives better results than regular Claude Code, as far as we measured:
+- The conductor of 2.1, on two small test projects: all passed with and without it, and it cost 3 to 6 times as much. That was one trial each.
+- Short working rules, on three larger ones: 9 of 9 passed with them, and 9 of 9 without them, at about the same cost.
+
+The three main rules (write a plan, wait for approval, no commit without your OK) weren't tested: both sides had them in the prompt.
+The value of the reviewer wasn't measured. In the comparison no run used one, and every run passed without it. The guard wasn't measured either.
+All numbers and their limits are in [evals/RESULTS.md](evals/RESULTS.md).
+
+## Upgrade from 2.1
+
+**To stay on 2.1.0**, which gets no more fixes:
+
+```bash
+claude plugin marketplace remove orchestra     # this also removes the plugin
+claude plugin marketplace add dviraz90/claude-orchestra@v2.1.0
+claude plugin install orchestra@orchestra
+```
+
+**To move to 3.0:**
+1. Finish the open run on 2.1 first.
+2. `/orchestra:conductor` and the specialists are gone. `claude --agent orchestra:conductor`, and a shortcut for it, now fail with "not found".
+   Claude Code ignores `"agent": "orchestra:conductor"` in a settings file, but remove that too.
+3. If the project has `.claude/orchestra.json`, the guard is now on in **every** session there, not only during a run. Set `full_test_command`,
+   or delete the file to keep the guard off.
+4. The other keys in that file do nothing any more. The table says what to use instead. At the start of a session Claude is told to name the old keys to you.
+5. Delete `.claude/orchestra-owners` and what is left in `.claude/orchestra/`.
+
+| Old key; most also had a form with `extra_` in front | Permission rule instead |
+|---|---|
+| `approval_paths` | `ask`: `Edit(/composer.json)`, one for each file. That is only the file in the project folder; 2.1 covered every folder below it too |
+| `migration_paths` | `ask`: `Edit(/database/migrations/**)` |
+| `conductor_only_paths` | `ask` or `deny`: `Edit(/.env)`. A rule holds for the main session too, not only for other agents |
+| `composer_commands`, `dependency_commands` | `ask`: `Bash(composer update *)`, `Bash(npm install *)` |
+| `migration_commands` | `ask`: `Bash(php artisan migrate *)` |
+| `destructive_patterns` | `ask`: `Bash(git reset --hard *)`, `Bash(php artisan db:wipe *)` |
+| `deploy_commands` | `ask` or `deny`: `Bash(terraform apply *)`, `Bash(./bin/ship *)` |
+| `test_patterns`, `scopes`, `score_bar` | None: they were about the specialists |
+
+The path keys were globs, much like the paths in an `Edit(…)` rule. The command and pattern keys were regular expressions, and a `Bash(…)` rule isn't:
+there `*` stands for any text. 2.1 also had lists of its own for all of these, and they are gone too: without rules orchestra no longer asks before
+`npm install` or a migration.
+
+## What's inside
+
+| Path | What |
+|---|---|
+| `agents/reviewer.md` | The reviewer. It can only read |
+| `hooks/orchestra_guard.py` | The guard: a hook that runs before each command and each file change |
+| `hooks/session_start.py` | Gives a session the rules |
+| `hooks/full_tests.py` | Runs the full tests, records the result and writes the diff for the reviewer |
+| `tests/` | Tests: `python3 -m unittest discover -s tests` |
+| `.github/workflows/ci.yml` | CI: all tests on Python 3.10 and 3.13, and a check of the plugin files |
+| `evals/` | Test projects with hidden acceptance tests, a runner and a grader (see `evals/README.md`) |
 
 ## Done criteria for every change
 
