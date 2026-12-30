@@ -56,6 +56,28 @@ python3 evals/orchestra_eval.py table evals/results/*
 
 To grade a folder by hand: `python3 evals/orchestra_eval.py grade <workdir> [--transcript t.jsonl]`.
 
+## The decision rule for 3.0
+
+Approved by the owner on 2026-12-30, before any run of the lean flow. Nobody changes it after the first result of that flow.
+The short rules (`rules`) and the lean flow (`lean`) each run 9 times: 3 times on `junior-price`, on `company-label` and on a
+third project that is still to be built. All three start from a ticket without a plan.
+
+| Result | Then |
+|---|---|
+| `rules` passes 8 or 9 | No verdict: the projects are too easy, and are made harder first |
+| `lean` passes at least 4 more | `lean` wins |
+| `lean` passes 2 or 3 more | 9 more runs each. `lean` wins with a lead of at least 5 out of 18; under 5, `rules` wins |
+| anything else | `rules` wins: 3.0 is the short rules, the test script and the guard, with the reviewer only for risky work |
+
+- `lean` wins only if its lead comes from at least 2 of the 3 projects, and it costs on average at most twice as much as `rules`.
+- The full plugin keeps a part only where it catches something that `lean` misses.
+- A run that asked a real question next to its plan and then failed is listed separately. Whoever judges the question doesn't
+  know the setup.
+
+First round, 2026-12-30: `rules` passed 9 of 9 for $2.15 in total, so there is no verdict. Every run printed the whole project,
+about ten files, in its first commands. `junior-price` and `company-label` therefore get larger. `outbox-message`, the third
+project of that round, no longer counts: the rules say to run the whole test suite, and that shows its failure at any size.
+
 ## What a trial is graded on
 
 A trial passes only when all five checks pass:
