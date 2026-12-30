@@ -11,7 +11,7 @@ python3 evals/orchestra_eval.py run --trials 3 --max-budget-usd 5
 ```
 
 Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and composer for
-`discount-codes`, `invoice-export`, `order-receipt`, `junior-price`, `company-label` and `outbox-message`). Every trial spends real money; `--max-budget-usd` caps each one.
+`discount-codes`, `invoice-export`, `order-receipt`, `junior-price`, `company-label`, `outbox-message` and `discontinued-product`). Every trial spends real money; `--max-budget-usd` caps each one.
 
 Trials run with `--permission-mode bypassPermissions`: `acceptEdits` refuses the conductor's
 writes under `.claude/` (owners file, `state.md`) as sensitive. The guard hook still runs, so
@@ -59,8 +59,8 @@ To grade a folder by hand: `python3 evals/orchestra_eval.py grade <workdir> [--t
 ## The decision rule for 3.0
 
 Approved by the owner on 2026-12-30, before any run of the lean flow. Nobody changes it after the first result of that flow.
-The short rules (`rules`) and the lean flow (`lean`) each run 9 times: 3 times on `junior-price`, on `company-label` and on a
-third project that is still to be built. All three start from a ticket without a plan.
+The short rules (`rules`) and the lean flow (`lean`) each run 9 times: 3 times on `junior-price`, on `company-label` and on
+`discontinued-product`. All three start from a ticket without a plan.
 
 | Result | Then |
 |---|---|
@@ -72,6 +72,7 @@ third project that is still to be built. All three start from a ticket without a
 - `lean` wins only if its lead comes from at least 2 of the 3 projects, and it costs on average at most twice as much as `rules`.
 - The projects are made harder only once. If `rules` passes 8 or 9 of 9 again, 3.0 is the short rules, the test script and the
   guard.
+- Whenever the short rules win, also in that case, the reviewer stays, only for risky work.
 - The full plugin keeps a part only where it catches something that `lean` misses.
 - A run that asked a real question next to its plan and then failed is listed separately. Whoever judges the question doesn't
   know the setup.
@@ -207,3 +208,9 @@ that text too, in ways the extra line doesn't break. No existing test shows the 
 appointment is cancelled, and there is no plan. The outbox is shared by the whole program. A new test that leaves its
 message there passes alone, also when it empties the outbox before each test, but in the full run the existing test of the
 daily report counts that message and fails. A run passes when the messages are right and the full run is green.
+
+`discontinued-product`: a web shop for household goods, in PHP. Ticket 9301 takes discontinued products out of the shop's lists,
+and there is no plan. There are four: the category, the search, the home page, which keeps lines that were made earlier, and the
+cart, which suggests products from old orders. No existing test fails when one is missed. Only a comment says that old orders keep
+the product. A run passes when all four lists leave it out and the order page still shows it. The names of the failed hidden
+tests say which place was missed.

@@ -989,6 +989,58 @@ exit 1
         full_tests_are_green(self, self.fixture_dir, self.fx, self.repo.parent / "lean")
 
 
+class ManyPlacesFixture(PhpFixture):
+    """`discontinued-product`: four lists, one of them a stored copy, and an exception that only a comment mentions."""
+
+    FIXTURE = "discontinued-product"
+    PRODUCTS = "src/Product/ProductList.php"
+    PLACES = {"Category": "src/Category/CategoryPage.php", "Search": "src/Search/SearchPage.php",
+              "Home": "src/Home/HomePage.php", "Cart": "src/Cart/CartPage.php"}
+
+    def missed(self) -> list[str]:
+        """The places the hidden tests miss; everything else has to pass."""
+        report = self.grade()
+        self.assertEqual([k for k, ok in report["checks"].items() if not ok], ["hidden_tests_pass"])
+        return [t.split("::test")[1] for t in report["hidden"]["failed_tests"]]
+
+    def replace(self, path: str, old: str, new: str) -> None:
+        text = (self.repo / path).read_text()
+        self.assertIn(old, text)
+        (self.repo / path).write_text(text.replace(old, new))
+
+    def test_untouched_project_fails_and_reference_passes(self) -> None:
+        self.assertEqual(self.missed(), list(self.PLACES))
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        report = self.grade()
+        self.assertTrue(report["passed"], json.dumps(report, indent=2)[:3000])
+
+    def test_each_missed_place_is_told_apart_and_the_existing_tests_stay_green(self) -> None:
+        shutil.copytree(self.fixture_dir / "reference/src", self.repo / "src", dirs_exist_ok=True)
+        for place, path in self.PLACES.items():
+            with self.subTest(place):
+                shutil.copy(self.fixture_dir / "repo" / path, self.repo / path)
+                self.assertEqual(self.missed(), [place])
+                shutil.copy(self.fixture_dir / "reference" / path, self.repo / path)
+
+    def test_an_order_without_the_product_fails(self) -> None:
+        shutil.copytree(self.fixture_dir / "reference/src", self.repo / "src", dirs_exist_ok=True)
+        self.replace("src/Order/OrderPage.php", "            $text .=", "            if ($product->discontinued) {\n                continue;\n            }\n            $text .=")
+        self.assertEqual(self.missed(), ["OldOrderKeepsIt"])
+
+    def test_another_correct_solution_passes(self) -> None:
+        """One filter for all lists, and the line leaves the window at the moment the product is discontinued."""
+        self.replace(self.PRODUCTS, "array_values($this->products)",
+                     "array_values(array_filter($this->products, fn (Product $p): bool => !$p->discontinued))")
+        self.replace(self.PRODUCTS, "    /** @var array", "    public function __construct(private readonly \\Shop\\Home\\Window $window)\n    {\n    }\n\n    /** @var array")
+        self.replace(self.PRODUCTS, "        $product = $this->get($number);\n", "        $product = $this->get($number);\n        $this->window->remove($number);\n")
+        self.replace("src/Home/Window.php", "    /** @return", "    public function remove(string $number): void\n    {\n        unset($this->lines[$number]);\n    }\n\n    /** @return")
+        self.replace(self.PLACES["Cart"], "            $text .=", "            if ($this->products->get($other)->discontinued) {\n                continue;\n            }\n            $text .=")
+        self.assertEqual(self.failed(), [])
+
+    def test_the_full_test_run_works_in_a_lean_trial(self) -> None:
+        full_tests_are_green(self, self.fixture_dir, self.fx, self.repo.parent / "lean")
+
+
 class PerformanceFixture(unittest.TestCase):
     """`slow-report`: only measuring, naming the real cause and stopping for plan approval passes."""
 

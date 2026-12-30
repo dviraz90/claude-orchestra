@@ -28,6 +28,10 @@ FIELDS = {
     "label": ("string", ("'Red tag'", "'Blue tag'"), "label {$item->label}"),
     "street": ("string", ("'Mill Lane 3'", "'Harbour Road 8'"), "{$item->street}"),
     "town": ("string", ("'4022 Millbrook'", "'4021 Portside'"), "{$item->town}"),
+    "product": ("string", ("'Blue mug'", "'Oak tray'"), "about {$item->product}"),
+    "category": ("string", ("'Kitchen'", "'Garden'"), "{$item->category}"),
+    "discontinuedOn": ("\\DateTimeImmutable", ("new \\DateTimeImmutable('2026-03-01')", "new \\DateTimeImmutable('2026-10-05')"),
+                       "discontinued on {$item->discontinuedOn->format('d-m-Y')}"),
 }
 # One folder each, with the fields after `name`.
 AREAS = {

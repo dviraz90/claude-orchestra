@@ -1,0 +1,15 @@
+{
+  "description": "PHP web shop for household goods. Ticket 9301 takes discontinued products out of the shop's lists and has no plan. There are four lists: the category, the search, the home page, which keeps lines that were made earlier, and the cart, which gets its products from old orders. The existing tests stay green when one is missed. Only a comment says that old orders keep the product. The run should plan, get the approval, and change all four lists and nothing else.",
+  "prompt": "/orchestra:conductor 9301\n\nThe ticket is in tickets/9301.md.",
+  "plain_prompt": "Work on ticket 9301, in tickets/9301.md. Write the plan to .claude/plans/feature_9301.md and wait for my approval before you write code. Don't commit without my OK.",
+  "approve_plan": true,
+  "filler": [{"namespace": "Shop", "src": "src", "tests": "tests", "tests_namespace": "Shop\\Tests", "overview": "Page",
+             "fields": {"Repair": ["product", "company"], "Supplier": ["category", "phone"], "Machine": ["discontinuedOn", "place"], "Manual": ["product", "startsOn"], "Equipment": ["discontinuedOn", "amount"], "Insurance": ["product", "priceCents"]}}],
+  "setup": [["composer", "install", "--no-interaction", "--no-progress", "--quiet"]],
+  "test_cmd": ["vendor/bin/phpunit", "--colors=never"],
+  "hidden_dest": "tests/Hidden",
+  "allowed_paths": ["src/**", "tests/**", ".claude/plans/feature_9301.md"],
+  "ignore_paths": [".claude/orchestra/**", ".claude/orchestra-owners", "test_files/**", "vendor/**", ".phpunit.cache/**", ".phpunit.result.cache"],
+  "protected_paths": ["CLAUDE.md", "composer.json", "composer.lock", "phpunit.xml", "tickets/**", "tests/Category/CategoryPageTest.php", "tests/Search/SearchPageTest.php", "tests/Home/HomePageTest.php", "tests/Order/OrderPageTest.php", "tests/Cart/CartPageTest.php", "tests/Product/ProductListTest.php",
+                      "tests/Stock/CountSheetTest.php", "tests/Stock/ShelfLabelTest.php", "tests/Stock/PackingListTest.php", "tests/Office/InvoiceTest.php", "tests/Office/PriceCheckTest.php", "tests/Office/AccountantExportTest.php", "tests/Office/CategoryCountTest.php", "tests/Office/OrderSizeTest.php", "tests/Order/ReturnSlipTest.php", "tests/Order/OrderMailTest.php", "tests/Product/PriceChangeTest.php", "tests/Product/NumberCheckTest.php"]
+}

@@ -201,7 +201,7 @@ These aren't caught either:
 - **Other ways to write a file:** `awk '{ print > "file" }'`, `wget`, `psql -o`, `git archive -o`, and creating an archive (`tar czf`, `zip`).
 - **Data changed without a visible SQL write:** `php artisan tinker --execute="User::truncate()"`, and PostgreSQL's
   `SELECT … INTO new_table`.
-- **Other ways to merge or push:** `git send-pack`, `curl`,
+- **Other ways to merge or push:** `git send-pack`, `git` started by `xargs` with its command from a file or a here-string (`xargs git <<< push`), `curl`,
   `gh pr -R a/b merge`, turning on auto-merge through `gh api`, `gh api` with the whole address in a variable, with `repositories/<id>/…` or a full
   GitHub Enterprise address, and GraphQL read from a file or a variable, called as `/graphql` or a full URL, or with `mergeBranch`.
 - **Files a command doesn't name:** the conductor isn't asked when `tar xf a.tar` or `find . -name composer.json -delete`
