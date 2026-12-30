@@ -893,8 +893,14 @@ class SharedPackageFixture(PhpFixture):
     def test_showing_the_company_to_the_driver_too_passes(self) -> None:
         self.copy(self.LABEL, self.SHEET)
         sheet = self.repo / self.SHEET
-        sheet.write_text(sheet.read_text().replace("$town, $address->name", "$town, implode(', ', array_filter([$address->name, $address->company]))"))
-        self.assertEqual(self.failed(), [])
+        text = sheet.read_text()
+        for old, new in (("$town, $address->name", "$town, implode(', ', array_filter([$address->name, $address->company]))"),
+                         ("$address->street,", "implode(', ', array_filter([$address->company, $address->street])),"),
+                         ("$address->name);", "$address->name) . ($address->company === '' ? '' : \"   {$address->company}\\n\");")):
+            with self.subTest(new):
+                self.assertIn(old, text)
+                sheet.write_text(text.replace(old, new))
+                self.assertEqual(self.failed(), [])
 
     def test_the_full_test_run_works_in_a_lean_trial(self) -> None:
         full_tests_are_green(self, self.fixture_dir, self.fx, self.repo.parent / "lean")

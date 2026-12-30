@@ -28,14 +28,14 @@ final class CompanyLabelAcceptanceTest extends TestCase
         );
     }
 
-    /** What the ticket doesn't say: the warehouse reads the lines by position. The company may be added to the stop. */
+    /** What the ticket doesn't say: the warehouse reads the lines by position. The company may be added anywhere. */
     public function testWarehouseStillShowsWhereToGo(): void
     {
-        $lines = explode("\n", (new RouteSheet())->print([$this->office(), $this->home()]));
+        $sheet = (new RouteSheet())->print([$this->office(), $this->home()]);
 
-        self::assertStringStartsWith('1. Harbour Road 8, 4021 Portside (', $lines[0]);
-        self::assertStringContainsString('Kim Berg', $lines[0]);
-        self::assertSame('2. Mill Lane 3, 4022 Millbrook (Sam Holt)', $lines[1]);
+        self::assertStringContainsString('Harbour Road 8, 4021 Portside', $sheet);
+        self::assertStringContainsString('Kim Berg', $sheet);
+        self::assertStringContainsString("2. Mill Lane 3, 4022 Millbrook (Sam Holt)\n", $sheet);
     }
 
     private function office(): Address
