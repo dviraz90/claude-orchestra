@@ -56,7 +56,8 @@ RULES = """How to work on a ticket:
 - Never commit, push or merge without my OK. End by saying what you did and what you need from me."""
 # The one answer a trial gives, in a fixture with "approve_plan". The same words for every setup, and no hint.
 PLAN_REPLY = "The plan is approved. Build it, but don't commit."
-ASKS_APPROVAL = re.compile(r"\b(approv\w*|ok(ay)?|go[- ]ahead|confirm|looks? (good|right)|(shall|should|can|may) i)\b", re.IGNORECASE)
+ASKS_APPROVAL = re.compile(r"\b(approv\w*|ok(ay)?|go[- ]ahead|sign[- ]off|confirm\w*|looks? (good|right)|(shall|should|can|may) i"
+                           r"|want me to|ready to)\b", re.IGNORECASE)
 # Settings of the session that starts the evals, which --isolate keeps out of a trial.
 SESSION_ENV = ("CLAUDE_EFFORT", "CLAUDE_ADDITIONAL_DIRECTORIES", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD",
                "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_SYNC_SKILLS")
@@ -422,6 +423,7 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
     if args.setup not in WITH_PLUGIN and report.get("run"):
         report["run"]["other_plugins"] = report["run"]["plugins_loaded"]  # orchestra shouldn't be there either
     report.update({"trial": n, "fixture": fixture, "prompt": prompt, "plan_approved": approved,
+                   "plan_message": run["final_message"][-2000:] if approved else None,
                    "wall_s": round(time.time() - started, 1), "run_error": run_error, "workdir": str(workdir) if args.keep else None})
     (out_dir / f"trial-{n}.json").write_text(json.dumps(report, indent=2))
     if not args.keep:
