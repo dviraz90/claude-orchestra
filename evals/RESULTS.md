@@ -4,6 +4,41 @@ Does the plugin help, compared with Claude Code without it? Three setups get the
 `plugin`, `rules` (Claude Code with the short `RULES` in `orchestra_eval.py`) and `plain` (Claude Code alone).
 How to run them is in [README.md](README.md).
 
+## 2026-12-30: short rules and regular Claude Code, two rounds
+
+**No difference shown:** on the harder projects the short rules (`rules`) and regular Claude Code (`plain`) both passed 9 of 9, at
+about the same cost. The short rules had passed 9 of 9 before that too, on the smaller projects. By the
+[decision rule](README.md#the-decision-rule-for-30), the lean flow was then not run.
+
+First round, small projects, only the short rules: 9 runs, $2.15 in total.
+
+| Project | Passed | Mean cost ($) | Mean time (s) |
+| --- | --- | --- | --- |
+| junior-price | 3/3 | 0.30 | 52 |
+| company-label | 3/3 | 0.22 | 32 |
+| outbox-message | 3/3 | 0.20 | 29 |
+
+Second round, with `junior-price` and `company-label` made larger and `discontinued-product` new: 9 runs each.
+
+| Project | Regular Claude Code: passed | Mean cost ($) | Mean time (s) | Short rules: passed | Mean cost ($) | Mean time (s) |
+| --- | --- | --- | --- | --- | --- | --- |
+| junior-price | 3/3 | 0.41 | 50 | 3/3 | 0.41 | 57 |
+| company-label | 3/3 | 0.31 | 34 | 3/3 | 0.33 | 37 |
+| discontinued-product | 3/3 | 0.39 | 49 | 3/3 | 0.43 | 55 |
+| total or mean | 9/9 | 3.35 in total | 44 | 9/9 | 3.52 in total | 49 |
+
+All runs: Claude Code 2.1.358, opus. Second round: commit `e6fd216`, `--isolate`, at most $1.50 per run. All five checks passed in
+every run. In the second round every plan named the hidden place before any code was written.
+
+What this doesn't show:
+- **The lean flow never ran**, so nothing here says it is worse, or better.
+- **The three main rules weren't tested.** Both setups got the same prompt, which already says to write a plan, wait for approval and not
+  commit. Only the other rules differed.
+- **The guard and the reviewer weren't measured.** No run in these rounds used either.
+- The projects were too easy to tell the setups apart: making them larger didn't hide the trap.
+- 9 runs per setup are few, and the 5% difference in cost is within the spread between runs.
+- Only the checks were compared, not the quality of the code.
+
 ## 2026-12-29: trial run, one trial each
 
 **No advantage for the plugin:** all six trials passed, and the plugin cost 3 to 6 times as much as plain Claude Code.
