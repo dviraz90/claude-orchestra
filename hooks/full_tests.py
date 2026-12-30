@@ -127,9 +127,14 @@ def left_out(root: Path, deadline: float) -> int:
     return sum(entry[1] != " " for entry in status.split("\0") if entry)
 
 
-def main() -> int:
+def project() -> Path | None:
+    """The project's folder: this one or the nearest above it that has the settings file."""
     start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).resolve()
-    root = next((p for p in [start, *start.parents] if (p / CONFIG).is_file()), start)
+    return next((p for p in [start, *start.parents] if (p / CONFIG).is_file()), None)
+
+
+def main() -> int:
+    root = project() or Path.cwd()
     try:
         command = json.loads((root / CONFIG).read_text())[KEY]
     except (OSError, ValueError, KeyError, TypeError):

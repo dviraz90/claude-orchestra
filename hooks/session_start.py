@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""SessionStart hook: tells the session the rules, in a project that has .claude/orchestra.json.
+
+Claude Code runs it at every start: a new session, a resume, a compaction and /clear.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import full_tests
+
+RULES = """orchestra is on in this project.
+- Before you change code for a ticket, write a short plan in .claude/plans/ and wait for the user's approval.
+- Before a commit, run all tests: python3 "{script}". Run it again after the last change.
+- That also writes {diff}, the change it tested. If it touches data or a schema, permissions, money,
+  personal data or the public interface of a shared package, have orchestra:reviewer check that file before the commit.
+- Never commit, push or merge a pull request without the user's OK. To ask for the commit, say what you did, what was not
+  checked, and then run `git commit` in a call of its own: the question the user gets is that OK."""
+
+if __name__ == "__main__":
+    if full_tests.project():
+        print(RULES.format(script=Path(full_tests.__file__).resolve(), diff=full_tests.DIFF))

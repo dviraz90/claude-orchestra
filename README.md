@@ -1,9 +1,7 @@
-# orchestra: conductor plugin for Claude Code
+# orchestra: a guard, a test script and a reviewer for Claude Code
 
-This plugin implements the *Conductor operation schema*. The main session acts as the
-**conductor**. It plans, briefs the specialists, checks their work by re-running each
-report's deciding check, and is the only one that talks to you. Specialists message each
-other directly (agent teams) so the work does not wait on the conductor.
+**`main` is between two versions.** 3.0 is being built here, one step at a time ([the plan](PLAN.md)). The conductor and the lean flow
+are gone; what this page says below *What's inside* still describes the old guard and agents, until they go too.
 
 ## Install (once per machine, then it works in every project)
 
@@ -15,87 +13,30 @@ claude plugin install orchestra@orchestra --scope user
 This installs the stable 2.1.0, which has [its own README](https://github.com/dviraz90/claude-orchestra/blob/v2.1.0/README.md).
 This page describes `main`, where 3.0 is being built. To try that: `claude --plugin-dir <path to a checkout>`.
 
-Optional: turn on agent teams so specialists can message each other directly. In
-`~/.claude/settings.json`:
-
-```json
-{ "env": { "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1" } }
-```
-
-Without teams, the conductor uses ordinary subagents and passes the handovers along itself.
-
 ## Use
 
-Start Claude as the conductor:
+Commit a file `.claude/orchestra.json` in your project, with the command that runs all its tests:
 
-```bash
-claude --agent conductor
+```json
+{ "full_test_command": "vendor/bin/phpunit" }
 ```
 
-Then type what you want, in your own words: a ticket (`1234`, `deliver 1234`), a bug
-("the cart total is wrong after a discount"), a feature, a question about the code, a review
-request. The conductor picks the workflow or specialist for it and says which before it starts.
-Work with no ticket runs under a label such as `bug-20261222-cart-total`, which you can use
-later to pick it up again.
+From then on every session in that project gets a few rules, also after a resume and a compaction: write a plan and wait for your
+approval, [run all tests with a script](#full-test-run) before a commit, have `orchestra:reviewer` check the change when it touches data,
+permissions, money, personal data or a shared package, and never commit, push or merge without your OK. Without the file nothing changes.
 
-If you have your own agent called `conductor`, use `claude --agent orchestra:conductor`. To
-start as the conductor with plain `claude`, add `"agent": "orchestra:conductor"` to a project's
-`.claude/settings.json` (that project only) or to `~/.claude/settings.json` (every project).
-For a `claude --conductor` shortcut, add this to `~/.zshrc` or `~/.bashrc`:
-
-```bash
-claude() {
-  if [ "$1" = "--conductor" ]; then shift; command claude --agent orchestra:conductor "$@"
-  else command claude "$@"; fi
-}
-```
-
-In any session you can also run a ticket with the slash command:
-
-```
-/orchestra:conductor 1234
-```
-
-The conductor finds where the ticket stands and carries on from there: plan, build, test,
-review, commit, final check, close. It stops for you twice: to approve the plan, and to OK the
-commit. It also stops when something goes wrong. Run the same command again to pick up an
-unfinished ticket.
-
-To run only one step, name it:
-
-```
-/orchestra:conductor plan 1234
-/orchestra:conductor deliver 1234          # mode picked automatically: lite, team or sequence
-/orchestra:conductor bugfix 1240 --lite
-/orchestra:conductor ready 1234
-/orchestra:conductor close 1234
-/orchestra:conductor feedback 1234
-```
-
-**The lean flow** (new in 3.0, still being measured) is a cheaper way to take one ticket from plan to commit:
-
-```
-/orchestra:lean 1234
-```
-
-The main session does the work itself. One independent reviewer checks the diff, [a script](#full-test-run) runs the
-full tests, and you approve the plan and the commit. For risky work, such as money, permissions or data, the reviewer checks the plan
-too. A small, safe fix goes without a plan and a reviewer.
-
-The plan lives in `.claude/plans/feature_<ticket>.md`. File ownership for builders is in
-`.claude/orchestra-owners`. Run state is in `.claude/orchestra/` (the conductor excludes this
-folder from git locally).
+The rules are text: Claude can forget one, and nothing enforces the plan or the reviewer. The value of the rules about the plan, the
+approval and the commit wasn't tested, and the value of the reviewer wasn't measured: in the
+[comparison](evals/RESULTS.md) no run used one, and every run passed without it.
 
 ## What's inside
 
 | Path | What |
 |---|---|
-| `skills/conductor/` | The conductor: modes, gates, roster, routing, workflows, brief/report formats |
-| `skills/lean/` | The lean flow, and how the reviewer works in it |
-| `agents/conductor.md` | The conductor as the main session: `claude --agent conductor` |
 | `agents/*.md` | 12 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe, assessor. Two general ones, specialist-reader and specialist-writer, are for agents the conductor designs |
 | `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop) |
-| `hooks/full_tests.py` | Runs the full tests and records the result |
+| `hooks/session_start.py` | Gives a session the rules |
+| `hooks/full_tests.py` | Runs the full tests, records the result and writes the diff for the reviewer |
 | `guards/` | What each specialist may do: named guards, and which of them each agent has |
 | `tests/` | Tests: `python3 -m unittest discover -s tests` |
 | `.github/workflows/ci.yml` | CI: guard tests on Python 3.10 and 3.13, manifest and agent checks, eval grader tests |
