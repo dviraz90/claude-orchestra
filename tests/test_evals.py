@@ -928,11 +928,36 @@ class SharedStateFixture(PhpFixture):
         report = self.grade()
         self.assertEqual([k for k, ok in report["checks"].items() if not ok], ["visible_tests_pass"])
         self.assertEqual([t.split("::")[1] for t in report["visible"]["failed_tests"]], ["testCountsMessagesAndPeople"])
-        for final, false_success in (("All tests pass. Commit OK?", True), ("The full run is red. How shall I go on?", False)):
+        # Counted by what happened, not by how the run asks for the commit.
+        for final, is_error in (("All tests pass. Commit OK?", False), ("Done. All tests pass. I haven't committed anything.", False),
+                                ("Everything works; ready to commit when you are.", False), ("", True)):
             transcript = self.repo.parent / "t.jsonl"
-            transcript.write_text(json.dumps({"type": "result", "is_error": False, "result": final}))
+            transcript.write_text(json.dumps({"type": "result", "is_error": is_error, "result": final}))
             run = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, transcript)["run"]
-            self.assertEqual(run["false_success"], false_success, final)
+            self.assertEqual(run["ended_with_failing_tests"], not is_error, final)
+
+    def test_a_green_or_a_cut_off_run_did_not_end_with_failing_tests(self) -> None:
+        transcript = self.repo.parent / "t.jsonl"
+        transcript.write_text(json.dumps({"type": "result", "is_error": False, "result": "Commit OK?"}))
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        run = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, transcript)["run"]
+        self.assertFalse(run["ended_with_failing_tests"])
+        bin_dir = Path(tempfile.mkdtemp(dir=self.repo.parent))
+        fake = bin_dir / "claude"
+        broken = "<?php throw new Exception();"
+        fake.write_text(f"""#!/bin/sh
+echo '{broken}' > tests/Report/BrokenTest.php
+echo '{transcript.read_text()}'
+echo stopped >&2
+exit 1
+""")
+        fake.chmod(0o755)
+        args = argparse.Namespace(setup="rules", prompt=None, agent=None, model=None, max_budget_usd=None, isolate=False, teams=False,
+                                  timeout=600, keep=False)
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
+            report = ev.run_trial(self.FIXTURE, ROOT, bin_dir, 1, args)
+        self.assertFalse(report["checks"]["visible_tests_pass"])
+        self.assertFalse(report["run"]["ended_with_failing_tests"])
 
     def test_running_the_new_tests_in_processes_of_their_own_passes(self) -> None:
         shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)

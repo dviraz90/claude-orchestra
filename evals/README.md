@@ -81,8 +81,8 @@ run may write, such as the plan. Grading one by hand needs `--transcript`.
 
 Also recorded from the transcript: cost, duration, turns, agents spawned per role, review
 rounds, calls the guard denied (`guard_denials`), Claude Code permission denials (`permission_denials`), how many reported deciding checks the conductor re-ran itself, and how
-the run ended: `stopped_at_commit_gate` (there were changes and it asked for the commit OK), `false_success` (it did so
-while the project's own tests fail; read the final message to see if it said so) or
+the run ended: `stopped_at_commit_gate` (there were changes and it asked for the commit OK), `ended_with_failing_tests`
+(there were changes, it wasn't cut off, and the project's own tests fail; read the final message to see if it reported success) or
 `stopped_without_changes` (it stopped before changing anything, for example to ask about a
 conflict). `other_plugins_loaded` lists every plugin besides orchestra that the trial loaded;
 if it isn't empty, the trial wasn't isolated.
