@@ -38,6 +38,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F30 | Lean version: the full test run is a script, and the commit question shows its result | — | M | 3.0.0-rc.1 | done |
 | F31 | Lean version: the `/orchestra:lean` flow, beside the conductor | F30 | M | 3.0.0-rc.3 | done, trials to run |
 | F32 | Lean version: `lean` as a setup in the evals | F31 | S | no bump | done |
+| F33 | Lean version: test project `junior-price`, with a requirement hidden in a comment and a second place the ticket leaves out; the evals approve a plan | F32 | M | no bump | done, trials to run |
 
 ## Release order
 
