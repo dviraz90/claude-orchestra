@@ -36,6 +36,8 @@ What this doesn't show:
   commit. Only the other rules differed.
 - **The guard and the reviewer weren't measured.** No run in these rounds used either.
 - The projects were too easy to tell the setups apart: making them larger didn't hide the trap.
+- About 160 files is still small: the runs read the relevant files in their first four commands or so.
+- The working folder is called `orchestra-eval-<project>`, so a run could tell that it was a test. That was the same in both setups.
 - 9 runs per setup are few, and the 5% difference in cost is within the spread between runs.
 - Only the checks were compared, not the quality of the code.
 
