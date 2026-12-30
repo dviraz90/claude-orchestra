@@ -79,6 +79,13 @@ class LeanSkill(unittest.TestCase):
         for risk in ("data or schema", "permissions", "money", "personal data", "public interface of a shared package"):
             self.assertIn(risk, full)
 
+    def test_the_user_approves_the_plan_before_the_work(self) -> None:
+        self.assertIn("**stop until the user approves the plan**", " ".join(self.skill.split("## 3. Build")[0].split()))
+
+    def test_every_path_checks_its_own_diff(self) -> None:
+        self.assertIn("check your diff against the ticket", self.skill.split("## 3. Build")[1].split("\n## ")[0])
+        self.assertIn("check it as in step 3", self.skill.split("- **Short**")[1].split("- **Normal**")[0])
+
     def test_the_commit_screen(self) -> None:
         screen = self.skill.split("## 6. Commit screen")[1].split("```")[1]
         self.assertEqual(re.findall(r"(?m)^([A-Z][\w ]+):", screen), ["Tests", "Read yourself", "Checked", "Not checked", "Impact"])
@@ -88,7 +95,10 @@ class LeanSkill(unittest.TestCase):
         self.assertEqual(steps, ["The requirements", "The idea of the solution", "The code"])
         self.assertLess(self.review.index("Before you open the plan or the diff"), self.review.index("*Findings*"))
         self.assertIn("covered (file:line or test) | not covered | not checked", self.review)
-        brief = self.skill.split("## 5. Review")[1].split("When it reports")[0]
+        brief, after = self.skill.split("## 5. Review")[1].split("## 6.")[0].split("A requirement without a line")
+        self.assertIn("nothing about your solution", brief)
+        self.assertIn("`not covered` or a blocker: fix it", after)
+        self.assertIn("`not covered` is a blocker", self.review)
         self.assertLess(brief.index("text of the ticket"), brief.index("review.md"))
         self.assertLess(brief.index("review.md"), brief.index("path of the plan"))
 

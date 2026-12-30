@@ -88,9 +88,11 @@ folder from git locally).
 | Path | What |
 |---|---|
 | `skills/conductor/` | The conductor: modes, gates, roster, routing, workflows, brief/report formats |
+| `skills/lean/` | The lean flow, and how the reviewer works in it |
 | `agents/conductor.md` | The conductor as the main session: `claude --agent conductor` |
 | `agents/*.md` | 12 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe, assessor. Two general ones, specialist-reader and specialist-writer, are for agents the conductor designs |
 | `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop) |
+| `hooks/full_tests.py` | Runs the full tests and records the result |
 | `guards/` | What each specialist may do: named guards, and which of them each agent has |
 | `tests/` | Tests: `python3 -m unittest discover -s tests` |
 | `.github/workflows/ci.yml` | CI: guard tests on Python 3.10 and 3.13, manifest and agent checks, eval grader tests |

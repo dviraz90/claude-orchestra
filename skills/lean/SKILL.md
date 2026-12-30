@@ -23,14 +23,16 @@ a file twice, and keep messages short.
 ## 1. Start
 
 Read together: `CLAUDE.md`, the ticket with all its comments, `.claude/plans/feature_<ticket>.md`, `.claude/orchestra.json`
-and `.claude/orchestra/run.json`, as far as they exist. No ticket number: make up a label such as `task-20261230-cart-total`.
-If a run is open for another ticket, ask which one to go on with. Then pick the path, say it in one line, and start the run:
+and `.claude/orchestra/run.json`, as far as they exist, and `git status --short`. No ticket number: make up a label such as `task-20261230-cart-total`.
+If a run is open for another ticket, or there are changes you don't know, ask how to go on. Then pick the path, say it in one line, and start the run:
 
 - **Risky**, whatever the size: a change to data or schema, permissions, money, personal data, or the public interface of a
   shared package. All steps, and the reviewer also checks the plan.
-- **Short**: a few lines, in one place, with a clear cause, and not risky. Fix it, then steps 4 and 6 with the diff. No plan
-  file and no reviewer.
+- **Short**: a few lines, in one place, with a clear cause, and not risky. Fix it, check it as in step 3, then steps 4
+  and 6 with the diff. No plan file and no reviewer.
 - **Normal**: anything else. All steps.
+
+If the work turns out bigger or riskier, switch to that path.
 
 ```bash
 mkdir -p .claude/orchestra .claude/plans
@@ -39,12 +41,12 @@ rm -f .claude/orchestra/{claims.json,stopped.txt,agents.json,registered.jsonl}
 grep -qx '.claude/orchestra/' .git/info/exclude 2>/dev/null || echo '.claude/orchestra/' >> .git/info/exclude
 ```
 
-If `.claude/orchestra.json` has no `full_test_command`, find the command that runs **all** tests, ask the user once if it is
-right (with the plan, if there is one), and save it there.
+If `.claude/orchestra.json` has no `full_test_command`, find the command that runs **all** tests and save it there; the
+guard asks the user.
 
 ## 2. Plan
 
-Skip this if the plan is approved; for risky work, have it reviewed first if that wasn't done. Otherwise find what the ticket
+Skip this if the plan is approved; for risky work whose `Status` doesn't say `reviewed`, have it reviewed first. Otherwise find what the ticket
 touches: other callers, similar code, permissions, existing data; for a bug, the cause and its evidence. Write
 `.claude/plans/feature_<ticket>.md`:
 
@@ -66,12 +68,13 @@ Status: draft
 ```
 
 Risky: have it reviewed (step 5) and fix the blockers. Then show the tasks, risks and open questions, and **stop until the user
-approves the plan**. After that, set `Status: approved (<date>)`. In a later session, use *Findings* instead of searching
+approves the plan**. After that, set `Status: approved (<date>)`, for risky work `approved (<date>), reviewed`. In a later session, use *Findings* instead of searching
 again, but read a line again if its file changed since that commit.
 
 ## 3. Build
 
-Do the tasks in order. Until step 4, run only the tests you need.
+Do the tasks in order. Until step 4, run only the tests you need. Then check your diff against the ticket and `CLAUDE.md`, and
+fix what you find.
 
 ## 4. Full test run
 
@@ -79,7 +82,7 @@ Do the tasks in order. Until step 4, run only the tests you need.
 python3 "${CLAUDE_PLUGIN_ROOT}/hooks/full_tests.py"
 ```
 
-Only this script says whether the tests pass. Give it a long timeout. Red: fix what you broke, and tell the user what isn't
+Give it a long timeout. Red: fix what you broke, and tell the user what isn't
 yours. Run it again after the last change to the code.
 
 ## 5. Review
@@ -107,7 +110,8 @@ Impact:          other projects, one line each
 ```
 
 After the OK, stage the files, then run `git commit` in a call of its own, so its question can show the test result. Never
-push or merge. Then delete `.claude/orchestra/run.json` and say what the user still has to do.
+push or merge. After the commit, or when the user stops the ticket, delete `.claude/orchestra/run.json` and say what the user
+still has to do.
 
 ## Other agents
 
