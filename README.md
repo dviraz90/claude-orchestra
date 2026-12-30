@@ -161,9 +161,9 @@ claude plugin install orchestra@orchestra
 4. The other keys in that file do nothing any more. The table says what to use instead. At the start of a session Claude is told to name the old keys to you.
 5. Delete `.claude/orchestra-owners` and what is left in `.claude/orchestra/`.
 
-| Old key, also with `extra_` in front | Permission rule instead |
+| Old key; most also had a form with `extra_` in front | Permission rule instead |
 |---|---|
-| `approval_paths` | `ask`: `Edit(/composer.json)`, one for each file |
+| `approval_paths` | `ask`: `Edit(/composer.json)`, one for each file. That is only the file in the project folder; 2.1 covered every folder below it too |
 | `migration_paths` | `ask`: `Edit(/database/migrations/**)` |
 | `conductor_only_paths` | `ask` or `deny`: `Edit(/.env)`. A rule holds for the main session too, not only for other agents |
 | `composer_commands`, `dependency_commands` | `ask`: `Bash(composer update *)`, `Bash(npm install *)` |
@@ -172,8 +172,9 @@ claude plugin install orchestra@orchestra
 | `deploy_commands` | `ask` or `deny`: `Bash(terraform apply *)`, `Bash(./bin/ship *)` |
 | `test_patterns`, `scopes`, `score_bar` | None: they were about the specialists |
 
-The old keys were regular expressions. A permission rule isn't: `*` stands for any text. 2.1 also had lists of its own for all of these, and they are gone
-too: without rules nothing asks before `npm install` or a migration.
+The path keys were globs, much like the paths in an `Edit(…)` rule. The command and pattern keys were regular expressions, and a `Bash(…)` rule isn't:
+there `*` stands for any text. 2.1 also had lists of its own for all of these, and they are gone too: without rules orchestra no longer asks before
+`npm install` or a migration.
 
 ## What's inside
 
