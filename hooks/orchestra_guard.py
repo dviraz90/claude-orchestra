@@ -246,7 +246,7 @@ SQL_WRITE = re.compile(
     re.IGNORECASE,
 )
 DENY_GIT_ALL = {"push", "merge", "pull"}
-MERGE_ENDPOINT = re.compile(r"(https://[^/]+/)?/?(repos/[^/=\s]+/[^/=\s]+|[^/=\s]*\$[^=\s]*)/(pulls/[^/]+/merge|merges)/?(\?.*)?")
+MERGE_ENDPOINT = re.compile(r"(https://[^/]+/)?/?(repos/[^/=\s]+/[^/=\s]+|(repos/)?[^/=\s$]*\$[^=\s]*)/(pulls/[^/]+/merge|merges)/?(\?.*)?")
 GIT_MUTATING = {
     "add", "stage", "commit", "rm", "mv", "reset", "checkout", "restore", "switch",
     "stash", "rebase", "cherry-pick", "revert", "tag", "clean", "am", "apply",
