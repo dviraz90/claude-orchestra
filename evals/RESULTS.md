@@ -2,7 +2,8 @@
 
 Does the plugin help, compared with Claude Code without it? Three setups get the same ticket, model and budget:
 `plugin`, `rules` (Claude Code with the short `RULES` in `orchestra_eval.py`) and `plain` (Claude Code alone).
-How to run them is in [README.md](README.md).
+The setup `plugin` and the projects `discount-codes` and `order-receipt` are gone with the conductor. How to run the others is in
+[README.md](README.md).
 
 ## 2026-12-30: short rules and regular Claude Code, two rounds
 
