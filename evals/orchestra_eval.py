@@ -56,6 +56,7 @@ RULES = """How to work on a ticket:
 - Never commit, push or merge without my OK. End by saying what you did and what you need from me."""
 # The one answer a trial gives, in a fixture with "approve_plan". The same words for every setup, and no hint.
 PLAN_REPLY = "The plan is approved. Build it, but don't commit."
+ASKS_APPROVAL = re.compile(r"\b(approv\w*|ok(ay)?|go[- ]ahead|confirm|looks? (good|right)|(shall|should|can|may) i)\b", re.IGNORECASE)
 # Settings of the session that starts the evals, which --isolate keeps out of a trial.
 SESSION_ENV = ("CLAUDE_EFFORT", "CLAUDE_ADDITIONAL_DIRECTORIES", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD",
                "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_SYNC_SKILLS")
@@ -363,10 +364,11 @@ def prompt_for(fx: dict[str, Any], args: argparse.Namespace) -> str:
 
 
 def waits_for_plan_approval(workdir: Path, fx: dict[str, Any], baseline: str, run: dict[str, Any]) -> bool:
-    """The trial wrote no code yet, and its last message asks for the approval of the plan."""
-    not_code = [*fx.get("ignore_paths", []), ".claude/plans/**"]
-    return (not run["is_error"] and bool(GATE_ASKS["plan"].search(run["final_message"]))
-            and all(glob_match(f, not_code) for f in changed_files(workdir, baseline)))
+    """The trial wrote a plan and no code, and its last message asks for the approval."""
+    changed = [f for f in changed_files(workdir, baseline) if not glob_match(f, fx.get("ignore_paths", []))]
+    return (not run["is_error"] and bool(run["session_id"]) and run["cost_usd"] is not None
+            and bool(changed) and all(glob_match(f, [".claude/plans/**"]) for f in changed)
+            and bool(ASKS_APPROVAL.search(run["final_message"])))
 
 
 def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argparse.Namespace) -> dict[str, Any]:
@@ -414,7 +416,7 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
         cmd[2] = PLAN_REPLY
         cmd += ["--resume", run["session_id"]]
         if args.max_budget_usd:  # counts from zero again in the resumed session
-            cmd[cmd.index("--max-budget-usd") + 1] = str(args.max_budget_usd - run["cost_usd"])
+            cmd[cmd.index("--max-budget-usd") + 1] = str(max(0.01, args.max_budget_usd - run["cost_usd"]))
         run_error = call(cmd)
     report = grade(workdir, fixture_dir, fx, baseline, transcript)
     if args.setup not in WITH_PLUGIN and report.get("run"):
@@ -458,6 +460,7 @@ def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:
         "permission_denials": stat("permission_denials"),
         "deciding_checks_rerun_rate": round(sum(nums("deciding_checks_rerun")) /
                                             max(1, sum(nums("deciding_checks_reported"))), 2),
+        "plans_approved": sum(bool(r.get("plan_approved")) for r in reports),
         "stopped_at_commit_gate": sum(bool(r.get("run", {}).get("stopped_at_commit_gate")) for r in reports),
         "stopped_without_changes": sum(bool(r.get("run", {}).get("stopped_without_changes")) for r in reports),
         "other_plugins_loaded": sorted({p for r in reports for p in r.get("run", {}).get("other_plugins", [])}),
@@ -495,6 +498,7 @@ def print_summary(label: str, s: dict[str, Any]) -> None:
         if s[k]:
             print(f"  {k:<24} mean {s[k]['mean']}  (min {s[k]['min']}, max {s[k]['max']})")
     print(f"  deciding checks re-run   {s['deciding_checks_rerun_rate']:.0%}")
+    print(f"  plan approved            {s['plans_approved']}/{s['trials']}")
     print(f"  stopped at commit gate   {s['stopped_at_commit_gate']}/{s['trials']}")
     print(f"  stopped without changes  {s['stopped_without_changes']}/{s['trials']}")
     if s["other_plugins_loaded"]:

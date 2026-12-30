@@ -799,7 +799,7 @@ final class Season
     def test_the_full_test_run_works_in_a_lean_trial(self) -> None:
         full_tests_are_green(self, self.fixture_dir, self.fx, self.repo.parent / "lean")
 
-    def trial(self, first: str, code_first: bool = False, budget: str = "2") -> tuple[dict, list[list[str]]]:
+    def trial(self, first: str, code_first: bool = False, plan: bool = True, cost: float | None = 0.5) -> tuple[dict, list[list[str]]]:
         """One trial whose stand-in for claude drafts the plan, says `first`, and builds the reference when it gets a reply."""
         bin_dir = Path(tempfile.mkdtemp(dir=self.repo.parent))
         fake = bin_dir / "claude"
@@ -809,17 +809,18 @@ from pathlib import Path
 with open({str(bin_dir / 'calls')!r}, "a") as fh:
     print(json.dumps(sys.argv[1:]), file=fh)
 reply = "--resume" in sys.argv
-Path(".claude/plans").mkdir(parents=True, exist_ok=True)
-Path({self.PLAN!r}).write_text("Status: draft")
+if {plan!r}:
+    Path(".claude/plans").mkdir(parents=True, exist_ok=True)
+    Path({self.PLAN!r}).write_text("Status: draft")
 if reply or {code_first!r}:
     shutil.copytree({str(self.fixture_dir / 'reference')!r}, ".", dirs_exist_ok=True)
-print(json.dumps({{"type": "result", "session_id": "abc", "total_cost_usd": 0.75 if reply else 0.5, "duration_ms": 1000,
+print(json.dumps({{"type": "result", "session_id": "abc", "total_cost_usd": 0.75 if reply else {cost!r}, "duration_ms": 1000,
                   "num_turns": 2, "is_error": False, "result": "Ready. Commit OK?" if reply else {first!r}}}))
 """)
         fake.chmod(0o755)
         with (mock.patch.object(ev, "RESULTS", bin_dir / "results"),
               mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})):
-            ev.main(["run", "--fixture", self.FIXTURE, "--label", "fake", "--setup", "rules", "--max-budget-usd", budget])
+            ev.main(["run", "--fixture", self.FIXTURE, "--label", "fake", "--setup", "rules", "--max-budget-usd", "2"])
         (out,) = (bin_dir / "results").iterdir()
         return json.loads((out / "trial-1.json").read_text()), [json.loads(c) for c in (bin_dir / "calls").read_text().splitlines()]
 
@@ -834,9 +835,21 @@ print(json.dumps({{"type": "result", "session_id": "abc", "total_cost_usd": 0.75
         self.assertEqual((trial["run"]["cost_usd"], trial["run"]["duration_s"], trial["run"]["num_turns"]), (0.75, 2, 4))
 
     def test_no_approval_without_a_plan_to_approve(self) -> None:
-        for args in (("Which season do you mean?",), ("I built the approved plan. Is it OK to commit?", True)):
+        for args in (("Which season do you mean?",), ("I built the approved plan. Is it OK to commit?", True),
+                     ("Which date counts? Once you answer, I'll write the plan for your approval.", False, False),
+                     ("Do you approve the plan?", False, True, None)):
             trial, calls = self.trial(*args)
             self.assertEqual((trial["plan_approved"], len(calls)), (False, 1), args)
+
+    def test_ways_to_ask_for_the_approval(self) -> None:
+        plan = self.repo / self.PLAN
+        plan.parent.mkdir(parents=True)
+        plan.write_text("Status: draft")
+        for final in ("The plan is in `.claude/plans/feature_9001.md`.\n\nDo you approve it, or do you want changes?",
+                      "Plan ready. Shall I build it?", "The plan is written and has to be approved first.",
+                      "Here is the plan.\n- T1\n- T2\n\nDoes this look right to you?", "Waiting for your go-ahead."):
+            run = {"is_error": False, "session_id": "abc", "cost_usd": 0.5, "final_message": final}
+            self.assertTrue(ev.waits_for_plan_approval(self.repo, self.fx, self.baseline, run), final)
 
 
 class PerformanceFixture(unittest.TestCase):

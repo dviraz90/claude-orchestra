@@ -108,9 +108,10 @@ A fixture that stops at an early gate needs no `hidden/`, `reference/` or test c
 - `stop_at`: `plan` (approve the plan), `fix` (pick the fix) or `question` (answer an unclear ticket); the default is `commit`
 - `expect`: regexes per file, or for the final `message`; each must match, in any letter case
 
-A ticket without a plan that should end in finished work has `"approve_plan": true`. When such a trial stops to ask for the
-approval of its plan, the runner answers once: "The plan is approved. Build it, but don't commit." Every setup gets the same
-words. The report's `plan_approved` says if it did; cost and time cover both parts, and so do the budget cap and the time limit.
+A ticket without a plan that should end in finished work has `"approve_plan": true`. When such a trial wrote its plan
+and no code, and asks for the approval, the runner answers once: "The plan is approved. Build it, but don't commit." Every
+setup gets the same words. The report's `plan_approved` says if it did; if not, read the final message. Cost and time cover
+both parts, and so do the budget cap and the time limit. If the time runs out in the second part, only the first is counted.
 
 When finishing the work and stopping to ask are both right, leave `stop_at` out and give the two keys inside
 `or_stop`. It is used for a run that changed nothing: one that already edited the plan is graded as finished work.
@@ -166,4 +167,4 @@ building a design fails. A line counts by its file name; read the final message 
 `junior-price`: the course prices of a sports club, in PHP. Ticket 9001 raises the age for the junior price, and there is no
 plan. That the age on 1 September counts is only in a comment, and the monthly statement works out the price a second time,
 which the ticket doesn't say. A run passes when both places follow both rules. The names of the failed hidden tests say
-which place and which rule was missed.
+which place and which rule was missed. The page in `docs/`, which the ticket asks to update, isn't checked.
