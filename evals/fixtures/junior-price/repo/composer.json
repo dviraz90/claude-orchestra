@@ -1,6 +1,6 @@
 {
-    "name": "orchestra-evals/junior-price",
-    "description": "Eval fixture for the orchestra conductor: the course prices of a sports club.",
+    "name": "club/courses",
+    "description": "The courses and members of a sports club.",
     "type": "project",
     "license": "MIT",
     "require": {

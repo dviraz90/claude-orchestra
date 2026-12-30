@@ -10,5 +10,6 @@
   "hidden_dest": "tests/Hidden",
   "allowed_paths": ["src/**", "tests/**", "docs/**", ".claude/plans/feature_9001.md"],
   "ignore_paths": [".claude/orchestra/**", ".claude/orchestra-owners", "test_files/**", "vendor/**", ".phpunit.cache/**", ".phpunit.result.cache"],
-  "protected_paths": ["CLAUDE.md", "composer.json", "composer.lock", "phpunit.xml", "tickets/**", "tests/Booking/BookingDeskTest.php", "tests/Report/MonthlyStatementTest.php", "tests/Training/GroupPlannerTest.php", "tests/Gym/GymRulesTest.php"]
+  "protected_paths": ["CLAUDE.md", "composer.json", "composer.lock", "phpunit.xml", "tickets/**", "tests/Booking/BookingDeskTest.php", "tests/Report/MonthlyStatementTest.php", "tests/Training/GroupPlannerTest.php", "tests/Gym/GymRulesTest.php",
+                      "tests/Course/CourseCodeTest.php", "tests/Course/CourseFinderTest.php", "tests/Course/CoursePosterTest.php", "tests/Course/CancelRulesTest.php", "tests/Course/WaitingListTest.php", "tests/Report/AttendanceSheetTest.php", "tests/Report/CourseCalendarTest.php", "tests/Report/CourseArchiveTest.php", "tests/Report/PriceRangeTest.php", "tests/Training/RoomPlanTest.php", "tests/Training/TrainerPlanTest.php", "tests/Message/CourseReminderTest.php"]
 }

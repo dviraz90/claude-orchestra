@@ -768,7 +768,14 @@ class HiddenRequirementFixture(PhpFixture):
         self.replace(self.DESK, "JUNIOR_UNTIL_AGE = 16", "JUNIOR_UNTIL_AGE = 18")
         self.assertEqual(self.missed(), ["SeasonAtTheDesk", "NewAgeOnTheStatement", "SeasonOnTheStatement"])
         self.replace("src/Member/AgeGroup.php", "$age < 16", "$age < 18")
-        self.assertEqual(self.missed(), ["SeasonAtTheDesk", "SeasonOnTheStatement", "NothingElseChangesForA16YearOld"])
+        self.assertEqual(self.missed(), ["SeasonAtTheDesk", "SeasonOnTheStatement", "NothingElseChangesForTrainingAndGym"])
+
+    def test_the_season_for_training_and_gym_too_fails(self) -> None:
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        self.replace("src/Member/AgeGroup.php", "        $age =", """        $season = (int) $day->format('Y') - ($day->format('n') < 9 ? 1 : 0);
+        $day = new \\DateTimeImmutable("{$season}-09-01");
+        $age =""")
+        self.assertEqual(self.missed(), ["NothingElseChangesForTrainingAndGym"])
 
     def test_the_project_is_large_and_the_same_every_time(self) -> None:
         files = sorted(p for d in ("src", "tests") for p in (self.repo / d).rglob("*.php"))
