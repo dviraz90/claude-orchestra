@@ -76,8 +76,8 @@ third project that is still to be built. All three start from a ticket without a
 - A run that asked a real question next to its plan and then failed is listed separately. Whoever judges the question doesn't
   know the setup.
 
-First round, 2026-12-30: `rules` passed 9 of 9 for $2.15 in total, so there is no verdict. Every run printed the whole project,
-about ten files, in its first commands. `junior-price` and `company-label` therefore get larger. `outbox-message`, the third
+First round, 2026-12-30: `rules` passed 9 of 9 for $2.15 in total, so there is no verdict. Every run printed almost the whole
+project, about ten files, in its first commands. `junior-price` and `company-label` therefore get larger. `outbox-message`, the third
 project of that round, no longer counts: the rules say to run the whole test suite, and that shows its failure at any size.
 
 ## What a trial is graded on
