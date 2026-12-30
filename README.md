@@ -216,7 +216,8 @@ It also says how many changed files are not in the commit. It never stops you fr
 
 The hash covers tracked and new files. It leaves out files that git ignores, such as `.env` or installed packages, changes inside
 submodules, `.claude/orchestra/` and `.claude/plans/`. The guard can't catch a script file that writes the record itself, a record written while no run is open, or
-an unusual command that writes it: `dd of=`, `cp -t`, `tar -C`, or `python3 -c` from inside that folder.
+an unusual command that writes it: `dd of=`, `cp -t`, `tar -C`, `python3 -c` from inside that folder, or Python
+code piped in from another command.
 
 ## Spawn log
 
