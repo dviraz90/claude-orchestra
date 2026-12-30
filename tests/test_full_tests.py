@@ -263,6 +263,16 @@ class FullTests(unittest.TestCase):
         self.to_staging()
         self.assertEqual(self.files(), ["mine.py", "more.py"])
 
+    def test_the_last_commit_amended_after_a_rebase(self) -> None:
+        self.release()
+        self.commit("second.py", "")
+        self.move_on("v5.2", "later.py")
+        self.git("rebase", "-q", "v5.2")
+        self.git("push", "-q", "origin", "feature/1")
+        self.git("push", "-q", "origin", "feature/1:staging")
+        self.git("commit", "-q", "--amend", "-m", "better title")
+        self.assertEqual(self.files(), ["mine.py", "second.py"])
+
     def test_a_branch_rebased_before_its_first_commit(self) -> None:
         self.release()
         self.git("switch", "-q", "-c", "feature/2", "v5.2")

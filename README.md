@@ -110,8 +110,8 @@ To tell the branch it was made from apart from a branch that somebody built on i
 commit you made on it in this clone (`git reflog`). It prints the commit it starts after, because the start can still be wrong:
 - **Too early**, so the diff holds more than your change: on the release branch itself, without a branch checked out, after the ticket is merged into the
   release, and after you merged a third branch into the ticket.
-- **Too late**, so commits are missing: in a clone where you go on with a ticket that somebody else began, when an earlier state of that ticket
-  is in another branch, such as `staging`. Also when `origin` has your commits only under another branch name, and you made them in another clone.
+- **Too late**, so commits are missing: when another branch on `origin`, such as `staging`, has commits of the ticket that git's log in this
+  clone doesn't show as made on this branch: made in another clone, before you created the branch, or more than 90 days ago.
 
 It has git ignore `.claude/orchestra/`, through `.git/info/exclude`.
 

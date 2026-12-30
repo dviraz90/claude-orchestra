@@ -41,11 +41,15 @@ def first_own_commit(root: Path, branch: str) -> str | None:
     """The oldest commit of this branch that was made in this clone, from git's log of the branch. None if there is none."""
     for line in reversed(git(root, "reflog", "show", "--format=%H %gs", f"refs/heads/{branch}").splitlines()):
         commit, _, action = line.partition(" ")
-        rebased = " (finish): " in action and not action.endswith(commit)  # it ends with the commit it was rebased onto
-        if action.startswith(("commit", "cherry-pick", "revert", "am:")) or rebased:
+        made: list[str] = []
+        if action.startswith(("commit", "cherry-pick", "revert", "am:")):
+            made = [commit]
+        elif " (finish): " in action:  # it ends with the commit that the branch was rebased onto
+            made = git(root, "rev-list", "--reverse", f"{action.split()[-1]}..{commit}").split()
+        for own in made:
             try:
-                git(root, "merge-base", "--is-ancestor", commit, "HEAD")
-                return commit
+                git(root, "merge-base", "--is-ancestor", own, "HEAD")
+                return own
             except subprocess.CalledProcessError:
                 pass  # amended or rebased since
     return None
