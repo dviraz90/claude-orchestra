@@ -103,6 +103,7 @@ folder from git locally).
 | Rule | How it is enforced |
 |---|---|
 | No agent runs `git push` / `git merge` (or `git pull`) | denied |
+| No agent merges a pull request with `gh pr merge` or `gh api` | denied for the conductor during a run, for specialists always; reading with `gh api` is free |
 | Only the conductor stages and commits, and commits only on your OK | denied for specialists; `git commit` by the conductor **asks you**, `git add` doesn't |
 | Throwing work away stops for approval: `git reset --hard`, `git clean -f`, `git checkout -- .`, `git restore`, `git branch -D`… | **asks you**; denied for every other agent during a run, specialists always. Not covered: `git stash drop`, `git worktree remove --force`, `rm`, git behind `nice -n 5` or `env -u`, and `git checkout` of a file named with `git -C` or a variable |
 | Nobody writes the record of the full test run (`.claude/orchestra/tests.json`) | denied during a run; only `full_tests.py` writes it |

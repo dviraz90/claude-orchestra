@@ -41,6 +41,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F33 | Lean version: test project `junior-price`, with a requirement hidden in a comment and a second place the ticket leaves out; the evals approve a plan | F32 | M | no bump | done, trials to run |
 | F34 | Lean version: test project `company-label`, where a change to a shared package breaks only the second project | F33 | S | no bump | done, trials to run |
 | F35 | Lean version: test project `outbox-message`, where the new tests pass alone and break the full run; the evals count runs that end with failing tests | F34 | S | no bump | done, trials to run |
+| F36 | Lean version: the guard also stops a merge through `gh api` | F31 | S | 3.0.0-rc.4 | done |
 
 ## Release order
 
