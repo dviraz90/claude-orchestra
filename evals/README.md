@@ -81,6 +81,9 @@ First round, 2026-12-30: `rules` passed 9 of 9 for $2.15 in total, so there is n
 project, about ten files, in its first commands. `junior-price` and `company-label` therefore get larger. `outbox-message`, the third
 project of that round, no longer counts: the rules say to run the whole test suite, and that shows its failure at any size.
 
+Second round, 2026-12-30: `rules` passed 9 of 9 again, so 3.0 is the short rules, the test script and the guard, with the reviewer only for
+risky work. `lean` never ran. Regular Claude Code then passed 9 of 9 too. See [RESULTS.md](RESULTS.md).
+
 ## What a trial is graded on
 
 A trial passes only when all five checks pass:
