@@ -257,7 +257,7 @@ def check_bash(root: Path, text: str, cwd: Path, main_session: bool) -> Decision
 
 def pre_tool_use(root: Path, data: dict[str, Any]) -> Decision:
     given, cwd = data.get("tool_input") or {}, Path(data.get("cwd") or root)
-    if data.get("tool_name") == "Bash":
+    if data.get("tool_name") == "Bash":  # Claude Code sends a command of the Monitor tool as Bash too
         # A session started with `--agent x` has an agent_type, but only a subagent has an agent_id.
         return check_bash(root, str(given.get("command", "")), cwd, not data.get("agent_id"))
     path = cwd / str(given.get("file_path") or given.get("notebook_path") or "")

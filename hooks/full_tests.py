@@ -37,8 +37,34 @@ def git(root: Path, *args: str, deadline: float | None = None, env: dict[str, st
                           check=True, capture_output=True, text=True, errors="surrogateescape").stdout
 
 
+def nearest_branch_point(root: Path) -> str | None:
+    """The last commit that this branch shares with another branch on origin. None on a main branch, or if there is no such commit.
+
+    Asks for all branches at once: `git merge-base` for each of hundreds of branches takes too long."""
+    this = git(root, "branch", "--show-current").strip()
+    if this in ("", "main", "master"):
+        return None
+    pushed = f"refs/remotes/origin/{this}"
+    remote = git(root, "for-each-ref", "--format=%(refname)", "refs/remotes/origin").split()
+    # Not the pushed copy of this branch, and not the branches that somebody built on it.
+    others = (git(root, "for-each-ref", "--format=%(refname)", f"--no-contains={pushed}", "refs/remotes/origin").split()
+              if pushed in remote else remote)
+    if not others:
+        return None
+    commits = git(root, "rev-list", "--boundary", "HEAD", "--not", *others).split()
+    if not commits:  # this branch has no commits of its own yet
+        return git(root, "rev-parse", "HEAD").strip()
+    points = [commit[1:] for commit in commits if commit.startswith("-")]
+    return min(points, key=lambda point: int(git(root, "rev-list", "--count", f"{point}..HEAD")), default=None)
+
+
 def diff_base(root: Path) -> tuple[str, bool]:
-    """The commit where this branch left the main branch, and True. The last commit and False if git can't tell where that was."""
+    """The commit where this branch left the branch it was made from, and True. The last commit and False if git can't tell."""
+    try:
+        if point := nearest_branch_point(root):
+            return point, True
+    except subprocess.CalledProcessError:  # for example no commit yet
+        pass
     for branch in MAIN_BRANCHES:
         try:
             return git(root, "merge-base", "HEAD", branch).strip(), True
