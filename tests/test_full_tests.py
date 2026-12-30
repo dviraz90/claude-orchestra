@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 HOOKS = Path(__file__).resolve().parent.parent / "hooks"
-RECORD = ".claude/orchestra/tests.json"
+RECORD, DIFF = ".claude/orchestra/tests.json", ".claude/orchestra/review.diff"
 GREEN, NOT_RUN = "Tests: green on exactly this code", "Tests: not run on this code"
 ENV = {**{k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "ORCHESTRA_ROLE")},
        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
@@ -110,6 +110,107 @@ class FullTests(unittest.TestCase):
         self.put("new.py", "")
         self.run_tests()
         self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+
+    def test_it_keeps_its_folder_out_of_commits(self) -> None:
+        for folder in ("", "apps/shop/"):  # the project may be a folder in its repository
+            self.put(".git/info/exclude", "# mine")
+            self.put(f"{folder}.claude/orchestra.json", '{"full_test_command": "true"}')
+            for _ in range(2):
+                self.run_tests(folder or ".")
+                self.assertTrue((self.root / folder / RECORD).exists())
+                self.assertNotIn(".claude/orchestra/", self.git("status", "--porcelain", "-uall"))
+            self.assertEqual(len((self.root / ".git/info/exclude").read_text().splitlines()), 2)
+
+    def test_a_project_that_ignores_only_some_of_its_files(self) -> None:
+        self.put(".git/info/exclude", "*.json\n")
+        self.run_tests()
+        self.assertNotIn(".claude/orchestra/", self.git("status", "--porcelain", "-uall"))
+
+    # the diff for the reviewer
+
+    def diff(self, folder: str = ".") -> str:
+        self.run_tests(folder)
+        return (self.root / folder / DIFF).read_text()
+
+    def commit(self, path: str, text: str) -> None:
+        self.put(path, text)
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", path)
+
+    def test_the_diff_has_all_that_was_tested(self) -> None:
+        self.git("switch", "-q", "-c", "feature")
+        self.commit("committed.py", "a = 1\n")
+        self.put("app.py", "x = 2\n")
+        self.put("staged.py", "b = 1\n")
+        self.git("add", "staged.py")
+        self.put("new.py", "c = 1\n")
+        self.put("cache/ignored.py", "d = 1\n")
+        self.git("config", "color.ui", "always")
+        diff = self.diff()
+        for line in ("+a = 1", "-x = 1", "+x = 2", "+b = 1", "+c = 1"):
+            self.assertIn(f"\n{line}\n", diff)
+        self.assertNotIn("ignored.py", diff)
+
+    def test_the_diff_leaves_out_what_is_not_code(self) -> None:
+        self.put("app.py", "x = 2\n")
+        self.put(".claude/plans/feature_2.md", "new plan\n")
+        self.assertEqual(self.diff().count("diff --git"), 1)  # the committed plan doesn't look deleted either
+
+    def test_the_diff_starts_where_the_branch_left_the_main_branch(self) -> None:
+        main = self.git("branch", "--show-current").strip()
+        self.commit("before.py", "")
+        self.git("switch", "-q", "-c", "feature")
+        self.commit("mine.py", "")
+        self.git("switch", "-q", main)
+        self.commit("theirs.py", "")
+        self.git("switch", "-q", "feature")
+        self.assertEqual([line.split()[-1] for line in self.diff().splitlines() if line.startswith("diff")], ["b/mine.py"])
+
+    def test_on_the_main_branch_the_diff_starts_at_origin(self) -> None:
+        self.commit("pushed.py", "")
+        self.assertEqual(self.diff(), "")  # no origin: since the last commit
+        self.git("clone", "-q", "--bare", ".", "../origin.git")
+        self.git("remote", "add", "origin", "../origin.git")
+        self.git("fetch", "-q", "origin")
+        self.commit("local.py", "")
+        diff = self.diff()
+        self.assertIn("local.py", diff)
+        self.assertNotIn("pushed.py", diff)
+
+    def test_git_settings_do_not_change_the_diff(self) -> None:
+        self.put(".gitattributes", "app.py diff=secret\n")
+        self.put("app.py", "x = 2\n")
+        plain = self.diff()
+        self.assertIn("+x = 2", plain)
+        for setting, value in (("diff.secret.textconv", "true"), ("diff.secret.command", "true"), ("diff.external", "true"),
+                               ("diff.noprefix", "true"), ("diff.context", "0"), ("diff.renames", "false"),
+                               ("diff.orderFile", "/missing"), ("diff.algorithm", "wrong")):
+            with self.subTest(setting=setting):
+                self.git("config", setting, value)
+                self.assertEqual(self.diff(), plain)
+                self.assertTrue((self.root / RECORD).exists())
+                self.git("config", "--unset", setting)
+
+    def test_it_says_when_earlier_commits_are_not_in_the_diff(self) -> None:
+        self.git("branch", "-M", "main")
+        self.git("switch", "-q", "-c", "feature")
+        self.commit("mine.py", "")
+        self.assertNotIn("NOT in that file", self.run_tests().stdout)
+        self.git("clone", "-q", "--bare", ".", "../origin.git")
+        self.git("-C", "../origin.git", "symbolic-ref", "HEAD", "refs/heads/main")
+        self.git("clone", "-q", "--depth", "1", "--branch", "feature", f"file://{self.root.parent}/origin.git", "../shallow")
+        self.assertIn("NOT in that file", self.run_tests("../shallow").stdout)
+
+    def test_the_diff_of_a_repository_without_commits(self) -> None:
+        self.git("update-ref", "-d", "HEAD")
+        self.assertIn("+x = 1", self.diff())
+
+    def test_a_run_that_is_cut_off_leaves_no_diff_of_older_code(self) -> None:
+        self.put("app.py", "x = 2\n")
+        self.run_tests()
+        self.put("app.py", "x = 3\n")
+        self.command("kill -9 $PPID")
+        self.assertNotIn("x = 2", self.diff())
 
     # the question at `git commit`
 
