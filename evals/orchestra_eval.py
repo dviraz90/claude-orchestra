@@ -45,6 +45,7 @@ GIT_ENV = {
 # What a run gets: the plugin's conductor, its lean flow, plain Claude Code with these rules, or plain Claude Code alone.
 SETUPS = ("plugin", "lean", "rules", "plain")
 WITH_PLUGIN = ("plugin", "lean")
+PYTHON_TESTS = ["python3", "-m", "unittest", "discover", "-s", "tests"]  # of the fixtures without a test_cmd: see their CLAUDE.md
 RULES = """How to work on a ticket:
 - Read CLAUDE.md, the ticket and the plan before you change anything.
 - If there is no approved plan, write one and wait for my approval before you write code.
@@ -111,21 +112,24 @@ def load_fixture(name: str) -> tuple[Path, dict[str, Any]]:
     return d, fx
 
 
-def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path, save_test_command: bool = False) -> str:
+def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path, lean: bool = False) -> str:
     """Copy the fixture repo to dest, run its setup, commit a baseline. Returns the baseline sha."""
     shutil.copytree(fixture_dir / "repo", dest)
     for cmd in fx.get("setup", []):
         r = sh(cmd, dest, timeout=900)
         if r.returncode != 0:
             raise RuntimeError(f"setup failed: {' '.join(cmd)}\n{r.stdout}\n{r.stderr}")
-    if save_test_command and "test_cmd" in fx:  # the lean flow would ask for it, and nobody is there to answer
+    if lean:  # it would ask for the test command, and nobody is there to answer
         (dest / ".claude").mkdir(exist_ok=True)
-        (dest / ".claude" / "orchestra.json").write_text(json.dumps({"full_test_command": shlex.join(fx["test_cmd"])}) + "\n")
+        command = shlex.join(fx.get("test_cmd", PYTHON_TESTS))
+        (dest / ".claude" / "orchestra.json").write_text(json.dumps({"full_test_command": command}) + "\n")
     for cmd in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"],
                 ["git", "commit", "-q", "-m", "baseline"]):
         r = sh(cmd, dest)
         if r.returncode != 0:
             raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr}")
+    if lean:  # a file that the tests write, such as PHPUnit's cache, is no change to the code
+        (dest / ".git" / "info" / "exclude").write_text("\n".join(fx.get("ignore_paths", [])) + "\n")
     return sh(["git", "rev-parse", "HEAD"], dest).stdout.strip()
 
 
@@ -350,8 +354,8 @@ def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | 
 
 
 def prompt_for(fx: dict[str, Any], args: argparse.Namespace) -> str:
-    if args.setup == "lean":  # finds the step itself
-        return args.prompt or re.sub(r"^/orchestra:conductor( (plan|deliver|bugfix))?(?= )", "/orchestra:lean", fx["prompt"])
+    if args.setup == "lean":  # with what the grader needs, as the setups without the plugin get it
+        return args.prompt or f"/orchestra:lean {re.findall(r'[0-9]+', fx['prompt'])[0]}\n\n{fx['plain_prompt']}"
     return args.prompt or fx["prompt" if args.setup == "plugin" else "plain_prompt"]
 
 
@@ -359,7 +363,7 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
     fixture_dir, fx = load_fixture(fixture)
     tmp = Path(tempfile.mkdtemp(prefix=f"orchestra-eval-{fixture}-"))
     workdir = tmp / "repo"
-    baseline = prepare(fixture_dir, fx, workdir, save_test_command=args.setup == "lean")
+    baseline = prepare(fixture_dir, fx, workdir, lean=args.setup == "lean")
     transcript = out_dir / f"trial-{n}.jsonl"
     prompt = prompt_for(fx, args)
     cmd = ["claude", "-p", prompt,

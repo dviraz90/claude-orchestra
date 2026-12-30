@@ -23,7 +23,7 @@ an approval command that is mixed with file writes.
 |---|---|
 | `--fixture` | Fixture name under `fixtures/` (default `discount-codes`) |
 | `--prompt` | Prompt for the conductor instead of the fixture's, e.g. `"/orchestra:conductor 1001"`. Recorded in each report and the summary |
-| `--setup` | `plugin` (default), `lean` (the plugin's `/orchestra:lean` on the same ticket, with the fixture's test command saved in `.claude/orchestra.json`), `rules` (Claude Code without the plugin, given the short `RULES` in `orchestra_eval.py`) or `plain` (without either). The last two use the fixture's `plain_prompt` |
+| `--setup` | `plugin` (default), `lean` (the plugin's `/orchestra:lean` with the `plain_prompt`; the test command is saved in `.claude/orchestra.json`), `rules` (Claude Code without the plugin, given the short `RULES` in `orchestra_eval.py`) or `plain` (without either). The last two use the fixture's `plain_prompt` |
 | `--trials N` | Runs per fixture; results vary, so compare means over 3+ trials |
 | `--plugin-dir` | Plugin checkout to test (default: this repo), e.g. a worktree of another branch |
 | `--label` | Name of the run in `results/` (default: the current branch, or the setup when it isn't `plugin`) |
