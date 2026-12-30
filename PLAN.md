@@ -1,7 +1,7 @@
 # Plan for 3.0: guard, test script, reviewer for risky work, a few rules
 
-Status: the owner approved decisions A to D and the whole list of what goes on 2026-12-30. This version answers the external
-review and waits for its next look; [two points](#new-for-the-owner) are new for the owner. This file goes when 3.0.0 is out.
+Status: the owner approved decisions A to D, the whole list of what goes and the [two later points](#also-approved) on 2026-12-30. This
+version waits for the external review. This file goes when 3.0.0 is out.
 
 **Direction, approved by the owner on 2026-12-30:** 3.0 is the guard, the test script, one reviewer for risky work and a few
 rules. It doesn't claim better results than regular Claude Code: both passed 9 of 9 at about the same cost
@@ -18,11 +18,12 @@ rules. It doesn't claim better results than regular Claude Code: both passed 9 o
 
 A and B change what the guard answers, so its tests for those commands change too.
 
-### New for the owner
+### Also approved
 
 1. **The parser goes** (see 2). Today's guard also catches `bash -c 'git push'`, `eval` and a heredoc for `bash`. The new one doesn't, and
-   the tests for those forms go with it. In the saved sessions none of them occurred.
-2. **`docs/design-2.0.md` goes too.** It wasn't on the approved list. It describes the 2.0 agents, which are gone, and stays readable at the
+   the tests for those forms go with it. In the saved sessions none of them occurred. The test record is protected less well too: today the
+   guard also stops `cp`, `rm` and `python3 -c` on it.
+2. **`docs/design-2.0.md` goes too.** It describes the 2.0 agents, which are gone, and stays readable at the
    tag `v2.1.0`.
 
 ## 1. What turns the guard on
@@ -53,7 +54,7 @@ merges, not odd commands.
 |---|---|---|
 | `git pull`, `git merge main`, `git merge --abort` | denied | free (B) |
 | `git push` after the user said "push it" | denied, with no way to allow it | asks (A) |
-| `git commit … && git push`, or a commit next to a file change | denied: "run it on its own" | asks once; denied only if the command also writes in `.claude/`, `.git/` or a similar folder |
+| `git commit … && git push`, or a commit next to a file change | denied: "run it on its own" | asks once; denied only if the command also names a protected path, such as `.claude/` or `.npmrc` (see below) |
 | `npm install`, `composer install`, `git restore file`, `php artisan migrate` | asks | the guard says nothing; an optional permission rule can ask (see 2) |
 | `git push --dry-run` | denied | free |
 | Text that only mentions a push: `grep "git push"`, `echo`, a heredoc | mostly free; 5 false alarms in the long session | free, also in those 5 |
@@ -68,7 +69,7 @@ merges, not odd commands.
 Checked on 2026-12-30 with the real Claude Code 2.1.358 in a terminal. A small local server played the model and asked for the command,
 so this cost nothing. "Asks" means the question was on the screen and nothing had run.
 
-| Mode | Hook asks at `git commit`: main session | Same, in a subagent | The command also writes in `.claude/` or `.git/` |
+| Mode | Hook asks at `git commit`: main session | Same, in a subagent | The command also writes to a protected path |
 |---|---|---|---|
 | `default` | asks | asks | asks |
 | `acceptEdits` | asks | asks | asks |
@@ -77,8 +78,13 @@ so this cost nothing. "Asks" means the question was on the screen and nothing ha
 | `auto` | asks | not checked | not checked |
 | `bypassPermissions` | asks | asks | **no question: the commit ran** |
 
-- So A holds, as long as the guard keeps denying the last case: "run the command that needs approval in a call of its own". Next to
-  a write in an ordinary file the question does come, so that is no longer denied.
+- Claude Code has a list of protected paths, under *Protected paths* on the
+  [permission modes](https://code.claude.com/docs/en/permission-modes) page: folders such as `.claude/`, `.git/`, `.husky/` and `.vscode/`, and files
+  such as `.npmrc`, `.mcp.json`, `.envrc` and `.gitmodules`. The question got lost with a redirect, and also with `cp`, `touch` and `sed -i`.
+- So A holds, as long as the guard keeps denying the last case: "run the command that needs approval in a call of its own". It does that when
+  the rest of the command **names** any path on that list, whatever it does with it. In the long session that is 1 of 56 commands.
+  Next to a write in an ordinary file the question does come, so that is no longer denied.
+- Still possible: a protected path hidden in a variable or a script, or one that a newer Claude Code adds to its list. The README names this.
 - The two gaps for `auto` need the safety check on Anthropic's server, which a local server can't play. The guard denies the last column
   in every mode, and denies other agents anyway, so A doesn't depend on them.
 - With `claude -p` nobody can answer, and the command didn't run in any of the six modes. Don't put the file in projects that should
@@ -92,10 +98,10 @@ Claude Code has its own `deny` and `ask` rules. The guard has no business repeat
 |---|---|---|
 | `deny` holds in `bypassPermissions` | [permission modes](https://code.claude.com/docs/en/permission-modes), *Available modes*: "Deny rules block in every mode, including `bypassPermissions`." | denied |
 | `ask` holds in `bypassPermissions` | same page, *Actions no mode auto-approves*: "Claude Code doesn't auto-approve the following in any mode, including `bypassPermissions`", then "Tools matched by an explicit ask rule" | asked |
-| Both apply to subagents | [subagents](https://code.claude.com/docs/en/sub-agents) says only that each runs with "your permission rules"; it doesn't name `deny` or `ask` | in `default`, `acceptEdits` and `bypassPermissions`: denied, and asked. In `dontAsk` an `ask` rule denies |
-| They see parts of a command | not looked up again | asked at `cd . && git push`, `$(git push)`, a `for` loop and `env git push`. **Missed**, and pushed: `git -C . push`, `git -c a=b push`, `bash -c`, `eval`, a heredoc for `bash` |
+| Both apply to subagents | `deny`: [subagents](https://code.claude.com/docs/en/sub-agents), *Restrict which tools a subagent can use*, about a rule in `permissions.deny`: "The rule applies to the main conversation and to subagents." `ask`: no sentence of its own, only that each subagent runs with "your permission rules" | in `default`, `acceptEdits` and `bypassPermissions`: denied, and asked. In `dontAsk` an `ask` rule denies |
+| They see parts of a command | [permissions](https://code.claude.com/docs/en/permissions) | asked at `cd . && git push`, `$(git push)`, a `for` loop and `env git push`. **Missed**, and pushed: `git -C . push`, `git -c a=b push`, `bash -c`, `eval`, a heredoc for `bash` |
 
-The external reviewer was right: the page we named doesn't say this. These two pages and the test do.
+The external reviewer was right: the page we named doesn't say the first three. The other two pages and the test do.
 
 **Is a parser worth it?** We counted what such a rule would miss in the saved sessions. The eval runs contain no push, merge or
 commit. The long session has 52 commands with at least one:
@@ -107,14 +113,14 @@ commit. The long session has 52 commands with at least one:
 | `git -c …` or `git -C …` | 1 |
 | `bash -c`, `eval`, `xargs`, a heredoc for `bash` | 0 |
 
-So **no parser**. The hidden forms almost never occur, apart from `gh api`, and that needs one pattern. (That session ran where `gh pr merge`
+So **no parser**. The hidden forms almost never occur, apart from `gh api`, and the small function that recognises those merges today can stay. (That session ran where `gh pr merge`
 isn't available, so elsewhere `gh api` will be rarer.) The new guard is about 200 lines instead of 2,246:
 
 1. **The test result in the question at `git commit`.** A permission rule has a fixed text. This is the main reason to have a guard.
 2. **The test record**: Claude's file tools, and a plain redirect, can't write `.claude/orchestra/tests.json`.
-3. **Push, commit and merging a pull request in their plain forms**, with git's own options in front, and `gh api … /merge`. Asks in the
-   main session, denies for other agents. A permission rule can do the plain forms, but gives both the same answer.
-4. **The denial from 1**: a question next to a write in `.claude/`, `.git/` or a similar folder.
+3. **Push, commit and merging a pull request in their plain forms**, with git's own options in front, and the ways through `gh api` that
+   today's guard knows: `/pulls/N/merge`, `/merges` and GraphQL `mergePullRequest`. Asks in the main session, denies for other agents. A permission rule can do the plain forms, but gives both the same answer.
+4. **The denial from 1**: a push, commit or merge next to a protected path.
 
 It leaves out quoted text and heredocs, and splits the rest at `&&`, `;`, `|` and new lines. A trial version of that step, about 30 lines,
 gave the same answer as today's parser for all 140 eval commands and 193 of the 200 others. Of the 7 differences, 6 were text that today's
@@ -126,7 +132,7 @@ way for a plugin to add permission rules itself.
 ```json
 {
   "permissions": {
-    "deny": ["Edit(/vendor/**)"],
+    "deny": ["Edit(**/vendor/**)"],
     "ask": ["Bash(npm install *)", "Bash(composer require *)", "Bash(composer update *)", "Edit(/composer.json)",
             "Bash(php artisan migrate *)", "Bash(git reset --hard *)", "Bash(git clean *)", "Bash(terraform apply *)",
             "Bash(gh pr create *)"]
@@ -139,7 +145,7 @@ It is an example to adapt. While building, each line gets tried the same way as 
 ## 3. What we say about the guard
 
 Not "protection the model can't skip", or anything like it. The README keeps a list of ways around the guard, which gets longer:
-`bash -c`, `eval`, a heredoc for `bash`, a script, an alias. The text becomes:
+`bash -c`, `eval`, a heredoc for `bash`, a script, an alias, `nice git push`, `gh pr -R a/b merge`. The text becomes:
 
 > The guard notices the usual ways to push, merge or commit without you. It reads the command text, so it catches mistakes, not
 > a determined attempt: see the known ways around it. For a hard limit, use a protected branch on GitHub or a sandbox.
@@ -183,8 +189,10 @@ marker. A test checks that the hook has no matcher, or names all sources.
 **The script gets two more jobs:**
 - **It writes the diff for the reviewer.** It already makes a snapshot of all files, new ones included and ignored ones not, and puts its hash in
   the record. It now also writes `git diff <base> <that snapshot>` to `.claude/orchestra/review.diff`. So the tests and the reviewer look at the
-  same code. Tried: committed, changed and new files are all in it, and nothing gets staged. The base is where the branch left the main branch.
+  same code. The snapshot leaves out `.claude/plans/` and `.claude/orchestra/`, so the diff must too, or a committed plan would look deleted; a
+  test covers that. Tried: committed, changed and new files are all in it, and nothing gets staged. The base is where the branch left the main branch.
   On the main branch itself that is `origin`'s last known state, or the last commit if there is no `origin`.
+  With several tickets on one branch, the reviewer sees the earlier ones too.
 - **It keeps its folder out of commits**, by adding `.claude/orchestra/` to `.git/info/exclude`. Today the two skills do that.
 
 The guard doesn't start the tests itself: a hook that takes over 10 seconds is cut off, and a test suite can take longer.
@@ -203,18 +211,18 @@ The guard doesn't start the tests itself: a hook that takes over 10 seconds is c
 
 ## 6. What goes, what stays, and how to upgrade
 
-The owner approved rows 1 to 7 as a whole. Row 8 is new.
+The owner approved all rows as a whole.
 
 | # | Goes | Size today | Why |
 |---|---|---|---|
 | 1 | `skills/conductor/` and `agents/conductor.md` | 671 lines | in the first comparison it cost 3 to 6 times as much, with no better result |
 | 2 | `skills/lean/`; the way of reviewing moves to `agents/reviewer.md` | 157 lines | replaced by the rules in 4 |
 | 3 | 13 other agents: all but `reviewer` | 13 files | only the conductor and the lean flow start them |
-| 4 | From the guard: everything not named in 2, with `guards/` | about 2,000 of 2,246 lines | see 2 |
+| 4 | From the guard: everything not named in 2, with `guards/` and the events in `hooks/hooks.json` for subagents and after a command | about 2,000 of 2,246 lines | see 2 |
 | 5 | Every key in `.claude/orchestra.json` but `full_test_command` | 11 keys, and the `extra_` form of nine | they configure what goes in row 4 |
 | 6 | Evals: the setups `plugin` and `lean`, and eight projects | 8 projects | they test the conductor (D) |
 | 7 | `FEATURES.md`: finished and dropped features | most of 689 lines | 3.0 has nothing left of that list |
-| 8 | `docs/design-2.0.md` | 1 file | see [New for the owner](#new-for-the-owner) |
+| 8 | `docs/design-2.0.md` | 1 file | see [Also approved](#also-approved) |
 
 **Stays:** `hooks/full_tests.py`, the guard as in 2, `agents/reviewer.md`, `full_test_command`, the eval runner with the setups `rules` and
 `plain`, and `junior-price`, `company-label`, `discontinued-product` and `outbox-message`.
@@ -224,11 +232,11 @@ The owner approved rows 1 to 7 as a whole. Row 8 is new.
 | Row | Tests |
 |---|---|
 | 1 and 2 | the parts of `test_plugin.py` about the two skills |
-| 3, 4 and 5 | `test_guard_files.py`, the rest of the agent list in `test_plugin.py`, and most of `test_guard.py` |
+| 3, 4 and 5 | `test_guard_files.py`, the parts of `test_plugin.py` about the agent list and the hook events, and most of `test_guard.py` |
 | 6 | the parts of `test_evals.py` about the two setups and the eight projects |
 
 The cases for push, merge, commit, the test record and text that only mentions them stay in `test_guard.py`. They change only where A, B or
-[the first new point](#new-for-the-owner) changes the answer. All of `test_full_tests.py` stays.
+[the first later point](#also-approved) changes the answer. All of `test_full_tests.py` stays.
 
 ### Before anything is removed: `main` must offer 2.1.0
 
@@ -267,14 +275,14 @@ One pull request each:
 
 1. `main` offers 2.1.0 (pull request 74).
 2. The test script writes the diff and keeps its folder out of commits.
-3. The rules at the start of a session, and the reviewer without Bash.
-4. The two skills and the conductor agent go (rows 1 and 2).
-5. The new guard replaces the old one, together with the agents, `guards/` and keys that only the old one knows (rows 3, 4 and 5). In
+3. The rules at the start of a session and the reviewer without Bash replace the two skills and the conductor agent (rows 1 and 2). Together,
+   because the lean flow needs a reviewer with Bash.
+4. The new guard replaces the old one, together with the agents, `guards/` and keys that only the old one knows (rows 3, 4 and 5). In
    smaller steps CI would fail in between, because the old guard and the list of agents must match.
-6. The evals and the documents (rows 6, 7 and 8); the done criteria move from `FEATURES.md` to the README.
-7. The README, written again for what is left: what it does, what it doesn't, the ways around the guard, the rules to copy, the upgrade.
-8. `3.0.0-rc.5`: the owner uses it on real work, with `--plugin-dir`. Then the external review, and 3.0.0 with the marketplace entry
-   pointing at `main` again.
+5. The evals and the documents (rows 6, 7 and 8); the done criteria move from `FEATURES.md` to the README.
+6. The README, written again for what is left: what it does, what it doesn't, the ways around the guard, the rules to copy, the upgrade.
+7. `3.0.0-rc.5`: the owner uses it on real work, with `--plugin-dir`. Then the external review, and 3.0.0 with the marketplace entry
+   pointing at `main` again. Until then a test fails if `plugin.json` gets a final version while the entry still points at an older tag.
 
 Changes to the guard, and 3.0.0 itself, wait for the external review.
 
