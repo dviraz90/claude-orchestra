@@ -288,9 +288,9 @@ BESIDE_ASK = BLOCK_OPEN | BLOCK_CLOSE | {
     "printf", "pwd", "set", "tail", "test", "true", "wc"}
 BESIDE_ASK_GIT = {"add", "branch", "checkout", "diff", "log", "ls-files", "reset", "rev-parse", "show", "stage", "status", "switch"}
 # Beside `git commit`, these leave the code as it was tested.
-SAME_CODE_GIT = {"add", "commit", "diff", "log", "ls-files", "rev-parse", "show", "stage", "status"}
-COMMIT_PICKS = re.compile(r"-[A-Za-ln-z]*[aiop]|--(all|include|only|patch|interactive|pathspec\S*)(=|$)")
-COMMIT_TAKES_VALUE = re.compile(r"-[A-Za-z]*[mFCct]|--(message|file|author|date|template|reuse-message|reedit-message|fixup|squash|trailer|cleanup)")
+SAME_CODE_GIT = {"add", "branch", "commit", "diff", "log", "ls-files", "rev-parse", "show", "stage", "status"}
+COMMIT_PICKS = re.compile(r"-[^-mFCct]*[aiop]|--(all|include|only|patch|interactive|pathspec\S*)(=|$)")
+COMMIT_TAKES_VALUE = re.compile(r"-[^-mFCct]*[mFCct]|--(message|file|author|date|template|reuse-message|reedit-message|fixup|squash|trailer|cleanup)")
 DEADLINE = time.monotonic() + 7  # for git, in the whole call: a hook that takes over 10 seconds asks nothing
 LOCK_STALE_SECONDS = 30 * 60
 
@@ -1548,11 +1548,15 @@ def same_code(parts: list[list[Segment]]) -> bool:
         words = strip_wrappers(split_redirects(seg)[0])
         if any(re.match(r"GIT_\w+=", w) for w in seg):
             return False
-        if words[:1] == ["cd"] and any("$" in w or "`" in w or w == "-" for w in words[1:]):
-            return False
-        if words and os.path.basename(words[0]) == "git" and (
-                git_sub(words) not in SAME_CODE_GIT or any(re.match(r"-C|--git-dir|--work-tree", w) for w in words[1:words.index(git_sub(words))])):
-            return False
+        if words[:1] == ["cd"] and (len(words) != 2 or re.search(r"^-|[$`*?{[]", words[1])):
+            return False  # a folder the guard doesn't know
+        if words and os.path.basename(words[0]) == "git":
+            sub = git_sub(words)
+            at = words.index(sub) if sub else 0
+            new_branch = (sub, words[at + 1:-1]) in (("switch", ["-c"]), ("checkout", ["-b"]))  # and no start point
+            if (sub not in SAME_CODE_GIT and not new_branch
+                    or any(re.match(r"-C|--git-dir|--work-tree", w) for w in words[1:at])):
+                return False
     return True
 
 

@@ -164,15 +164,19 @@ class FullTests(unittest.TestCase):
         subprocess.run(["git", "init", "-q"], cwd=other, env=ENV, check=True)
         self.assertTrue(self.question(f"git -C {other} commit -m x").startswith(NOT_RUN))
         for command in (f"cd {other} && git commit -m x", "X=../other; cd $X && git commit -m x",
-                        'cd "$(echo ../other)" && git commit -m x', "GIT_DIR=../other/.git git commit -m x"):
+                        'cd "$(echo ../other)" && git commit -m x', "GIT_DIR=../other/.git git commit -m x",
+                        "cd ../oth* && git commit -m x", "cd ../othe? && git commit -m x", "cd ../othe[r] && git commit -m x",
+                        "cd ../{other,} && git commit -m x"):
             self.assertTrue(self.question(command).startswith(NOT_RUN), command)
 
     def test_a_command_that_changes_the_code_before_it_commits(self) -> None:
         self.run_tests()
         for command in ("git switch other && git commit -am x", "git checkout other && git commit --amend -m x",
-                        "git reset -q HEAD~1 && git commit -m x"):
+                        "git reset -q HEAD~1 && git commit -m x", "git switch -c new other && git commit -m x",
+                        "git checkout -b new other && git commit -m x", "git switch -C new && git commit -m x"):
             self.assertTrue(self.question(command).startswith(NOT_RUN), command)
-        for command in ("git status && git commit -m x", "cd . && git commit -m x", "git commit -m \"$(cat <<'E'\nx\nE\n)\""):
+        for command in ("git switch -c new && git commit -m x", "git checkout -b new && git add -A && git commit -m x",
+                        "git branch --show-current && git commit -m x", "git status && git commit -m x", "cd . && git commit -m x", "git commit -m \"$(cat <<'E'\nx\nE\n)\""):
             self.assertTrue(self.question(command).startswith(GREEN), command)
 
     def test_run_control_that_can_not_be_read_still_asks(self) -> None:
@@ -190,9 +194,9 @@ class FullTests(unittest.TestCase):
         self.git("add", "-A")
         self.assertNotIn("changed file", self.question("git commit --allow-empty -m x"))
         for command in ("git add app.py && git commit -m x", "git commit -am x", "git commit --all -m x", "git commit -m x -- app.py",
-                        "git commit -m x app.py", "git commit --message=x app.py"):
+                        "git commit -m x app.py", "git commit --message=x app.py", "git commit -mtest app.py"):
             self.assertIn("The same command picks the files", self.question(command), command)
-        for command in ("git commit -m x -m y", "git commit -sm x", "git commit --author 'a <b>' -F msg"):
+        for command in ("git commit -m x -m y", "git commit -sm x", "git commit -mtest", "git commit --author 'a <b>' -F msg"):
             self.assertNotIn("The same command picks the files", self.question(command), command)
 
     def test_only_a_lean_run_says_it(self) -> None:
