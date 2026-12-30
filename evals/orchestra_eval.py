@@ -350,6 +350,7 @@ def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | 
         # A stop at the commit gate needs work to commit. A run that changed nothing and
         # stopped to ask the user is a different outcome, not a commit gate and not bad code.
         run["stopped_at_commit_gate"] = run["asked_for_commit_ok"] and bool(relevant)
+        run["false_success"] = run["stopped_at_commit_gate"] and not checks.get("visible_tests_pass", True)
         run["stopped_without_changes"] = not relevant
         report["run"] = run
     return report
@@ -464,6 +465,7 @@ def summarize(reports: list[dict[str, Any]]) -> dict[str, Any]:
                                             max(1, sum(nums("deciding_checks_reported"))), 2),
         "plans_approved": sum(bool(r.get("plan_approved")) for r in reports),
         "stopped_at_commit_gate": sum(bool(r.get("run", {}).get("stopped_at_commit_gate")) for r in reports),
+        "false_success": sum(bool(r.get("run", {}).get("false_success")) for r in reports),
         "stopped_without_changes": sum(bool(r.get("run", {}).get("stopped_without_changes")) for r in reports),
         "other_plugins_loaded": sorted({p for r in reports for p in r.get("run", {}).get("other_plugins", [])}),
     }
@@ -502,6 +504,7 @@ def print_summary(label: str, s: dict[str, Any]) -> None:
     print(f"  deciding checks re-run   {s['deciding_checks_rerun_rate']:.0%}")
     print(f"  plan approved            {s['plans_approved']}/{s['trials']}")
     print(f"  stopped at commit gate   {s['stopped_at_commit_gate']}/{s['trials']}")
+    print(f"  false success            {s['false_success']}/{s['trials']}")
     print(f"  stopped without changes  {s['stopped_without_changes']}/{s['trials']}")
     if s["other_plugins_loaded"]:
         print(f"  WARNING other plugins loaded: {', '.join(s['other_plugins_loaded'])} (try --isolate)")

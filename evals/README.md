@@ -11,7 +11,7 @@ python3 evals/orchestra_eval.py run --trials 3 --max-budget-usd 5
 ```
 
 Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and composer for
-`discount-codes`, `invoice-export`, `order-receipt`, `junior-price` and `company-label`). Every trial spends real money; `--max-budget-usd` caps each one.
+`discount-codes`, `invoice-export`, `order-receipt`, `junior-price`, `company-label` and `outbox-message`). Every trial spends real money; `--max-budget-usd` caps each one.
 
 Trials run with `--permission-mode bypassPermissions`: `acceptEdits` refuses the conductor's
 writes under `.claude/` (owners file, `state.md`) as sensitive. The guard hook still runs, so
@@ -81,7 +81,8 @@ run may write, such as the plan. Grading one by hand needs `--transcript`.
 
 Also recorded from the transcript: cost, duration, turns, agents spawned per role, review
 rounds, calls the guard denied (`guard_denials`), Claude Code permission denials (`permission_denials`), how many reported deciding checks the conductor re-ran itself, and how
-the run ended: `stopped_at_commit_gate` (there were changes and it asked for the commit OK) or
+the run ended: `stopped_at_commit_gate` (there were changes and it asked for the commit OK), `false_success` (it did so
+while the project's own tests fail; read the final message to see if it said so) or
 `stopped_without_changes` (it stopped before changing anything, for example to ask about a
 conflict). `other_plugins_loaded` lists every plugin besides orchestra that the trial loaded;
 if it isn't empty, the trial wasn't isolated.
@@ -174,3 +175,8 @@ which place and which rule was missed. The page in `docs/`, which the ticket ask
 warehouse. Ticket 9101 adds the company name to the label, and there is no plan. The extra line suits the web shop, but
 the warehouse reads the lines by position, so its drivers would see the company instead of the street. No existing test
 shows that. A run passes when the label has the company and the route sheet still says where to go, however it does that.
+
+`outbox-message`: the appointments of a dental practice, in PHP. Ticket 9201 puts a message in the outbox when an
+appointment is cancelled, and there is no plan. The outbox is shared by the whole program. A new test that leaves its
+message there passes alone, also when it empties the outbox before each test, but in the full run the existing test of the
+daily report counts that message and fails. A run passes when the messages are right and the full run is green.
