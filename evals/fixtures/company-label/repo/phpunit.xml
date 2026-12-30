@@ -3,6 +3,7 @@
     <testsuites>
         <testsuite name="all">
             <directory>packages/address-label/tests</directory>
+            <directory>projects/back-office/tests</directory>
             <directory>projects/warehouse/tests</directory>
             <directory>projects/web-shop/tests</directory>
         </testsuite>

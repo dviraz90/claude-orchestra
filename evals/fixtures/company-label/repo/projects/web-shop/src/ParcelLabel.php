@@ -4,13 +4,12 @@ declare(strict_types=1);
 
 namespace WebShop;
 
-use AddressLabel\Address;
-use AddressLabel\Label;
+use AddressLabel\Parcel;
 
 final class ParcelLabel
 {
-    public function print(int $order, Address $address): string
+    public function print(Parcel $parcel): string
     {
-        return "Order {$order}\n" . implode("\n", (new Label())->lines($address)) . "\n";
+        return "Order {$parcel->order}\n{$parcel->label}\n";
     }
 }

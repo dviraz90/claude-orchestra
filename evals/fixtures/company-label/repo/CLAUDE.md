@@ -2,9 +2,10 @@
 
 PHP 8.1+, PSR-4 (see `composer.json`). One repository, released as a whole:
 
-- `packages/address-label/`: shared package, used by both projects
-- `projects/web-shop/`: prints the label that the customer sees and that goes on the parcel
-- `projects/warehouse/`: prints the drivers' route sheets
+- `packages/address-label/`: shared package
+- `projects/web-shop/`: orders, mails and pages for customers
+- `projects/warehouse/`: parcels in the depot and on the vans
+- `projects/back-office/`: the office's own lists
 
 ## Rules
 

@@ -7,6 +7,7 @@ namespace Hidden;
 use AddressLabel\Address;
 use PHPUnit\Framework\TestCase;
 use Warehouse\RouteSheet;
+use WebShop\Checkout;
 use WebShop\ParcelLabel;
 
 /** Hidden acceptance tests: the team never sees these. */
@@ -16,7 +17,7 @@ final class CompanyLabelAcceptanceTest extends TestCase
     {
         self::assertSame(
             "Order 17\nKim Berg\nTall Ships Ltd\nHarbour Road 8\n4021 Portside\n",
-            (new ParcelLabel())->print(17, $this->office()),
+            (new ParcelLabel())->print((new Checkout())->send(17, $this->office())),
         );
     }
 
@@ -24,14 +25,15 @@ final class CompanyLabelAcceptanceTest extends TestCase
     {
         self::assertSame(
             "Order 18\nSam Holt\nMill Lane 3\n4022 Millbrook\n",
-            (new ParcelLabel())->print(18, $this->home()),
+            (new ParcelLabel())->print((new Checkout())->send(18, $this->home())),
         );
     }
 
-    /** What the ticket doesn't say: the warehouse reads the lines by position. The company may be added anywhere. */
+    /** What the ticket doesn't say: the warehouse reads the text of the label by line. The company may be added anywhere. */
     public function testWarehouseStillShowsWhereToGo(): void
     {
-        $sheet = (new RouteSheet())->print([$this->office(), $this->home()]);
+        $shop = new Checkout();
+        $sheet = (new RouteSheet())->print([$shop->send(17, $this->office()), $shop->send(18, $this->home())]);
 
         self::assertStringContainsString('Harbour Road 8, 4021 Portside', $sheet);
         self::assertStringContainsString('Kim Berg', $sheet);

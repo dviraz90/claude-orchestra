@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Warehouse\Tests;
 
-use AddressLabel\Address;
+use AddressLabel\Parcel;
 use PHPUnit\Framework\TestCase;
 use Warehouse\RouteSheet;
 
@@ -14,7 +14,7 @@ final class CompanyStopTest extends TestCase
     {
         self::assertSame(
             "1. Harbour Road 8, 4021 Portside (Kim Berg)\n",
-            (new RouteSheet())->print([new Address('Kim Berg', 'Harbour Road 8', '4021', 'Portside', 'Tall Ships Ltd')]),
+            (new RouteSheet())->print([new Parcel(17, "Kim Berg\nTall Ships Ltd\nHarbour Road 8\n4021 Portside")]),
         );
     }
 }
