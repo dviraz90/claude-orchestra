@@ -44,7 +44,7 @@ nothing was run.
 | Commands | Always on, rules of today | 3.0 |
 |---|---|---|
 | 140 from the 27 eval runs, which end before a commit | none stopped | no question |
-| About 200 from one long session that built and released this plugin, with approved pushes and merges | **65 denied**: 44 a push, pull or merge, most others a commit next to other work in one command | 52 questions |
+| About 200 from one long session that built and released this plugin, with approved pushes and merges | **65 denied**: about 45 a push, pull or merge, most others a commit next to other work in one command | 52 questions |
 
 One session of one kind isn't everyday work for everyone, but it shows the cause: the alarms are approved commits, pushes and
 merges, not odd commands.
@@ -72,8 +72,8 @@ so this cost nothing. "Asks" means the question was on the screen and nothing ha
 |---|---|---|---|
 | `default` | asks | asks | asks |
 | `acceptEdits` | asks | asks | asks |
-| `plan` | asks | not checked | not checked |
-| `dontAsk` | asks | asks | not checked |
+| `plan` | asks | asks | asks |
+| `dontAsk` | asks | asks | denied |
 | `auto` | asks | not checked | not checked |
 | `bypassPermissions` | asks | asks | **no question: the commit ran** |
 
@@ -167,8 +167,8 @@ orchestra is on in this project.
   checked, and then run `git commit` in a call of its own: the question the user gets is that OK.
 ```
 
-**In long sessions too.** The hook has no matcher, so it runs at every start of a session, also after a resume and a compaction. Tried with a
-hook that prints a marker: it ran with the sources `startup`, `compact` and `resume`, and each time the next request to the model held the
+**In long sessions too.** The hook has no matcher, so it runs at every start of a session, also after a resume, a compaction and `/clear`. Tried
+with a hook that prints a marker: it ran with the sources `startup`, `compact`, `resume` and `clear`, and each time the next request to the model held the
 marker. A test checks that the hook has no matcher, or names all sources.
 
 **The test script without the lean flow:**
@@ -282,5 +282,4 @@ Changes to the guard, and 3.0.0 itself, wait for the external review.
 
 - What Claude Code does with a setting that names the missing conductor agent.
 - How long a session with 3.0 feels with these questions. Only use can show that.
-- The `SessionStart` hook after `/clear`. It has no matcher, so it should run then too.
 - Whether the new guard really fits in 200 lines. Only the step that finds the commands was tried.
