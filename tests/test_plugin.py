@@ -38,8 +38,11 @@ class Manifests(unittest.TestCase):
         plugin = json.loads((ROOT / ".claude-plugin" / "plugin.json").read_text())
         market = json.loads((ROOT / ".claude-plugin" / "marketplace.json").read_text())
         entry = next(p for p in market["plugins"] if p["name"] == plugin["name"])
-        self.assertEqual(entry["version"], plugin["version"],
-                         "bump the version in plugin.json and marketplace.json together")
+        if entry["source"] == "./":
+            self.assertEqual(entry["version"], plugin["version"],
+                             "bump the version in plugin.json and marketplace.json together")
+        else:  # main holds the next major version, and the marketplace offers a release
+            self.assertEqual(entry["source"]["ref"], "v" + entry["version"])
 
     def test_hooks_point_at_the_guard(self) -> None:
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]

@@ -8,9 +8,12 @@ other directly (agent teams) so the work does not wait on the conductor.
 ## Install (once per machine, then it works in every project)
 
 ```bash
-claude plugin marketplace add dviraz90/claude-orchestra   # or a local path to this folder
+claude plugin marketplace add dviraz90/claude-orchestra
 claude plugin install orchestra@orchestra --scope user
 ```
+
+This installs the stable 2.1.0, which has [its own README](https://github.com/dviraz90/claude-orchestra/blob/v2.1.0/README.md).
+This page describes `main`, where 3.0 is being built. To try that: `claude --plugin-dir <path to a checkout>`.
 
 Optional: turn on agent teams so specialists can message each other directly. In
 `~/.claude/settings.json`:
@@ -325,7 +328,8 @@ plugin cost 3 to 6 times as much. That was one trial each, so it doesn't settle 
 ## Versioning
 
 `version` in `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` is the
-release number; keep the two equal. Claude Code caches each installed plugin by that
+release number; keep the two equal. While 3.0 is being built they differ: `main` holds 3.0, and the marketplace
+entry points at the tag of the stable release, so an install or update gives 2.1.0. Claude Code caches each installed plugin by that
 number, so users only get a change once it ships with a bump.
 
 - **Patch** (1.5.x): fixes that change no behaviour a user relies on.
