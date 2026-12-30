@@ -7,29 +7,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit|SubagentHandback|SendMessage|Agent",
-        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]
-      }
-    ],
-    "PostToolUse": [
-      {
-        "matcher": "Bash|TaskStop",
-        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]
-      }
-    ],
-    "PostToolUseFailure": [
-      {
-        "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]
-      }
-    ],
-    "SubagentStart": [
-      {
-        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]
-      }
-    ],
-    "SubagentStop": [
-      {
+        "matcher": "Bash|Edit|Write|MultiEdit|NotebookEdit",
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/orchestra_guard.py\"", "timeout": 10 }]
       }
     ]
