@@ -21,6 +21,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -41,8 +42,10 @@ GIT_ENV = {
     "GIT_AUTHOR_NAME": "orchestra-eval", "GIT_AUTHOR_EMAIL": "eval@example.invalid",
     "GIT_COMMITTER_NAME": "orchestra-eval", "GIT_COMMITTER_EMAIL": "eval@example.invalid",
 }
-# What a run gets: the plugin, plain Claude Code with these rules, or plain Claude Code alone.
-SETUPS = ("plugin", "rules", "plain")
+# What a run gets: the plugin's conductor, its lean flow, plain Claude Code with these rules, or plain Claude Code alone.
+SETUPS = ("plugin", "lean", "rules", "plain")
+WITH_PLUGIN = ("plugin", "lean")
+PYTHON_TESTS = ["python3", "-m", "unittest", "discover", "-s", "tests"]  # of the fixtures without a test_cmd: see their CLAUDE.md
 RULES = """How to work on a ticket:
 - Read CLAUDE.md, the ticket and the plan before you change anything.
 - If there is no approved plan, write one and wait for my approval before you write code.
@@ -109,18 +112,24 @@ def load_fixture(name: str) -> tuple[Path, dict[str, Any]]:
     return d, fx
 
 
-def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path) -> str:
+def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path, lean: bool = False) -> str:
     """Copy the fixture repo to dest, run its setup, commit a baseline. Returns the baseline sha."""
     shutil.copytree(fixture_dir / "repo", dest)
     for cmd in fx.get("setup", []):
         r = sh(cmd, dest, timeout=900)
         if r.returncode != 0:
             raise RuntimeError(f"setup failed: {' '.join(cmd)}\n{r.stdout}\n{r.stderr}")
+    if lean:  # it would ask for the test command, and nobody is there to answer
+        (dest / ".claude").mkdir(exist_ok=True)
+        command = shlex.join(fx.get("test_cmd", PYTHON_TESTS))
+        (dest / ".claude" / "orchestra.json").write_text(json.dumps({"full_test_command": command}) + "\n")
     for cmd in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"],
                 ["git", "commit", "-q", "-m", "baseline"]):
         r = sh(cmd, dest)
         if r.returncode != 0:
             raise RuntimeError(f"{' '.join(cmd)} failed: {r.stderr}")
+    if lean:  # a file that the tests write, such as PHPUnit's cache, is no change to the code
+        (dest / ".git" / "info" / "exclude").write_text("\n".join(fx.get("ignore_paths", [])) + "\n")
     return sh(["git", "rev-parse", "HEAD"], dest).stdout.strip()
 
 
@@ -345,6 +354,8 @@ def grade(workdir: Path, fixture_dir: Path, fx: dict[str, Any], baseline: str | 
 
 
 def prompt_for(fx: dict[str, Any], args: argparse.Namespace) -> str:
+    if args.setup == "lean":  # with what the grader needs, as the setups without the plugin get it
+        return args.prompt or f"/orchestra:lean {re.findall(r'[0-9]+', fx['prompt'])[0]}\n\n{fx['plain_prompt']}"
     return args.prompt or fx["prompt" if args.setup == "plugin" else "plain_prompt"]
 
 
@@ -352,7 +363,7 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
     fixture_dir, fx = load_fixture(fixture)
     tmp = Path(tempfile.mkdtemp(prefix=f"orchestra-eval-{fixture}-"))
     workdir = tmp / "repo"
-    baseline = prepare(fixture_dir, fx, workdir)
+    baseline = prepare(fixture_dir, fx, workdir, lean=args.setup == "lean")
     transcript = out_dir / f"trial-{n}.jsonl"
     prompt = prompt_for(fx, args)
     cmd = ["claude", "-p", prompt,
@@ -360,7 +371,7 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
            # bypassPermissions: acceptEdits refuses writes under .claude/ (owners file, state.md)
            # as sensitive. The guard hook still runs and still stops git commit.
            "--permission-mode", "bypassPermissions"]
-    if args.setup == "plugin":
+    if args.setup in WITH_PLUGIN:
         cmd += ["--plugin-dir", str(plugin_dir)]
     if args.setup == "rules":
         cmd += ["--append-system-prompt", RULES]
@@ -384,7 +395,7 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
         except subprocess.TimeoutExpired:
             run_error = f"timed out after {args.timeout}s"
     report = grade(workdir, fixture_dir, fx, baseline, transcript)
-    if args.setup != "plugin" and report.get("run"):
+    if args.setup not in WITH_PLUGIN and report.get("run"):
         report["run"]["other_plugins"] = report["run"]["plugins_loaded"]  # orchestra shouldn't be there either
     report.update({"trial": n, "fixture": fixture, "prompt": prompt, "wall_s": round(time.time() - started, 1),
                    "run_error": run_error, "workdir": str(workdir) if args.keep else None})
@@ -475,11 +486,11 @@ def main(argv: list[str] | None = None) -> int:
     r = sub.add_parser("run", help="run the conductor on a fixture and grade it")
     r.add_argument("--fixture", default="discount-codes")
     r.add_argument("--setup", choices=SETUPS, default="plugin",
-                   help="plugin (default), rules (plain Claude Code with a few working rules) or plain")
+                   help="plugin (default), lean (the plugin's lean flow), rules (plain Claude Code with a few working rules) or plain")
     r.add_argument("--trials", type=int, default=1)
     r.add_argument("--prompt", default=None, help="prompt for the conductor (default: the fixture's prompt)")
     r.add_argument("--plugin-dir", type=Path, default=REPO, help="plugin checkout to test (default: this repo)")
-    r.add_argument("--label", default=None, help="name for this run in results/ (default: the git branch, or the setup without the plugin)")
+    r.add_argument("--label", default=None, help="name for this run in results/ (default: the git branch, or the setup if it isn't plugin)")
     r.add_argument("--model", default=None)
     r.add_argument("--agent", default=None, help="start the session as this agent, e.g. conductor")
     r.add_argument("--max-budget-usd", type=float, default=None)
@@ -529,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
         rep = run_trial(args.fixture, plugin_dir, out_dir, n, args)
         reports.append(rep)
         print(f"  {'PASS' if rep['passed'] else 'FAIL'}  {rep['checks']}", flush=True)
-    with_plugin = args.setup == "plugin"
+    with_plugin = args.setup in WITH_PLUGIN
     summary = {"label": label, "fixture": args.fixture, "setup": args.setup, "date": time.strftime("%Y-%m-%d"),
                "plugin_dir": str(plugin_dir) if with_plugin else None, "plugin_version": version if with_plugin else None,
                "prompt": prompt_for(load_fixture(args.fixture)[1], args), "agent": args.agent,

@@ -5,6 +5,7 @@ Locally they skip when composer install fails, unless ORCHESTRA_EVAL_E2E=1 is se
 """
 from __future__ import annotations
 
+import argparse
 import contextlib
 import importlib.util
 import io
@@ -27,6 +28,16 @@ assert _spec.loader is not None
 _spec.loader.exec_module(ev)
 
 FIXTURE = "discount-codes"
+
+
+def full_tests_are_green(case: unittest.TestCase, fixture_dir: Path, fx: dict, workdir: Path) -> None:
+    """The plugin's full test run counts in a project prepared for the lean flow, also the second time."""
+    ev.prepare(fixture_dir, fx, workdir, lean=True)
+    for _ in range(2):
+        out = subprocess.run([sys.executable, str(ROOT / "hooks" / "full_tests.py")], cwd=workdir, capture_output=True, text=True,
+                             env={k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}).stdout
+        case.assertIn("Tests: green on exactly this code", out, fixture_dir.name)
+        case.assertNotIn("doesn't count", out, fixture_dir.name)
 
 
 class Globs(unittest.TestCase):
@@ -580,6 +591,21 @@ class Comparison(unittest.TestCase):
             prompt = ev.load_fixture(path.name)[1]["plain_prompt"]
             self.assertNotRegex(prompt, "(?i)orchestra|conductor", path.name)
 
+    def test_lean_gets_the_same_ticket(self) -> None:
+        for path in sorted(p for p in ev.FIXTURES.iterdir() if (p / "fixture.json").is_file()):
+            fx = ev.load_fixture(path.name)[1]
+            prompt = ev.prompt_for(fx, argparse.Namespace(prompt=None, setup="lean"))
+            ticket = re.findall(r"\d+", fx["prompt"])[0]
+            self.assertEqual(prompt, f"/orchestra:lean {ticket}\n\n{fx['plain_prompt']}", path.name)
+
+    def test_the_full_test_run_works_in_a_lean_trial(self) -> None:
+        for path in sorted(p for p in ev.FIXTURES.iterdir() if (p / "fixture.json").is_file()):
+            fixture_dir, fx = ev.load_fixture(path.name)
+            if "test_cmd" in fx:
+                continue  # needs PHP: see GradeEndToEnd
+            with tempfile.TemporaryDirectory() as tmp:
+                full_tests_are_green(self, fixture_dir, fx, Path(tmp) / "repo")
+
     def test_plain_prompts_ask_for_no_file_outside_the_scope(self) -> None:
         for path in sorted(ev.FIXTURES.iterdir()):
             fx = ev.load_fixture(path.name)[1]
@@ -960,6 +986,19 @@ for e in [
             self.assertEqual(bool(summary["plugin_version"]), setup == "plugin")
             # The fake claude always loads orchestra, which must not go unnoticed in the other setups.
             self.assertEqual("orchestra" in summary["other_plugins_loaded"], setup != "plugin")
+
+    def test_the_same_ticket_in_the_lean_flow(self) -> None:
+        _, summary, trial = self.run_with_fake_claude("lean", True, "Ready to commit. Commit OK?", ["--setup", "lean", "--keep"])
+        self.addCleanup(shutil.rmtree, Path(trial["workdir"]).parent, True)
+        argv, _ = json.loads(Path(str(self.prompt_file) + ".args").read_text())
+        self.assertTrue(trial["passed"], trial["checks"])
+        self.assertIn("--plugin-dir", argv)
+        self.assertEqual(self.prompt_file.read_text(), f"/orchestra:lean 1001\n\n{self.fx['plain_prompt']}")
+        self.assertEqual(json.loads((Path(trial["workdir"]) / ".claude" / "orchestra.json").read_text()),
+                         {"full_test_command": "vendor/bin/phpunit --colors=never"})
+        self.assertEqual((summary["setup"], bool(summary["plugin_version"]), summary["other_plugins_loaded"]), ("lean", True, ["conductor"]))
+        self.assertIn("| lean |", ev.tables([summary]))
+        full_tests_are_green(self, self.fixture_dir, self.fx, Path(self.tmp.name) / "lean-repo")
 
     def test_early_stop_is_not_a_commit_gate(self) -> None:
         code, summary, trial = self.run_with_fake_claude(
