@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<phpunit bootstrap="vendor/autoload.php" colors="false" failOnWarning="true">
+    <testsuites>
+        <testsuite name="all">
+            <directory>packages/address-label/tests</directory>
+            <directory>projects/warehouse/tests</directory>
+            <directory>projects/web-shop/tests</directory>
+        </testsuite>
+    </testsuites>
+</phpunit>

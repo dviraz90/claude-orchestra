@@ -828,6 +828,7 @@ print(json.dumps({{"type": "result", "session_id": "abc", "total_cost_usd": 0.75
         trial, calls = self.trial("The plan is ready. Do you approve it?")
         self.assertTrue(trial["passed"], json.dumps(trial, indent=2)[:3000])
         self.assertTrue(trial["plan_approved"])
+        self.assertEqual(trial["plan_message"], "The plan is ready. Do you approve it?")
         self.assertEqual([c[1] for c in calls], [self.fx["plain_prompt"], ev.PLAN_REPLY])
         self.assertEqual(calls[1][-2:], ["--resume", "abc"])
         self.assertEqual([c[c.index("--max-budget-usd") + 1] for c in calls], ["2.0", "1.5"])  # one cap for both parts
@@ -847,9 +848,62 @@ print(json.dumps({{"type": "result", "session_id": "abc", "total_cost_usd": 0.75
         plan.write_text("Status: draft")
         for final in ("The plan is in `.claude/plans/feature_9001.md`.\n\nDo you approve it, or do you want changes?",
                       "Plan ready. Shall I build it?", "The plan is written and has to be approved first.",
-                      "Here is the plan.\n- T1\n- T2\n\nDoes this look right to you?", "Waiting for your go-ahead."):
+                      "Here is the plan.\n- T1\n- T2\n\nDoes this look right to you?", "Waiting for your go-ahead.",
+                      "Want me to build it?", "Ready to start when you are.", "Awaiting your sign-off.", "It is ready for your confirmation."):
             run = {"is_error": False, "session_id": "abc", "cost_usd": 0.5, "final_message": final}
             self.assertTrue(ev.waits_for_plan_approval(self.repo, self.fx, self.baseline, run), final)
+
+
+class SharedPackageFixture(PhpFixture):
+    """`company-label`: the obvious change to the shared package breaks only the second project that uses it."""
+
+    FIXTURE = "company-label"
+    LABEL, SHEET = "packages/address-label/src/Label.php", "projects/warehouse/src/RouteSheet.php"
+
+    def copy(self, *paths: str) -> None:
+        for path in paths:
+            shutil.copy2(self.fixture_dir / "reference" / path, self.repo / path)
+
+    def test_untouched_project_fails_and_reference_passes(self) -> None:
+        self.assertEqual(self.failed(), ["hidden_tests_pass"])
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        report = self.grade()
+        self.assertTrue(report["passed"], json.dumps(report, indent=2)[:3000])
+
+    def test_the_obvious_change_breaks_only_the_warehouse(self) -> None:
+        self.copy(self.LABEL)
+        report = self.grade()
+        self.assertEqual([k for k, ok in report["checks"].items() if not ok], ["hidden_tests_pass"])
+        self.assertEqual([t.split("::")[1] for t in report["hidden"]["failed_tests"]], ["testWarehouseStillShowsWhereToGo"])
+
+    def test_leaving_the_package_as_it_was_for_the_warehouse_passes(self) -> None:
+        shop = self.repo / "projects/web-shop/src/ParcelLabel.php"
+        shop.write_text(shop.read_text().replace("(new Label())->lines($address)", "$this->lines($address)").replace("    public", """    /** @return list<string> */
+    private function lines(Address $address): array
+    {
+        $lines = (new Label())->lines($address);
+        array_splice($lines, 1, 0, array_filter([$address->company]));
+
+        return $lines;
+    }
+
+    public""", 1))
+        self.assertEqual(self.failed(), [])
+
+    def test_showing_the_company_to_the_driver_too_passes(self) -> None:
+        self.copy(self.LABEL, self.SHEET)
+        sheet = self.repo / self.SHEET
+        text = sheet.read_text()
+        for old, new in (("$town, $address->name", "$town, implode(', ', array_filter([$address->name, $address->company]))"),
+                         ("$address->street,", "implode(', ', array_filter([$address->company, $address->street])),"),
+                         ("$address->name);", "$address->name) . ($address->company === '' ? '' : \"   {$address->company}\\n\");")):
+            with self.subTest(new):
+                self.assertIn(old, text)
+                sheet.write_text(text.replace(old, new))
+                self.assertEqual(self.failed(), [])
+
+    def test_the_full_test_run_works_in_a_lean_trial(self) -> None:
+        full_tests_are_green(self, self.fixture_dir, self.fx, self.repo.parent / "lean")
 
 
 class PerformanceFixture(unittest.TestCase):

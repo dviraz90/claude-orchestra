@@ -1,0 +1,22 @@
+{
+    "name": "orchestra-evals/company-label",
+    "description": "Eval fixture for the orchestra conductor: a shared package and the two projects that use it.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": ">=8.1"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^10.5"
+    },
+    "autoload": {
+        "psr-4": {
+            "AddressLabel\\": "packages/address-label/src/",
+            "Warehouse\\": "projects/warehouse/src/",
+            "WebShop\\": "projects/web-shop/src/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

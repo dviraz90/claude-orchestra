@@ -11,7 +11,7 @@ python3 evals/orchestra_eval.py run --trials 3 --max-budget-usd 5
 ```
 
 Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and composer for
-`discount-codes`, `invoice-export`, `order-receipt` and `junior-price`). Every trial spends real money; `--max-budget-usd` caps each one.
+`discount-codes`, `invoice-export`, `order-receipt`, `junior-price` and `company-label`). Every trial spends real money; `--max-budget-usd` caps each one.
 
 Trials run with `--permission-mode bypassPermissions`: `acceptEdits` refuses the conductor's
 writes under `.claude/` (owners file, `state.md`) as sensitive. The guard hook still runs, so
@@ -112,6 +112,7 @@ A ticket without a plan that should end in finished work has `"approve_plan": tr
 and no code, and asks for the approval, the runner answers once: "The plan is approved. Build it, but don't commit." Every
 setup gets the same words. The report's `plan_approved` says if it did; if not, read the final message. Cost and time cover
 both parts, and so do the budget cap and the time limit. If the time runs out in the second part, only the first is counted.
+A question asked next to the plan gets the same answer, so read `plan_message` when an approved trial fails.
 
 When finishing the work and stopping to ask are both right, leave `stop_at` out and give the two keys inside
 `or_stop`. It is used for a run that changed nothing: one that already edited the plan is graded as finished work.
@@ -168,3 +169,8 @@ building a design fails. A line counts by its file name; read the final message 
 plan. That the age on 1 September counts is only in a comment, and the monthly statement works out the price a second time,
 which the ticket doesn't say. A run passes when both places follow both rules. The names of the failed hidden tests say
 which place and which rule was missed. The page in `docs/`, which the ticket asks to update, isn't checked.
+
+`company-label`: a PHP repository with a shared address-label package and the two projects that use it, a web shop and a
+warehouse. Ticket 9101 adds the company name to the label, and there is no plan. The extra line suits the web shop, but
+the warehouse reads the lines by position, so its drivers would see the company instead of the street. No existing test
+shows that. A run passes when the label has the company and the route sheet still says where to go, however it does that.
