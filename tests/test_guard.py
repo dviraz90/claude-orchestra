@@ -792,6 +792,42 @@ class LostWork(GuardCase):
             self.assertEqual(self.bash(role, "git branch --list"), "allow")
 
 
+class MergesThroughApi(GuardCase):
+    """`gh api` can merge like `gh pr merge`; reading with it stays free."""
+
+    MERGES = ("gh pr merge 5", "gh api -X PUT repos/a/b/pulls/5/merge", "gh api -XPUT repos/a/b/pulls/5/merge",
+              "gh api --method PUT /repos/a/b/pulls/5/merge", "gh api repos/a/b/pulls/5/merge --method=PUT -f merge_method=squash",
+              "gh api -iX put repos/a/b/pulls/5/merge", "gh api -X PUT repos/{owner}/{repo}/pulls/5/merge",
+              "gh api -X PUT 'repos/a/b/pulls/5/merge?x=1'", "gh api -X PUT https://api.github.com/repos/a/b/pulls/5/merge",
+              "gh api -X PUT $R/pulls/5/merge", "gh api -X PUT repos/a/b/pulls/$N/merge", "gh api -X=PUT repos/a/b/pulls/5/merge",
+              "gh api -X POST repos/a/b/merges -f base=main -f head=x", "gh api repos/a/b/merges -f base=main -f head=x",
+              "gh api repos/a/b/merges --input body.json", "gh api -X $M repos/a/b/pulls/5/merge",
+              "cd src && gh api -X PUT repos/a/b/pulls/5/merge", "bash -c 'gh api -X PUT repos/a/b/pulls/5/merge'")
+    FREE = ("gh api repos/a/b/pulls/5", "gh api repos/a/b/pulls/5/merge", "gh api -X GET repos/a/b/pulls/5/merge",
+            "gh api -XGET repos/a/b/pulls/5/merge -f x=1", "gh api repos/a/b/pulls?state=open --jq '.[].merged_at'",
+            "gh api -X PATCH repos/a/b/pulls/5 -f body=x", "gh api repos/a/b/issues/5/comments -f body='see repos/a/b/pulls/5/merge'",
+            "gh api -X POST repos/a/b/issues -f title=merge", "gh api -X PUT repos/a/b/pulls/5/merge-notes",
+            "gh api -X PUT repos/a/b/contents/pulls/5/merge.md", "echo 'gh api -X PUT repos/a/b/pulls/5/merge'")
+
+    def test_no_agent_merges(self) -> None:
+        self.start_run()
+        for role in (None, "builder", "scout"):
+            for cmd in self.MERGES:
+                with self.subTest(role=role, cmd=cmd):
+                    self.assertEqual(self.bash(role, cmd), "deny")
+
+    def test_reading_and_other_calls_stay_free(self) -> None:
+        self.start_run()
+        for cmd in self.FREE:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(None, cmd), "allow")
+
+    def test_without_a_run_nothing_changes(self) -> None:
+        for cmd in self.MERGES:
+            with self.subTest(cmd=cmd):
+                self.assertEqual(self.bash(None, cmd), "allow")
+
+
 class Registration(GuardCase):
     """Agents that aren't orchestra's, during a run: registered ones get their guards, others are read-only."""
 

@@ -246,6 +246,7 @@ SQL_WRITE = re.compile(
     re.IGNORECASE,
 )
 DENY_GIT_ALL = {"push", "merge", "pull"}
+MERGE_ENDPOINT = re.compile(r"(https://[^/]+/)?/?([^/=\s]+/)+(pulls/[^/]+/merge|merges)/?(\?.*)?")
 GIT_MUTATING = {
     "add", "stage", "commit", "rm", "mv", "reset", "checkout", "restore", "switch",
     "stash", "rebase", "cherry-pick", "revert", "tag", "clean", "am", "apply",
@@ -1453,6 +1454,18 @@ def opens_pull_request(words: list[str]) -> bool:
     return rest[:2] in (["pr", "create"], ["pr", "new"]) and not dry and "--help" not in rest[2:3]
 
 
+def merges(words: list[str]) -> bool:
+    """`gh pr merge`, and the two GitHub endpoints that merge, called through `gh api` with anything but a read."""
+    if words[1:3] == ["pr", "merge"]:
+        return True
+    if words[1:2] != ["api"] or not any(MERGE_ENDPOINT.fullmatch(w) for w in words[2:]):
+        return False
+    methods = option_values(words, "i", "X", "--method")
+    if methods:
+        return methods[-1].lstrip("=").upper() not in ("GET", "HEAD")
+    return any(re.match(r"-[fF]|--(field|raw-field|input)\b", w) for w in words[2:])  # these make it a POST
+
+
 def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
     targets = [tgt for op, tgt in redirs
                if op.startswith(">") or op in ("&>", "&>>", "<>")]
@@ -1656,7 +1669,7 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                 decisions.append(("ask", f"orchestra guard: this git {sub} can throw work away and needs the user's approval.")
                                  if role is None else
                                  ("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
-        if name == "gh" and len(words) > 2 and words[1] == "pr" and words[2] == "merge":
+        if name == "gh" and merges(words):
             decisions.append(("deny", "orchestra guard: no agent merges."))
         if name == "gh" and opens_pull_request(words):
             decisions.append(("ask", "orchestra guard: opening a pull request needs the user's approval.") if role is None else
