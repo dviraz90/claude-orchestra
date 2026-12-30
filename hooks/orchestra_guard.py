@@ -130,7 +130,7 @@ def git_command(words: list[str]) -> tuple[str, list[str], bool]:
     at = 1
     while at < len(words) and words[at].startswith("-"):
         at += 2 if words[at] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
-    return "".join(words[at:at + 1]), words[at + 1:], any(re.match(r"-C|--git-dir|--work-tree|core\.worktree", w, re.I) for w in words[1:at])
+    return "".join(words[at:at + 1]), words[at + 1:], any(re.match(r"-C|--git-dir|--work-tree|(?i:core\.worktree)", w) for w in words[1:at])
 
 
 MERGE_ENDPOINT = re.compile(r"(https://[^/]+/)?/?(repos/[^/=\s]+/[^/=\s]+|(repos/)?[^/=\s$]*\$[^=\s]*)/(pulls/[^/]+/merge|merges)/?(\?.*)?")
