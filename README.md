@@ -69,6 +69,16 @@ To run only one step, name it:
 /orchestra:conductor feedback 1234
 ```
 
+**The lean flow** (new in 3.0, still being measured) is a cheaper way to take one ticket from plan to commit:
+
+```
+/orchestra:lean 1234
+```
+
+The main session does the work itself. One independent reviewer checks the diff, [a script](#full-test-run) runs the
+full tests, and you approve the plan and the commit. For risky work, such as money, permissions or data, the reviewer checks the plan
+too. A small, safe fix goes without a plan and a reviewer.
+
 The plan lives in `.claude/plans/feature_<ticket>.md`. File ownership for builders is in
 `.claude/orchestra-owners`. Run state is in `.claude/orchestra/` (the conductor excludes this
 folder from git locally).
