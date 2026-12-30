@@ -1455,8 +1455,10 @@ def opens_pull_request(words: list[str]) -> bool:
 
 
 def merges(words: list[str]) -> bool:
-    """`gh pr merge`, and the two GitHub endpoints that merge, called through `gh api` with anything but a read."""
+    """`gh pr merge`, and the same through `gh api`: the two endpoints that merge, with anything but a read, and GraphQL."""
     if words[1:3] == ["pr", "merge"]:
+        return True
+    if words[1:2] == ["api"] and "graphql" in words[2:] and any(re.search(r"\bmergePullRequest\b", w) for w in words[2:]):
         return True
     if words[1:2] != ["api"] or not any(MERGE_ENDPOINT.fullmatch(w) for w in words[2:]):
         return False
