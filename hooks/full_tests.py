@@ -4,7 +4,7 @@
     python3 full_tests.py      from the project; the command is `full_test_command` in .claude/orchestra.json
 
 The record holds a hash of the code that was tested. The guard reads it at `git commit`, and denies
-every other write to it.
+every other write to it. The change itself goes to a file for the reviewer, from the same snapshot.
 """
 from __future__ import annotations
 
@@ -23,6 +23,8 @@ CONFIG = ".claude/orchestra.json"
 KEY = "full_test_command"
 RECORD = ".claude/orchestra/tests.json"
 LOG = ".claude/orchestra/tests.log"
+DIFF = ".claude/orchestra/review.diff"
+MAIN_BRANCHES = ["origin/HEAD", "origin/main", "origin/master", "main", "master"]
 NOT_CODE = [".claude/orchestra", ".claude/plans"]  # run state and plans may change after the tests
 NOT_RUN = "Tests: not run on this code"
 TAIL_LINES = 20
@@ -35,10 +37,37 @@ def git(root: Path, *args: str, deadline: float | None = None, env: dict[str, st
                           check=True, capture_output=True, text=True, errors="surrogateescape").stdout
 
 
-def tree_hash(root: Path, deadline: float | None = None) -> str | None:
+def diff_base(root: Path) -> str:
+    """The commit where this branch left the main branch. The last commit if there is no main branch to compare with."""
+    for branch in MAIN_BRANCHES:
+        try:
+            return git(root, "merge-base", "HEAD", branch).strip()
+        except subprocess.CalledProcessError:
+            pass
+    try:
+        return git(root, "rev-parse", "--verify", "HEAD").strip()
+    except subprocess.CalledProcessError:  # no commit yet: everything is new
+        return git(root, "hash-object", "-t", "tree", os.devnull).strip()
+
+
+def keep_out_of_commits(root: Path) -> None:
+    """Has git ignore the folder with the record, in this clone only."""
+    folder = os.path.dirname(RECORD)
+    try:
+        exclude = root / git(root, "rev-parse", "--git-path", "info/exclude").strip()
+        if subprocess.run(["git", "check-ignore", "-q", "--no-index", RECORD], cwd=root, capture_output=True).returncode == 1:
+            exclude.parent.mkdir(exist_ok=True)
+            text = exclude.read_text() if exclude.exists() else ""
+            exclude.write_text(text + ("\n" if text and not text.endswith("\n") else "") + f"**/{folder}/\n")
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass  # no git repository
+
+
+def tree_hash(root: Path, deadline: float | None = None, diff_from: str | None = None) -> str | None:
     """Hash of the repository's files as they are now, also untracked ones, but not ignored ones.
 
-    Works on a copy of the index, so nothing is staged or stored. None if git can't tell in time."""
+    Works on a copy of the index, so nothing is staged or stored. None if git can't tell in time.
+    With `diff_from`, a commit, it also writes what changed since then to DIFF."""
     try:
         index, objects = (root / p for p in git(root, "rev-parse", "--git-path", "index", "--git-path", "objects",
                                                 deadline=deadline).splitlines())
@@ -50,7 +79,11 @@ def tree_hash(root: Path, deadline: float | None = None) -> str | None:
                    "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(objects.resolve())}
             git(root, "add", "-A", "--", ":/", deadline=deadline, env=env)
             git(root, "rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--", *NOT_CODE, deadline=deadline, env=env)
-            return git(root, "write-tree", deadline=deadline, env=env).strip()
+            tree = git(root, "write-tree", deadline=deadline, env=env).strip()
+            if diff_from:
+                git(root, "diff", "--no-color", "--no-ext-diff", "--no-relative", f"--output={root / DIFF}", diff_from, tree,
+                    "--", ":/", *(f":(exclude){p}" for p in NOT_CODE), env=env)
+            return tree
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
 
@@ -102,10 +135,17 @@ def main() -> int:
     if not isinstance(command, str) or not command.strip():
         print(f'No full test command. Ask the user for it and save it in {CONFIG}: {{"{KEY}": "..."}}')
         return 2
-    record, log = root / RECORD, root / LOG
+    record, log, diff = root / RECORD, root / LOG, root / DIFF
     record.parent.mkdir(parents=True, exist_ok=True)
-    record.unlink(missing_ok=True)  # a run that is cut off leaves no record
-    tree, started = tree_hash(root), time.time()
+    for old in (record, diff):
+        old.unlink(missing_ok=True)  # a run that is cut off leaves no record
+    keep_out_of_commits(root)
+    started = time.time()
+    try:
+        base = diff_base(root)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        base = None  # no git repository
+    tree = tree_hash(root, diff_from=base)
     with open(log, "wb") as out:  # pipefail: `tests | tail` is red when the tests are
         code = subprocess.run(["bash", "-o", "pipefail", "-c", command], cwd=root, stdin=subprocess.DEVNULL,
                               stdout=out, stderr=subprocess.STDOUT).returncode
@@ -117,6 +157,8 @@ def main() -> int:
         record.write_text(json.dumps(result, indent=1) + "\n")
     print("\n".join(result["tail"]))
     print(f"\n{result_line(result)} (`{command}`, {result['seconds']} s, all output in {LOG})")
+    if base and diff.exists():
+        print(f"The change since {base[:10]}, for the reviewer: {DIFF}")
     if tree is None:
         print("Not recorded: git could not read the project's files.")
     elif tree != tree_hash(root):
