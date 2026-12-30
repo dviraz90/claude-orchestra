@@ -246,7 +246,7 @@ SQL_WRITE = re.compile(
     re.IGNORECASE,
 )
 DENY_GIT_ALL = {"push", "merge", "pull"}
-MERGE_ENDPOINT = re.compile(r"(https://[^/]+/)?/?([^/=\s]+/)+(pulls/[^/]+/merge|merges)/?(\?.*)?")
+MERGE_ENDPOINT = re.compile(r"(https://[^/]+/)?/?(repos/[^/=\s]+/[^/=\s]+|[^/=\s]*\$[^=\s]*)/(pulls/[^/]+/merge|merges)/?(\?.*)?")
 GIT_MUTATING = {
     "add", "stage", "commit", "rm", "mv", "reset", "checkout", "restore", "switch",
     "stash", "rebase", "cherry-pick", "revert", "tag", "clean", "am", "apply",
@@ -1465,7 +1465,7 @@ def merges(words: list[str]) -> bool:
     methods = option_values(words, "i", "X", "--method")
     if methods:
         return methods[-1].lstrip("=").upper() not in ("GET", "HEAD")
-    return any(re.match(r"-[fF]|--(field|raw-field|input)\b", w) for w in words[2:])  # these make it a POST
+    return any(re.match(r"-i?[fF]|--(field|raw-field|input)\b", w) for w in words[2:])  # these make it a POST
 
 
 def write_targets(words: list[str], redirs: list[tuple[str, str]]) -> list[str]:
