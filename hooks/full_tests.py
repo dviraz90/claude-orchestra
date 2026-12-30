@@ -4,7 +4,7 @@
     python3 full_tests.py      from the project; the command is `full_test_command` in .claude/orchestra.json
 
 The record holds a hash of the code that was tested. The guard reads it at `git commit`, and denies
-every other write to it. The change itself goes to a file for the reviewer, from the same snapshot.
+other writes to it. The change itself goes to a file for the reviewer, from the same snapshot.
 """
 from __future__ import annotations
 
@@ -127,9 +127,9 @@ def left_out(root: Path, deadline: float) -> int:
     return sum(entry[1] != " " for entry in status.split("\0") if entry)
 
 
-def project() -> Path | None:
+def project(folder: str | None = None) -> Path | None:
     """The project's folder: this one or the nearest above it that has the settings file."""
-    start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).resolve()
+    start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or folder or os.getcwd()).resolve()
     return next((p for p in [start, *start.parents] if (p / CONFIG).is_file()), None)
 
 

@@ -49,6 +49,13 @@ class SessionStart(unittest.TestCase):
         self.assertIn(".claude/orchestra/review.diff", rules)
         self.assertIn('".claude/orchestra/review.diff"', (ROOT / "hooks" / "full_tests.py").read_text())
 
+    def test_it_names_the_keys_that_no_longer_work(self) -> None:
+        (self.root / ".claude/orchestra.json").write_text('{"full_test_command": "true", "extra_approval_paths": [], "tdd": true}')
+        self.assertIn("do nothing since orchestra 3.0: extra_approval_paths, tdd.", self.start())
+        for text in ('{"full_test_command": "true"}', "{}", "5", "{ broken"):
+            (self.root / ".claude/orchestra.json").write_text(text)
+            self.assertNotIn("do nothing", self.start())
+
     def test_the_rules_stay_short(self) -> None:
         (self.root / ".claude/orchestra.json").write_text("{}")
         self.assertLessEqual(len(self.start().split()), 170)

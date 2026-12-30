@@ -1,1 +1,0 @@
-{ "checks": ["git", "sensitive-files", "dependencies", "deploy", "deciding-check"] }

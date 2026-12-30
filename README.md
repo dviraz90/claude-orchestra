@@ -1,7 +1,7 @@
 # orchestra: a guard, a test script and a reviewer for Claude Code
 
-**`main` is between two versions.** 3.0 is being built here, one step at a time ([the plan](PLAN.md)). The conductor and the lean flow
-are gone; what this page says below *What's inside* still describes the old guard and agents, until they go too.
+**`main` is between two versions.** 3.0 is being built here, one step at a time ([the plan](PLAN.md)). The conductor, the lean flow, the
+specialists and their guards are gone; the evals and this page still follow.
 
 ## Install (once per machine, then it works in every project)
 
@@ -33,132 +33,50 @@ approval and the commit wasn't tested, and the value of the reviewer wasn't meas
 
 | Path | What |
 |---|---|
-| `agents/*.md` | 12 specialists: scout, planner, test-author, builder, tester, reviewer, auditor, debugger, docs-keeper, data-finder, scribe, assessor. Two general ones, specialist-reader and specialist-writer, are for agents the conductor designs |
-| `hooks/orchestra_guard.py` | The guard hook (PreToolUse, PostToolUse, PostToolUseFailure, SubagentStart, SubagentStop) |
+| `agents/reviewer.md` | The reviewer. It can only read |
+| `hooks/orchestra_guard.py` | The guard: a hook that runs before each command and each file change |
 | `hooks/session_start.py` | Gives a session the rules |
 | `hooks/full_tests.py` | Runs the full tests, records the result and writes the diff for the reviewer |
-| `guards/` | What each specialist may do: named guards, and which of them each agent has |
 | `tests/` | Tests: `python3 -m unittest discover -s tests` |
-| `.github/workflows/ci.yml` | CI: guard tests on Python 3.10 and 3.13, manifest and agent checks, eval grader tests |
-| `evals/` | Evals for the conductor: fixture projects with hidden acceptance tests, a runner and a grader (see `evals/README.md`) |
+| `.github/workflows/ci.yml` | CI: all tests on Python 3.10 and 3.13, and a check of the plugin files |
+| `evals/` | Test projects with hidden acceptance tests, a runner and a grader (see `evals/README.md`) |
 
-## Guard rules
+## The guard
 
-| Rule | How it is enforced |
-|---|---|
-| No agent runs `git push` / `git merge` (or `git pull`) | denied |
-| No agent merges a pull request with `gh pr merge` or `gh api` | denied for the conductor during a run, for specialists always; reading with `gh api` is free |
-| Only the conductor stages and commits, and commits only on your OK | denied for specialists; `git commit` by the conductor **asks you**, `git add` doesn't |
-| Throwing work away stops for approval: `git reset --hard`, `git clean -f`, `git checkout -- .`, `git restore`, `git branch -D`… | **asks you**; denied for every other agent during a run, specialists always. Not covered: `git stash drop`, `git worktree remove --force`, `rm`, git behind `nice -n 5` or `env -u`, and `git checkout` of a file named with `git -C` or a variable |
-| Nobody writes the record of the full test run (`.claude/orchestra/tests.json`) | denied during a run; only `full_tests.py` writes it |
-| Opening a pull request with `gh pr create` | **asks you**; denied for every other agent during a run, specialists always |
-| No agent deploys or publishes (`kubectl apply`, `terraform apply`, `docker push`, `npm publish`…) | denied for every other agent during a run, specialists always; the conductor isn't checked |
-| Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
-| Nobody edits a real `vendor/` directory | denied (a symlinked `vendor` is not a real one) |
-| Only the conductor writes sensitive files: `CLAUDE.md`, dependency and migration files, `.claude/orchestra*`, `.claude/settings*.json`, `.git/` | denied for every other agent during a run, specialists always |
-| Migrations, dependency changes, destructive suites stop for approval | **asks you**, also when a shell command (`sed -i`, `>`, `mv`, `rm`…) writes the file |
-| A command that needs your approval runs on its own | denied if the same command also writes files: in `bypassPermissions` mode that can skip the approval |
-| Writes outside a role's scope | denied |
-| Each builder writes only its own owner label's paths | denied; the first builder to write a label's path claims it (`.claude/orchestra/claims.json`), and a new builder can take over the label of one that stopped |
-| An agent the conductor stopped is gone for good (`.claude/orchestra/stopped.txt`) | during a run: messages to it are refused and its commands and edits denied; its files and test lock are released for a new agent |
-| Agents that aren't orchestra's are read-only during a run, unless the conductor registered them | writes and tests denied; a start with a mistake in the registration is denied with the reason |
-| Only the conductor starts orchestra's agents and registered ones | denied for every other agent during a run |
-| An agent whose score is under the bar gets no more messages | denied during a run: the conductor starts a new agent instead |
-| The conductor changes `.claude/orchestra.json` or the log only on your OK | **asks you** |
-| Every report ends with a deciding check | the report is sent back once if `Deciding check:` is missing (SubagentStop, or SubagentHandback in auto mode) |
+It notices the usual ways to push, merge or commit without you. It reads the command text, so it catches mistakes, not a determined
+attempt: see [the known ways around it](#known-ways-around-it). For a hard limit, use a protected branch on GitHub or a sandbox.
 
-**Guard files.** What a specialist may do is a set of named guards, in `guards/<name>.json`. Which guards
-each agent has is in `guards/presets/agents.json`; every agent also has `core`.
+It is on in every session of a project with `.claude/orchestra.json`, in that folder and the ones below it, also when that file has broken JSON.
 
-| Guard | What it does |
-|---|---|
-| `core` | No deploying, and no changes to git, sensitive files or dependencies; the report needs a deciding check |
-| `read-only` | No writes, and SELECT queries only |
-| `scoped-writer` | May write to its `paths`; with `owned`, also to the paths of the owner label it holds |
-| `select-only` | SELECT queries only, for an agent that also writes files or runs tests |
-| `test-runner` | May run tests, one at a time, and migrations, which still ask you |
-| `judge` | For the assessor: its report must name the agent, the fault and the weight of a mistake |
+| What | Main session | Any other agent |
+|---|---|---|
+| `git commit` | asks you, and says [what the tests said](#full-test-run) | denied |
+| `git push`, but not `--dry-run` | asks you | denied |
+| Merging a pull request: `gh pr merge`, or `gh api` with `/pulls/N/merge`, `/merges` or GraphQL `mergePullRequest` | asks you | denied |
+| One of these in a command that also names a protected path, such as `.claude/`, `.git/` or `.npmrc` | denied: "run it in a call of its own" | denied |
+| Writing the test record, `.claude/orchestra/tests.json`, with a file tool or `>` | denied | denied |
+| Changing `.claude/orchestra.json` with a file tool | asks you | asks you |
 
-An agent may write, run tests or run migrations only if one of its guards `grants` it, and a guard's
-`checks` win over what another grants. A new guard built from these needs no change to the hook. If a
-guard file has a mistake, every specialist is denied until it is fixed. Pushing, merging and editing
-`vendor/` are denied by the hook itself, whatever the files say.
+Everything else is free: `git pull`, a local `git merge`, `git reset --hard`, installing packages, migrations, deploying. Use Claude Code's own
+[permission rules](https://code.claude.com/docs/en/permissions) for those.
 
-**Handed-over commands.** The guard also checks a command that is given to something else to run, with
-the same rules as one typed directly: `bash -c '…'`, `bash <<< '…'`, `eval '…'`, `su -c '…'`,
-`ssh host …`, `… | xargs <command>`, and text from `echo` or `printf` that a shell runs
-(`echo '…' | bash`, `bash <(echo '…')`). A command nested too deep to check is denied.
+**Protected paths** are the ones Claude Code [lists](https://code.claude.com/docs/en/permission-modes). In `bypassPermissions` mode it drops the
+guard's question when the same command writes to one of them, so the guard denies that. It looks only at the names, so harmless commands are
+denied too: `git add .npmrc && git commit -m x`. Run those one by one.
 
-**Containers.** A command given to `docker` or `podman` with `exec`, `run`, `compose exec` or `compose run` is checked
-like one typed directly, also inside `sh -c '…'`: `docker compose exec app composer require x` asks you. An image or
-service named after a tool (`docker compose run composer update`) counts as that tool. A path in a container isn't a
-project path, and the guard can't tell where the project is mounted. So specialists may write no files in a container.
-For the conductor, a path counts as every project file it could be: writing `/app/composer.json` asks you.
+With `claude -p` nobody can answer the question, so the command doesn't run. Don't put the file in a project that should commit or push unattended.
 
-**Dependencies.** Composer, npm, pnpm, yarn, bun, pip, uv, poetry and cargo are covered: the commands
-that add, update or remove packages, and their manifest and lock files. Installing exactly what is
-locked (`npm ci`, `pnpm install --frozen-lockfile`, `poetry install`) and dry runs don't ask;
-`pip install -r` does, because requirements are often not pinned. (`composer install` always asks.)
-Manifests such as `package.json` and `pyproject.toml` ask whatever the change, also for scripts or
-tool settings.
+### Known ways around it
 
-**Deploying.** Covered are changes made with kubectl, helm, terraform, pulumi, ansible, docker, the cloud
-and hosting tools (aws, gcloud, az, vercel, fly…), copies to another machine (`scp`, `rsync`), scripts and tasks
-named `deploy…`, and publishing packages or GitHub releases. Looking (`kubectl get`, `terraform plan`), local builds
-and dry runs are allowed. So is `ssh`, but a command given to it is checked. Change the list with `deploy_commands`.
-
-**Other agents.** During a run, an agent that isn't orchestra's (`Explore`, `general-purpose`, one of your own)
-can only read. The conductor can register one in `.claude/orchestra/agents.json` with guards from the table
-above, except `owned` and `judge`; it then gets those rules, and `core`. The guard ties a registration to its agent
-through a file that Claude Code keeps beside the agent's transcript. If it isn't there, the agent stays
-read-only. That also goes for teammates of an agent team, which can't be registered. Only starts made with the
-Agent tool are checked.
-
-**New agents.** When none of the 12 fits a task, the conductor may design an agent. It must name what the closest
-agent would do badly, a fixed form picks the guards, and you see the design in the plan. The agent runs as
-`orchestra:specialist-reader` or `orchestra:specialist-writer`, which can only read until they are registered.
-
-**When the rules apply.** Specialist rules apply whenever an `orchestra:*` agent runs.
-Conductor rules, and rules for other subagents, apply only while
-`.claude/orchestra/run.json` exists. The conductor creates that file when a run starts and
-deletes it when the run ends. In any other session the plugin does nothing.
-
-**Limits.** Edit, Write and NotebookEdit calls are checked exactly. Bash commands are checked
-by parsing the command text. That catches redirects, `tee`, `cp`/`mv`/`rm`/`touch`/`mkdir`, `sed -i`,
-`curl -o`, `sort -o`, `git diff --output`, `find -delete`, and `tar` or `unzip` extracting files. It does not catch a script that writes files itself, such as `python -c "open(...)"`, or git
-commands that change files, such as `git stash pop` or `git switch main`.
-Specialists can't write to `/tmp` either; the tester and debugger have `test_files/` for that.
-It follows `cd`, and it treats a heredoc given to `cat`, `tee` or `git commit` as text, not as
-commands. A heredoc that could be run (`bash <<EOF`, `cat <<EOF | sh`) is still checked line by
-line. Commands inside loops, `if` blocks, `{ }` groups, backticks and `"$( )"` are checked too.
-It can't see what is inside a script file or a download (`bash setup.sh`, `cat x.sh | bash`,
-`curl … | bash`), what `docker cp`, `docker build`, `kubectl exec` or a tool around
-containers (`sail`, `ddev`, `lando`) does in or from one, what another language runs (`python3 -c`, `node -e`), or a command after `find -exec`
-that isn't a shell.
-
-These aren't caught either:
-
-- **Another program runs the command:** `find -exec rm`, `sudo -u x git push`, `nice -n 5 git push` (an option with a separate value).
-- **The command is hidden:** `G=git; $G push`, `git -c alias.p=push p`, `echo $(case $1 in a) git push;; esac)`,
-  `$(true) sh <<< 'git push'`, and a quoted `'$('` beside syntax the guard can't follow: `echo $'x' '$(' ; git push; echo ')'`. Also `find . '(' -name a ')' -delete`
-  with quoted parentheses; `\(` and `\)` work.
-- **Other ways to write a file:** `awk '{ print > "file" }'`, `wget`, `psql -o`, `git archive -o`, and creating an archive (`tar czf`, `zip`).
-- **Data changed without a visible SQL write:** `php artisan tinker --execute="User::truncate()"`, and PostgreSQL's
-  `SELECT … INTO new_table`.
-- **Other ways to merge or push:** `git send-pack`, `git` started by `xargs` with its command from a file or a here-string (`xargs git <<< push`), `curl`,
-  `gh pr -R a/b merge`, turning on auto-merge through `gh api`, `gh api` with the whole address in a variable, with `repositories/<id>/…` or a full
-  GitHub Enterprise address, and GraphQL read from a file or a variable, called as `/graphql` or a full URL, or with `mergeBranch`.
-- **Files a command doesn't name:** the conductor isn't asked when `tar xf a.tar` or `find . -name composer.json -delete`
-  touches a dependency or migration file.
-
-Some harmless commands are denied: `docker compose run pytest tests/deploy_test.py`, because the test looks like a deploy script, and
-a heredoc for Python, Node, PHP or Ruby with a `>` in it, such as `def f() -> int:`, because it looks like writing to a file. Put such code in a file.
-
-The test lock is released when the command ends, whether it passes or fails
-(PostToolUse and PostToolUseFailure). Background test commands release it as soon as they start. When agent teams are on, a
-teammate is recognised by its `agent_type`. A session started with `--agent conductor` is the
-conductor; a subagent spawned as `orchestra:conductor` is not. You can also name the role with the
-`ORCHESTRA_ROLE` environment variable.
+- **A shell in a shell:** `bash -c 'git push'`, `eval 'git push'`, a heredoc for `bash`, `ssh host git push`.
+- **Another program runs it:** a script, `make release`, `xargs git push`, `nice git push`, `sudo -u x git push`, `find -exec`, `docker compose exec app git push`,
+  Python or Node code.
+- **The command is hidden:** an alias, a function in your shell, `G=git; $G push`.
+- **Other ways to push or merge:** `gh pr -R a/b merge`, the GitHub API through `curl`, turning on auto-merge or `mergeBranch` through `gh api`, GraphQL read from a file, `git send-pack`,
+  an MCP server for GitHub.
+- **The test record:** `cp`, `mv`, `tee`, `rm` or a script can write it.
+- **The settings file:** a command can change or remove it, and then the guard is off.
+- **The lost question in `bypassPermissions`:** a protected path in a variable that was set earlier, in a script, or new on Claude Code's list.
 
 ## Full test run
 
@@ -166,11 +84,12 @@ Whoever writes the code shouldn't be the one who says it works. `python3 hooks/f
 suite as one command and records the result, with a hash of the code it tested. The command is `full_test_command` in
 `.claude/orchestra.json`; there is no other way to pass one, so nobody can run fewer tests and call it the full run.
 
-In a run whose `run.json` says `"workflow": "lean"`, the question at `git commit` starts with what the record says:
+The question at `git commit` starts with what the record says:
 
 - `Tests: green on exactly this code`
 - `Tests: RED, 2 failed`
-- `Tests: not run on this code`, when a file or the command changed since then
+- `Tests: not run on this code`, when a file or the test command changed since then, or when the same command does more than stage and commit
+- `Tests: no full test command set`
 
 It also says how many changed files are not in the commit. It never stops you from committing red code.
 
@@ -180,91 +99,7 @@ branch, new files included. On the main branch that is everything since `origin`
 it holds only what isn't committed yet, and the script says so. It has git ignore `.claude/orchestra/`, through `.git/info/exclude`.
 
 The hash covers tracked and new files. It leaves out files that git ignores, such as `.env` or installed packages, changes inside
-submodules, `.claude/orchestra/` and `.claude/plans/`. The guard can't catch a script file that writes the record itself, a record written while no run is open, or
-an unusual command that writes it: `dd of=`, `cp -t`, `tar -C`, `python3 -c` from inside that folder, or Python
-code piped in from another command.
-
-## Spawn log
-
-During a run the hook records every agent in `.claude/orchestra/log.jsonl`, one event per line,
-joined by `agent_id`:
-
-| Event | When | Fields besides `time`, `agent_id` and `role` |
-|---|---|---|
-| `start` | the agent starts | `ticket`, `workflow`, `mode`, `run` (when the run started) |
-| `deny` | the guard denies one of its calls | `tool` |
-| `stop` | its report is accepted | `model`, `effort`, `tokens`, `result`, `deciding_check`; of an assessor also `assessment` |
-
-Print a table per role, model and effort, from the project folder:
-
-```bash
-python3 <path to the plugin>/hooks/orchestra_guard.py --log-summary
-```
-
-`tokens` is the total of the agent's own transcript. An agent that was sent back to work has more
-than one `stop`; the last one holds its whole total. `no stop` means the agent was killed or is
-still running. Registered agents show with their role, and other agents as `other:<type>`. The log holds no
-prompts, code, commands or paths, it stays after the run ends, and it isn't committed. Delete the
-file to start over. If it can't be written, the guard's decisions stay the same.
-
-## Agent score
-
-When a check fails, the reviewer finds a blocking problem or you say that something is wrong, the `assessor`
-judges that mistake: whose fault it is, and how bad it is from 1 to 100. An agent starts at 100 and loses the
-weight of its own mistakes; a fault in the brief or the plan costs it nothing. Under the bar, 75, or after
-a second mistake on the same step, the conductor replaces it with a new agent that knows what went wrong. If that
-one makes a mistake on the step too, the conductor stops and asks you. The guard takes the weights from
-the assessor's own reports. To see the scores of a run, from the project folder:
-
-```bash
-python3 <path to the plugin>/hooks/orchestra_guard.py --scores
-```
-
-Set another bar with `"score_bar": 60` in `.claude/orchestra.json`: 100 replaces an agent after any
-mistake, and 0 only after a second one on the same step.
-
-## Model and effort
-
-Each agent has a normal model and effort, set in its file, from Sonnet at low effort for searching to Opus at high
-effort for debugging. The conductor picks another row of its table when the task needs it, and starts a
-replacement one row up. The effort in the file wins over the one you picked with `/effort`. To set one effort for
-everything, use the environment variable `CLAUDE_CODE_EFFORT_LEVEL`. A different effort for one start needs Claude Code 2.1.292,
-or 2.1.329 in an agent team. Teammates in split panes may not get the effort in the file.
-
-At the start of a run the conductor looks at the score of each setup (role, model and effort): the average
-score of its agents over its last 20 runs. Under the bar after at least 10 runs, it uses a stronger setup from then on
-and tells you. To see the table, from the project folder:
-
-```bash
-python3 <path to the plugin>/hooks/orchestra_guard.py --setups
-```
-
-It reads the spawn log, so deleting the log starts the scores over. Runs from before 2.1 don't count.
-
-## Per-project overrides: `.claude/orchestra.json`
-
-Each list key replaces the default. An `extra_<key>` key adds to the default instead.
-
-Paths in `approval_paths`, `migration_paths` and `conductor_only_paths` are conductor-only:
-every other agent is denied, and the conductor asks you first for approval and migration paths.
-Files under `tests/` and `docs/` are not treated as migrations.
-
-```json
-{
-  "scopes": { "test-author": ["tests/**", "server/tests/**"], "builder": [] },
-  "score_bar": 75,
-  "full_test_command": "vendor/bin/phpunit",
-  "extra_test_patterns": ["^\\./bin/run-at\\b"],
-  "extra_migration_paths": ["server/app/db/migrations/**"],
-  "extra_approval_paths": ["go.mod", "go.sum"],
-  "extra_dependency_commands": ["^go\\s+(get|mod\\s+tidy)\\b"],
-  "extra_deploy_commands": ["^\\./bin/ship\\b"],
-  "extra_conductor_only_paths": [".env"],
-  "extra_destructive_patterns": ["\\bmake\\s+reset-db\\b"],
-  "migration_commands": ["\\balembic\\s+upgrade\\b"],
-  "composer_commands": ["^composer\\s+(require|update|remove)\\b"]
-}
-```
+submodules, `.claude/orchestra/` and `.claude/plans/`.
 
 ## Does it help?
 
@@ -279,9 +114,8 @@ entry points at the tag of the stable release, so an install or update gives 2.1
 number, so users only get a change once it ships with a bump.
 
 - **Patch** (1.5.x): fixes that change no behaviour a user relies on.
-- **Minor** (1.x.0): new agents, skills, workflows or options.
-- **Major** (x.0.0): breaking changes: a renamed or removed agent or skill, a new
-  `run.json` or `.claude/orchestra-owners` format, or a guard rule that now denies
+- **Minor** (1.x.0): new options.
+- **Major** (x.0.0): breaking changes: a renamed or removed agent, or a guard rule that now asks or denies
   what it allowed. Closing a way around an existing rule is a fix, not a breaking change.
 
 Bump the version in the PR that makes the change. After the merge, a workflow
@@ -293,15 +127,6 @@ version (`1.6.0-rc.1`) first.
 `main` is the only branch until the next major version starts. Then branch
 `release/<major>` from the last tag of the current one (for example
 `git switch -c release/1 v1.9.0`) and keep fixes for that line there.
-
-### Upgrading from 1.x to 2.0
-
-During a run, agents that aren't orchestra's could write files and end without a deciding check. Now they
-can only read, unless the conductor registers them, and a report without a deciding check is sent back once.
-They can't start orchestra's agents any more; only the conductor can. Teammates of an agent team that aren't
-orchestra's can't be registered, so they stay read-only.
-Nothing changes outside a run, for orchestra's own agents, or in `.claude/orchestra.json`. Finish an open run
-before you upgrade.
 
 ### Updating
 

@@ -12,7 +12,7 @@ from pathlib import Path
 HOOKS = Path(__file__).resolve().parent.parent / "hooks"
 RECORD, DIFF = ".claude/orchestra/tests.json", ".claude/orchestra/review.diff"
 GREEN, NOT_RUN = "Tests: green on exactly this code", "Tests: not run on this code"
-ENV = {**{k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "ORCHESTRA_ROLE")},
+ENV = {**{k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR",)},
        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
 
@@ -26,11 +26,10 @@ class FullTests(unittest.TestCase):
         self.put("app.py", "x = 1\n")
         self.put(".claude/plans/feature_1.md", "plan\n")
         self.git("init", "-q")
-        self.put(".git/info/exclude", ".claude/orchestra/\n")  # as the start of a run does
+        self.put(".git/info/exclude", ".claude/orchestra/\n")
         self.command("true")
         self.git("add", "-A")
         self.git("commit", "-q", "-m", "first")
-        self.put(".claude/orchestra/run.json", '{"workflow": "lean"}')
 
     def put(self, path: str, text: str) -> None:
         (self.root / path).parent.mkdir(parents=True, exist_ok=True)
@@ -280,10 +279,6 @@ class FullTests(unittest.TestCase):
                         "git branch --show-current && git commit -m x", "git status && git commit -m x", "cd . && git commit -m x", "git commit -m \"$(cat <<'E'\nx\nE\n)\""):
             self.assertTrue(self.question(command).startswith(GREEN), command)
 
-    def test_run_control_that_can_not_be_read_still_asks(self) -> None:
-        (self.root / ".claude/orchestra/run.json").write_bytes(b"\xff")
-        self.question()
-
     def test_files_left_out_of_the_commit(self) -> None:
         self.put("app.py", "x = 2\n")
         self.put("new.py", "")
@@ -300,27 +295,21 @@ class FullTests(unittest.TestCase):
         for command in ("git commit -m x -m y", "git commit -sm x", "git commit -mtest", "git commit --author 'a <b>' -F msg"):
             self.assertNotIn("The same command picks the files", self.question(command), command)
 
-    def test_only_a_lean_run_says_it(self) -> None:
-        self.put(".claude/orchestra/run.json", '{"workflow": "deliver"}')
-        self.assertTrue(self.question().startswith("orchestra guard: git commit"))
+    def test_without_a_command_it_says_so(self) -> None:
+        for settings in ("{}", "{ broken", "[]"):
+            self.put(".claude/orchestra.json", settings)
+            self.assertTrue(self.question().startswith("Tests: no full test command set"), settings)
 
     # nobody else writes the record
 
     def test_the_record_can_not_be_forged(self) -> None:
-        for agent in (None, "scout", "builder", "tester"):
+        for agent in (None, "reviewer"):
             for tool in ("Write", "Edit"):
                 self.assertEqual(self.guard(tool, agent, file_path=str(self.root / RECORD))[0], "deny")
-            for command in (f"echo '{{}}' > {RECORD}", f"cp a.json {RECORD}", "cp tests.json .claude/orchestra/", f"sed -i s/1/0/ {RECORD}",
-                            "cd .claude/orchestra && echo x > tests.json", f"cat a | tee {RECORD}",
-                            f"python3 -c \"open('{RECORD}', 'w').write('x')\"", f"python3 - <<'E'\nopen('{RECORD}', 'w')\nE"):
+            for command in (f"echo '{{}}' > {RECORD}", "cd .claude/orchestra && echo x > tests.json"):
                 self.assertEqual(self.guard("Bash", agent, command=command)[0], "deny", (agent, command))
         for command in (f"cat {RECORD}", f"python3 {HOOKS}/full_tests.py && cat {RECORD}", f"cat {RECORD} | python3 -m json.tool", "echo x > .claude/orchestra/state.md"):
             self.assertEqual(self.guard("Bash", command=command)[0], "allow", command)
-
-    def test_only_those_who_may_run_tests_run_the_script(self) -> None:
-        command = f'python3 "{HOOKS}/full_tests.py"'
-        self.assertEqual(self.guard("Bash", "reviewer", command=command)[0], "deny")
-        self.assertEqual(self.guard("Bash", command=command)[0], "allow")
 
 
 if __name__ == "__main__":

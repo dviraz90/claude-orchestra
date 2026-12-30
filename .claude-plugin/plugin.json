@@ -1,8 +1,8 @@
 {
   "name": "orchestra",
   "version": "3.0.0-rc.4",
-  "description": "Conductor + specialist team: plan, deliver, bugfix, ready, close and feedback workflows, with a guard hook that enforces each role's write scope and the user's approval gates.",
+  "description": "Asks you before a commit, a push or the merge of a pull request, and says at the commit whether the full tests ran on exactly this code. With a reviewer for risky changes.",
   "author": { "name": "dviraz90" },
   "license": "MIT",
-  "keywords": ["conductor", "orchestration", "agents", "workflow", "guard"]
+  "keywords": ["guard", "tests", "review", "commit"]
 }
