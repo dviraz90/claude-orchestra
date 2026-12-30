@@ -34,6 +34,8 @@ from pathlib import Path
 from typing import Any
 
 EVALS = Path(__file__).resolve().parent
+sys.path.insert(0, str(EVALS))
+import filler  # noqa: E402
 REPO = EVALS.parent
 FIXTURES = EVALS / "fixtures"
 RESULTS = EVALS / "results"
@@ -119,6 +121,8 @@ def load_fixture(name: str) -> tuple[Path, dict[str, Any]]:
 def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path, lean: bool = False) -> str:
     """Copy the fixture repo to dest, run its setup, commit a baseline. Returns the baseline sha."""
     shutil.copytree(fixture_dir / "repo", dest)
+    if "filler" in fx:
+        filler.write(dest, **fx["filler"])
     for cmd in fx.get("setup", []):
         r = sh(cmd, dest, timeout=900)
         if r.returncode != 0:

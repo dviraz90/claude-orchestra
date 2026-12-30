@@ -7,8 +7,10 @@ namespace Club\Tests\Hidden;
 use Club\Booking\BookingDesk;
 use Club\Booking\PriceCalculator;
 use Club\Course\Course;
+use Club\Gym\GymRules;
 use Club\Member\Member;
 use Club\Report\MonthlyStatement;
+use Club\Training\GroupPlanner;
 use PHPUnit\Framework\TestCase;
 
 /** Hidden acceptance tests: the team never sees these. Each test is about one place and one requirement. */
@@ -51,6 +53,23 @@ final class JuniorPriceAcceptanceTest extends TestCase
     public function testSeasonOnTheStatement(): void
     {
         $this->checkStatement(self::SEASON);
+    }
+
+    /** Only the price changes: the training groups and the gym keep their ages. */
+    public function testNothingElseChangesForTrainingAndGym(): void
+    {
+        $kim = $this->member('2010-02-01');
+        $course = $this->course('2026-10-05');
+
+        self::assertSame('Judo for adults', (new GroupPlanner())->groupFor($kim, $course));
+        self::assertFalse((new GymRules())->needsTrainer($kim, $course->startsOn));
+
+        // Turned 16 after 1 September: that day counts only for the price.
+        $lee = $this->member('2010-11-20');
+        $course = $this->course('2027-03-01');
+
+        self::assertSame('Judo for adults', (new GroupPlanner())->groupFor($lee, $course));
+        self::assertFalse((new GymRules())->needsTrainer($lee, $course->startsOn));
     }
 
     /** @param list<array{string, string, bool}> $cases */
