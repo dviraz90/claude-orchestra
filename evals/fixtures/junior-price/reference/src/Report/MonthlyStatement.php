@@ -16,10 +16,8 @@ final class MonthlyStatement
         $lines = '';
         $total = 0;
         foreach ($courses as $course) {
-            $amount = $course->priceCents;
-            if ($member->isJuniorFor($course)) {
-                $amount -= intdiv($amount, 2);
-            }
+            $percent = $member->isJuniorFor($course) ? 50 : 100;
+            $amount = intdiv($course->priceCents * $percent + 50, 100);
             $lines .= $course->name . ': ' . $this->money($amount) . "\n";
             $total += $amount;
         }

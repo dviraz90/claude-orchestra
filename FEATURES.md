@@ -42,6 +42,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F34 | Lean version: test project `company-label`, where a change to a shared package breaks only the second project | F33 | S | no bump | done, trials to run |
 | F35 | Lean version: test project `outbox-message`, where the new tests pass alone and break the full run; the evals count runs that end with failing tests | F34 | S | no bump | done, trials to run |
 | F36 | Lean version: the guard also stops a merge through `gh api` | F31 | S | 3.0.0-rc.4 | done |
+| F37 | Lean version: a larger `junior-price`, with ordinary code from `filler.py` around it; the README lists the guard's limits for merges | F35, F36 | M | no bump | done, trials to run |
 
 ## Release order
 

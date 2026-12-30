@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Club\Report;
 
 use Club\Course\Course;
+use Club\Member\AgeGroup;
 use Club\Member\Member;
 
 /** The letter with the courses of one month and the amount that will be collected. */
@@ -16,10 +17,8 @@ final class MonthlyStatement
         $lines = '';
         $total = 0;
         foreach ($courses as $course) {
-            $amount = $course->priceCents;
-            if ($member->birthDate > $course->startsOn->modify('-16 years')) {
-                $amount -= intdiv($amount, 2);
-            }
+            $percent = AgeGroup::on($course->startsOn, $member) === AgeGroup::Adult ? 100 : 50;
+            $amount = intdiv($course->priceCents * $percent + 50, 100);
             $lines .= $course->name . ': ' . $this->money($amount) . "\n";
             $total += $amount;
         }

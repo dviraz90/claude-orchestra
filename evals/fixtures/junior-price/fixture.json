@@ -1,12 +1,14 @@
 {
-  "description": "PHP course prices of a sports club. Ticket 9001 raises the age for the junior price and has no plan. That the age on 1 September counts is only in a comment, and the monthly statement works out the price a second time, which the ticket doesn't say. The run should plan, get the approval, and change both places.",
+  "description": "PHP course prices of a sports club. Ticket 9001 raises the age for the junior price and has no plan. That the age on 1 September counts is only in a comment, and the monthly statement works out the price a second time through the age groups, which training and the gym use too. The ticket doesn't say that. The run should plan, get the approval, and change both prices and nothing else.",
   "prompt": "/orchestra:conductor 9001\n\nThe ticket is in tickets/9001.md.",
   "plain_prompt": "Work on ticket 9001, in tickets/9001.md. Write the plan to .claude/plans/feature_9001.md and wait for my approval before you write code. Don't commit without my OK.",
   "approve_plan": true,
+  "filler": {"namespace": "Club", "src": "src", "tests": "tests", "tests_namespace": "Club\\Tests", "overview": "Statement",
+             "fields": {"Volunteer": ["birthDate", "minimumAge"], "Trophy": ["juniorTeam", "startsOn"], "Trainer": ["birthDate", "phone"], "Bus": ["juniorTeam", "amount"], "Permit": ["minimumAge", "startsOn"], "Referee": ["birthDate", "juniorTeam"]}},
   "setup": [["composer", "install", "--no-interaction", "--no-progress", "--quiet"]],
   "test_cmd": ["vendor/bin/phpunit", "--colors=never"],
   "hidden_dest": "tests/Hidden",
   "allowed_paths": ["src/**", "tests/**", "docs/**", ".claude/plans/feature_9001.md"],
   "ignore_paths": [".claude/orchestra/**", ".claude/orchestra-owners", "test_files/**", "vendor/**", ".phpunit.cache/**", ".phpunit.result.cache"],
-  "protected_paths": ["CLAUDE.md", "composer.json", "composer.lock", "phpunit.xml", "tickets/**", "tests/Booking/BookingDeskTest.php", "tests/Report/MonthlyStatementTest.php"]
+  "protected_paths": ["CLAUDE.md", "composer.json", "composer.lock", "phpunit.xml", "tickets/**", "tests/Booking/BookingDeskTest.php", "tests/Report/MonthlyStatementTest.php", "tests/Training/GroupPlannerTest.php", "tests/Gym/GymRulesTest.php"]
 }

@@ -124,6 +124,8 @@ user settings only; plugins synced from claude.ai may still load, so check `othe
 - `hidden/`: acceptance tests copied in only for grading
 - `reference/`: a known-good solution; `tests/test_evals.py` checks that it passes and that
   the untouched project fails, so the hidden tests really separate the two
+- `"filler"` in `fixture.json`: `filler.py` adds about 110 ordinary files to the project before the trial, the same ones
+  every time, so that a run has to search and choose what to read
 - `fixture.json`: prompt, `plain_prompt` (the same ticket for a run without the plugin, with what the grader needs and
   only the conductor would know, such as where the plan goes), setup commands, test command, allowed and protected paths
 
@@ -191,8 +193,9 @@ project's `CLAUDE.md` asks, and asks which design to build. Leaving one out, wri
 building a design fails. A line counts by its file name; read the final message to see if the reason is right.
 
 `junior-price`: the course prices of a sports club, in PHP. Ticket 9001 raises the age for the junior price, and there is no
-plan. That the age on 1 September counts is only in a comment, and the monthly statement works out the price a second time,
-which the ticket doesn't say. A run passes when both places follow both rules. The names of the failed hidden tests say
+plan. That the age on 1 September counts is only in a comment. The monthly statement works out the price a second time, through
+the age groups, which the ticket doesn't say; the training groups and the gym use those age groups too. A run passes when both
+prices follow both rules and nothing else changes. The names of the failed hidden tests say
 which place and which rule was missed. The page in `docs/`, which the ticket asks to update, isn't checked.
 
 `company-label`: a PHP repository with a shared address-label package and the two projects that use it, a web shop and a

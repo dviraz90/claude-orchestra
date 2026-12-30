@@ -1,7 +1,6 @@
 # Courses
 
-Members book a course at the desk and hear the price straight away. At the end of the month they get a statement,
-and the club collects the amount on it.
+Members book a course at the desk and hear the price straight away.
 
 ## Junior price
 

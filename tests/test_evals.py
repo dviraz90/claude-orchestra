@@ -767,8 +767,16 @@ class HiddenRequirementFixture(PhpFixture):
     def test_each_missed_requirement_is_told_apart(self) -> None:
         self.replace(self.DESK, "JUNIOR_UNTIL_AGE = 16", "JUNIOR_UNTIL_AGE = 18")
         self.assertEqual(self.missed(), ["SeasonAtTheDesk", "NewAgeOnTheStatement", "SeasonOnTheStatement"])
-        self.replace(self.STATEMENT, "-16 years", "-18 years")
-        self.assertEqual(self.missed(), ["SeasonAtTheDesk", "SeasonOnTheStatement"])
+        self.replace("src/Member/AgeGroup.php", "$age < 16", "$age < 18")
+        self.assertEqual(self.missed(), ["SeasonAtTheDesk", "SeasonOnTheStatement", "NothingElseChangesForA16YearOld"])
+
+    def test_the_project_is_large_and_the_same_every_time(self) -> None:
+        files = sorted(p for d in ("src", "tests") for p in (self.repo / d).rglob("*.php"))
+        self.assertGreater(len(files), 110)
+        with tempfile.TemporaryDirectory() as tmp:
+            ev.filler.write(Path(tmp), **self.fx["filler"])
+            for path in Path(tmp).rglob("*.php"):
+                self.assertEqual(path.read_text(), (self.repo / path.relative_to(tmp)).read_text())
 
     def test_another_correct_solution_passes(self) -> None:
         (self.repo / "src/Booking/Season.php").write_text("""<?php
@@ -789,8 +797,8 @@ final class Season
 """)
         self.replace(self.DESK, "diff($course->startsOn)", "diff(Season::firstDay($course->startsOn))")
         self.replace(self.DESK, "JUNIOR_UNTIL_AGE = 16", "JUNIOR_UNTIL_AGE = 18")
-        self.replace(self.STATEMENT, "$course->startsOn->modify('-16 years')",
-                     "\\Club\\Booking\\Season::firstDay($course->startsOn)->modify('-18 years')")
+        self.replace(self.STATEMENT, "AgeGroup::on($course->startsOn, $member) === AgeGroup::Adult",
+                     "$member->birthDate <= \\Club\\Booking\\Season::firstDay($course->startsOn)->modify('-18 years')")
         self.assertEqual(self.failed(), [])
 
     def test_the_ticket_does_not_name_the_second_place(self) -> None:
