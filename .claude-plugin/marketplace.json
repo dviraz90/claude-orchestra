@@ -6,9 +6,9 @@
   "plugins": [
     {
       "name": "orchestra",
-      "source": "./",
+      "source": { "source": "github", "repo": "dviraz90/claude-orchestra", "ref": "v2.1.0" },
       "description": "Conductor operation schema: conductor skill, 12 specialist agents and the guard hook.",
-      "version": "3.0.0-rc.4"
+      "version": "2.1.0"
     }
   ],
   "description": "Conductor operation schema for Claude Code"
