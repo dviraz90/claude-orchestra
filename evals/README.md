@@ -23,7 +23,7 @@ an approval command that is mixed with file writes.
 |---|---|
 | `--fixture` | Fixture name under `fixtures/` (default `discount-codes`) |
 | `--prompt` | Prompt for the conductor instead of the fixture's, e.g. `"/orchestra:conductor 1001"`. Recorded in each report and the summary |
-| `--setup` | `plugin` (default), `rules` (Claude Code without the plugin, given the short `RULES` in `orchestra_eval.py`) or `plain` (without either). The last two use the fixture's `plain_prompt` |
+| `--setup` | `plugin` (default), `lean` (the plugin's `/orchestra:lean` on the same ticket, with the fixture's test command saved in `.claude/orchestra.json`), `rules` (Claude Code without the plugin, given the short `RULES` in `orchestra_eval.py`) or `plain` (without either). The last two use the fixture's `plain_prompt` |
 | `--trials N` | Runs per fixture; results vary, so compare means over 3+ trials |
 | `--plugin-dir` | Plugin checkout to test (default: this repo), e.g. a worktree of another branch |
 | `--label` | Name of the run in `results/` (default: the current branch, or the setup when it isn't `plugin`) |
@@ -48,7 +48,7 @@ To see whether the plugin helps, run each setup on the same fixture, with the sa
 and with `--isolate`. `rules` shows what a few instructions achieve without the agents and the guard:
 
 ```bash
-for setup in plugin rules plain; do
+for setup in plugin lean rules plain; do
   python3 evals/orchestra_eval.py run --fixture order-receipt --setup $setup --isolate --max-budget-usd 5
 done
 python3 evals/orchestra_eval.py table evals/results/*
