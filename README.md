@@ -93,6 +93,7 @@ folder from git locally).
 | No agent runs `git push` / `git merge` (or `git pull`) | denied |
 | Only the conductor stages and commits, and commits only on your OK | denied for specialists; `git commit` by the conductor **asks you**, `git add` doesn't |
 | Throwing work away stops for approval: `git reset --hard`, `git clean -f`, `git checkout -- .`, `git restore`, `git branch -D`… | **asks you**; denied for every other agent during a run, specialists always. Not covered: `git stash drop`, `git worktree remove --force`, `rm`, git behind `nice -n 5` or `env -u`, and `git checkout` of a file named with `git -C` or a variable |
+| Nobody writes the record of the full test run (`.claude/orchestra/tests.json`) | denied during a run; only `full_tests.py` writes it |
 | Opening a pull request with `gh pr create` | **asks you**; denied for every other agent during a run, specialists always |
 | No agent deploys or publishes (`kubectl apply`, `terraform apply`, `docker push`, `npm publish`…) | denied for every other agent during a run, specialists always; the conductor isn't checked |
 | Only `tester` and the conductor run tests, one at a time | denied for other roles; a lock in `.claude/orchestra/test.lock` |
@@ -190,13 +191,32 @@ These aren't caught either:
 - **Files a command doesn't name:** the conductor isn't asked when `tar xf a.tar` or `find . -name composer.json -delete`
   touches a dependency or migration file.
 
-One harmless command is denied: `docker compose run pytest tests/deploy_test.py`, because the test looks like a deploy script.
+Some harmless commands are denied: `docker compose run pytest tests/deploy_test.py`, because the test looks like a deploy script, and
+a heredoc for Python, Node, PHP or Ruby with a `>` in it, such as `def f() -> int:`, because it looks like writing to a file. Put such code in a file.
 
 The test lock is released when the command ends, whether it passes or fails
 (PostToolUse and PostToolUseFailure). Background test commands release it as soon as they start. When agent teams are on, a
 teammate is recognised by its `agent_type`. A session started with `--agent conductor` is the
 conductor; a subagent spawned as `orchestra:conductor` is not. You can also name the role with the
 `ORCHESTRA_ROLE` environment variable.
+
+## Full test run
+
+Whoever writes the code shouldn't be the one who says it works. `python3 hooks/full_tests.py` runs the project's whole test
+suite as one command and records the result, with a hash of the code it tested. The command is `full_test_command` in
+`.claude/orchestra.json`; there is no other way to pass one, so nobody can run fewer tests and call it the full run.
+
+In a run whose `run.json` says `"workflow": "lean"`, the question at `git commit` starts with what the record says:
+
+- `Tests: green on exactly this code`
+- `Tests: RED, 2 failed`
+- `Tests: not run on this code`, when a file or the command changed since then
+
+It also says how many changed files are not in the commit. It never stops you from committing red code.
+
+The hash covers tracked and new files. It leaves out files that git ignores, such as `.env` or installed packages, changes inside
+submodules, `.claude/orchestra/` and `.claude/plans/`. The guard can't catch a script file that writes the record itself, or a record written
+while no run is open.
 
 ## Spawn log
 
@@ -267,6 +287,7 @@ Files under `tests/` and `docs/` are not treated as migrations.
 {
   "scopes": { "test-author": ["tests/**", "server/tests/**"], "builder": [] },
   "score_bar": 75,
+  "full_test_command": "vendor/bin/phpunit",
   "extra_test_patterns": ["^\\./bin/run-at\\b"],
   "extra_migration_paths": ["server/app/db/migrations/**"],
   "extra_approval_paths": ["go.mod", "go.sum"],

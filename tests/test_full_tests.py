@@ -1,0 +1,194 @@
+"""Tests for hooks/full_tests.py and for the question at `git commit`. Run: python3 -m unittest discover -s tests"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HOOKS = Path(__file__).resolve().parent.parent / "hooks"
+RECORD = ".claude/orchestra/tests.json"
+GREEN, NOT_RUN = "Tests: green on exactly this code", "Tests: not run on this code"
+ENV = {**{k: v for k, v in os.environ.items() if k not in ("CLAUDE_PROJECT_DIR", "ORCHESTRA_ROLE")},
+       "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
+       "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
+
+
+class FullTests(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name).resolve() / "project"
+        self.put(".gitignore", "cache/\n")
+        self.put("app.py", "x = 1\n")
+        self.put(".claude/plans/feature_1.md", "plan\n")
+        self.git("init", "-q")
+        self.command("true")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "first")
+        self.put(".claude/orchestra/run.json", '{"workflow": "lean"}')
+
+    def put(self, path: str, text: str) -> None:
+        (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / path).write_text(text)
+
+    def git(self, *args: str) -> str:
+        return subprocess.run(["git", *args], cwd=self.root, env=ENV, check=True, capture_output=True, text=True).stdout
+
+    def command(self, command: str) -> None:
+        self.put(".claude/orchestra.json", json.dumps({"full_test_command": command}))
+
+    def run_tests(self, folder: str = ".") -> subprocess.CompletedProcess[str]:
+        return subprocess.run([sys.executable, str(HOOKS / "full_tests.py")], cwd=self.root / folder, env=ENV,
+                              capture_output=True, text=True)
+
+    def guard(self, tool: str, agent: str | None = None, **tool_input: str) -> tuple[str, str]:
+        data = {"hook_event_name": "PreToolUse", "cwd": str(self.root), "session_id": "s", "tool_name": tool,
+                "tool_input": tool_input, **({"agent_type": f"orchestra:{agent}", "agent_id": "a"} if agent else {})}
+        out = subprocess.run([sys.executable, str(HOOKS / "orchestra_guard.py")], input=json.dumps(data), env=ENV,
+                             capture_output=True, text=True, check=True).stdout
+        answer = json.loads(out)["hookSpecificOutput"] if out.strip() else {}
+        return answer.get("permissionDecision", "allow"), answer.get("permissionDecisionReason", "")
+
+    def question(self, command: str = "git commit -m x") -> str:
+        decision, reason = self.guard("Bash", command=command)
+        self.assertEqual(decision, "ask", reason)
+        return reason
+
+    # the script
+
+    def test_the_record(self) -> None:
+        self.command("echo one; echo '5 passed'")
+        out = self.run_tests()
+        self.assertEqual(out.returncode, 0)
+        self.assertIn(GREEN, out.stdout)
+        record = json.loads((self.root / RECORD).read_text())
+        self.assertEqual((record["command"], record["exit_code"], record["tail"]), ("echo one; echo '5 passed'", 0, ["one", "5 passed"]))
+        self.assertTrue(record["tree"] and record["at"])
+
+    def test_only_the_end_of_a_long_output_is_shown(self) -> None:
+        self.command("seq 1 500")
+        self.assertNotIn("\n400\n", self.run_tests().stdout)
+        self.assertIn("\n400\n", (self.root / ".claude/orchestra/tests.log").read_text())
+
+    def test_how_many_failed(self) -> None:
+        for summary, failed in (("==== 2 failed, 5 passed in 0.1s ====", "2 failed"), ("FAILED (failures=1, errors=2)", "3 failed"),
+                                ("Tests: 9, Assertions: 12, Errors: 1, Failures: 3.", "4 failed"),
+                                ("Tests:       1 failed, 4 passed, 5 total", "1 failed"), ("broken", "exit code 3")):
+            self.command(f"echo '{summary}'; exit 3")
+            out = self.run_tests()
+            self.assertEqual(out.returncode, 3)
+            self.assertIn(f"Tests: RED, {failed}", out.stdout)
+
+    def test_a_pipe_does_not_hide_a_failure(self) -> None:
+        self.command("false | tail -n 1")
+        self.assertIn("Tests: RED", self.run_tests().stdout)
+
+    def test_without_a_command_nothing_is_recorded(self) -> None:
+        (self.root / ".claude/orchestra.json").unlink()
+        out = self.run_tests()
+        self.assertEqual(out.returncode, 2)
+        self.assertIn("full_test_command", out.stdout)
+        self.assertFalse((self.root / RECORD).exists())
+
+    def test_it_runs_from_a_folder_in_the_project(self) -> None:
+        self.put("src/a.py", "")
+        self.assertEqual(self.run_tests("src").returncode, 0)
+        self.assertTrue((self.root / RECORD).exists())
+
+    def test_a_run_that_is_cut_off_leaves_no_record(self) -> None:
+        self.run_tests()
+        self.command("kill -9 $PPID")
+        self.run_tests()
+        self.assertFalse((self.root / RECORD).exists())
+
+    def test_nothing_is_staged(self) -> None:
+        self.put("new.py", "")
+        self.run_tests()
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "")
+
+    # the question at `git commit`
+
+    def test_green_and_red(self) -> None:
+        self.run_tests()
+        self.assertTrue(self.question().startswith(GREEN + " (`true`)"))
+        self.command("echo '2 failed'; false")
+        self.run_tests()
+        self.assertTrue(self.question().startswith("Tests: RED, 2 failed"))
+
+    def test_other_code_than_was_tested(self) -> None:
+        self.assertTrue(self.question().startswith(NOT_RUN))  # no record
+        for change in (lambda: self.put("app.py", "x = 2\n"), lambda: self.put("new.py", ""),
+                       lambda: (self.root / "app.py").unlink(), lambda: self.command("true && true")):
+            self.run_tests()
+            self.assertTrue(self.question().startswith(GREEN))
+            change()
+            self.assertTrue(self.question().startswith(NOT_RUN))
+
+    def test_what_is_not_code_does_not_count(self) -> None:
+        self.run_tests()
+        self.put(".claude/plans/feature_1.md", "plan\n## Findings\n")
+        self.put(".claude/orchestra/state.md", "x")
+        self.put("cache/x", "x")
+        self.assertTrue(self.question().startswith(GREEN))
+
+    def test_staging_does_not_change_the_code(self) -> None:
+        self.put("new.py", "x")
+        self.run_tests()
+        self.git("add", "-A")
+        self.assertTrue(self.question().startswith(GREEN))
+
+    def test_tests_that_change_the_code(self) -> None:
+        self.command("date +%N >> made.txt")
+        self.assertIn("Files changed during the run", self.run_tests().stdout)
+        self.assertTrue(self.question().startswith(NOT_RUN))
+
+    def test_another_repository(self) -> None:
+        self.run_tests()
+        other = self.root.parent / "other"
+        other.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=other, env=ENV, check=True)
+        self.assertTrue(self.question(f"git -C {other} commit -m x").startswith(NOT_RUN))
+        self.assertTrue(self.question(f"cd {other} && git commit -m x").startswith(NOT_RUN))
+
+    def test_files_left_out_of_the_commit(self) -> None:
+        self.put("app.py", "x = 2\n")
+        self.put("new.py", "")
+        self.git("add", "app.py")
+        self.run_tests()
+        self.assertIn("1 changed file is not", self.question())
+        self.put("app.py", "x = 3\n")
+        self.assertIn("2 changed files are not", self.question())
+        self.git("add", "-A")
+        self.assertNotIn("changed file", self.question("git commit --allow-empty -m x"))
+        for command in ("git add app.py && git commit -m x", "git commit -am x", "git commit --all -m x", "git commit -m x -- app.py"):
+            self.assertIn("The same command picks the files", self.question(command))
+
+    def test_only_a_lean_run_says_it(self) -> None:
+        self.put(".claude/orchestra/run.json", '{"workflow": "deliver"}')
+        self.assertTrue(self.question().startswith("orchestra guard: git commit"))
+
+    # nobody else writes the record
+
+    def test_the_record_can_not_be_forged(self) -> None:
+        for agent in (None, "scout", "builder", "tester"):
+            for tool in ("Write", "Edit"):
+                self.assertEqual(self.guard(tool, agent, file_path=str(self.root / RECORD))[0], "deny")
+            for command in (f"echo '{{}}' > {RECORD}", f"cp a.json {RECORD}", "cp tests.json .claude/orchestra/", f"sed -i s/1/0/ {RECORD}",
+                            "cd .claude/orchestra && echo x > tests.json", f"cat a | tee {RECORD}",
+                            f"python3 -c \"open('{RECORD}', 'w').write('x')\"", f"python3 - <<'E'\nopen('{RECORD}', 'w')\nE"):
+                self.assertEqual(self.guard("Bash", agent, command=command)[0], "deny", (agent, command))
+        for command in (f"cat {RECORD}", "echo x > .claude/orchestra/state.md"):
+            self.assertEqual(self.guard("Bash", command=command)[0], "allow", command)
+
+    def test_only_those_who_may_run_tests_run_the_script(self) -> None:
+        command = f'python3 "{HOOKS}/full_tests.py"'
+        self.assertEqual(self.guard("Bash", "reviewer", command=command)[0], "deny")
+        self.assertEqual(self.guard("Bash", command=command)[0], "allow")
+
+
+if __name__ == "__main__":
+    unittest.main()
