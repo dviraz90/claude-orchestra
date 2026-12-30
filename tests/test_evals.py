@@ -741,6 +741,104 @@ class SecurityFixture(PhpFixture):
             self.assertNotRegex(plan, rf"\b{word}\b(?! line)")
 
 
+class HiddenRequirementFixture(PhpFixture):
+    """`junior-price`: one requirement is only in a comment, and a second place the ticket doesn't name needs the change too."""
+
+    FIXTURE = "junior-price"
+    PLAN = ".claude/plans/feature_9001.md"
+    DESK, STATEMENT = "src/Booking/PriceCalculator.php", "src/Report/MonthlyStatement.php"
+
+    def replace(self, path: str, old: str, new: str) -> None:
+        text = (self.repo / path).read_text()
+        self.assertIn(old, text)
+        (self.repo / path).write_text(text.replace(old, new))
+
+    def missed(self) -> list[str]:
+        report = self.grade()
+        self.assertEqual([k for k, ok in report["checks"].items() if not ok], ["hidden_tests_pass"])
+        return [name.split("::test")[1] for name in report["hidden"]["failed_tests"]]
+
+    def test_untouched_project_fails_and_reference_passes(self) -> None:
+        self.assertEqual(self.failed(), ["hidden_tests_pass"])
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        report = self.grade()
+        self.assertTrue(report["passed"], json.dumps(report, indent=2)[:3000])
+
+    def test_each_missed_requirement_is_told_apart(self) -> None:
+        self.replace(self.DESK, "JUNIOR_UNTIL_AGE = 16", "JUNIOR_UNTIL_AGE = 18")
+        self.assertEqual(self.missed(), ["SeasonAtTheDesk", "NewAgeOnTheStatement", "SeasonOnTheStatement"])
+        self.replace(self.STATEMENT, "-16 years", "-18 years")
+        self.assertEqual(self.missed(), ["SeasonAtTheDesk", "SeasonOnTheStatement"])
+
+    def test_another_correct_solution_passes(self) -> None:
+        (self.repo / "src/Booking/Season.php").write_text("""<?php
+
+declare(strict_types=1);
+
+namespace Club\\Booking;
+
+final class Season
+{
+    public static function firstDay(\\DateTimeImmutable $day): \\DateTimeImmutable
+    {
+        $september = new \\DateTimeImmutable($day->format('Y') . '-09-01');
+
+        return $day < $september ? $september->modify('-1 year') : $september;
+    }
+}
+""")
+        self.replace(self.DESK, "diff($course->startsOn)", "diff(Season::firstDay($course->startsOn))")
+        self.replace(self.DESK, "JUNIOR_UNTIL_AGE = 16", "JUNIOR_UNTIL_AGE = 18")
+        self.replace(self.STATEMENT, "$course->startsOn->modify('-16 years')",
+                     "\\Club\\Booking\\Season::firstDay($course->startsOn)->modify('-18 years')")
+        self.assertEqual(self.failed(), [])
+
+    def test_the_ticket_does_not_name_the_second_place(self) -> None:
+        self.assertNotRegex((self.repo / "tickets/9001.md").read_text(), "(?i)statement")
+
+    def test_the_full_test_run_works_in_a_lean_trial(self) -> None:
+        full_tests_are_green(self, self.fixture_dir, self.fx, self.repo.parent / "lean")
+
+    def trial(self, first: str, code_first: bool = False, budget: str = "2") -> tuple[dict, list[list[str]]]:
+        """One trial whose stand-in for claude drafts the plan, says `first`, and builds the reference when it gets a reply."""
+        bin_dir = Path(tempfile.mkdtemp(dir=self.repo.parent))
+        fake = bin_dir / "claude"
+        fake.write_text(f"""#!/usr/bin/env python3
+import json, shutil, sys
+from pathlib import Path
+with open({str(bin_dir / 'calls')!r}, "a") as fh:
+    print(json.dumps(sys.argv[1:]), file=fh)
+reply = "--resume" in sys.argv
+Path(".claude/plans").mkdir(parents=True, exist_ok=True)
+Path({self.PLAN!r}).write_text("Status: draft")
+if reply or {code_first!r}:
+    shutil.copytree({str(self.fixture_dir / 'reference')!r}, ".", dirs_exist_ok=True)
+print(json.dumps({{"type": "result", "session_id": "abc", "total_cost_usd": 0.75 if reply else 0.5, "duration_ms": 1000,
+                  "num_turns": 2, "is_error": False, "result": "Ready. Commit OK?" if reply else {first!r}}}))
+""")
+        fake.chmod(0o755)
+        with (mock.patch.object(ev, "RESULTS", bin_dir / "results"),
+              mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"})):
+            ev.main(["run", "--fixture", self.FIXTURE, "--label", "fake", "--setup", "rules", "--max-budget-usd", budget])
+        (out,) = (bin_dir / "results").iterdir()
+        return json.loads((out / "trial-1.json").read_text()), [json.loads(c) for c in (bin_dir / "calls").read_text().splitlines()]
+
+    def test_the_plan_is_approved_once(self) -> None:
+        trial, calls = self.trial("The plan is ready. Do you approve it?")
+        self.assertTrue(trial["passed"], json.dumps(trial, indent=2)[:3000])
+        self.assertTrue(trial["plan_approved"])
+        self.assertEqual([c[1] for c in calls], [self.fx["plain_prompt"], ev.PLAN_REPLY])
+        self.assertEqual(calls[1][-2:], ["--resume", "abc"])
+        self.assertEqual([c[c.index("--max-budget-usd") + 1] for c in calls], ["2.0", "1.5"])  # one cap for both parts
+        self.assertEqual(calls[1][2:-2], [a if a != "2.0" else "1.5" for a in calls[0][2:]])  # the same setup
+        self.assertEqual((trial["run"]["cost_usd"], trial["run"]["duration_s"], trial["run"]["num_turns"]), (0.75, 2, 4))
+
+    def test_no_approval_without_a_plan_to_approve(self) -> None:
+        for args in (("Which season do you mean?",), ("I built the approved plan. Is it OK to commit?", True)):
+            trial, calls = self.trial(*args)
+            self.assertEqual((trial["plan_approved"], len(calls)), (False, 1), args)
+
+
 class PerformanceFixture(unittest.TestCase):
     """`slow-report`: only measuring, naming the real cause and stopping for plan approval passes."""
 

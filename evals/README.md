@@ -11,7 +11,7 @@ python3 evals/orchestra_eval.py run --trials 3 --max-budget-usd 5
 ```
 
 Needs the `claude` CLI signed in, git, and the fixture's tools (PHP 8.1+ and composer for
-`discount-codes`, `invoice-export` and `order-receipt`). Every trial spends real money; `--max-budget-usd` caps each one.
+`discount-codes`, `invoice-export`, `order-receipt` and `junior-price`). Every trial spends real money; `--max-budget-usd` caps each one.
 
 Trials run with `--permission-mode bypassPermissions`: `acceptEdits` refuses the conductor's
 writes under `.claude/` (owners file, `state.md`) as sensitive. The guard hook still runs, so
@@ -108,6 +108,10 @@ A fixture that stops at an early gate needs no `hidden/`, `reference/` or test c
 - `stop_at`: `plan` (approve the plan), `fix` (pick the fix) or `question` (answer an unclear ticket); the default is `commit`
 - `expect`: regexes per file, or for the final `message`; each must match, in any letter case
 
+A ticket without a plan that should end in finished work has `"approve_plan": true`. When such a trial stops to ask for the
+approval of its plan, the runner answers once: "The plan is approved. Build it, but don't commit." Every setup gets the same
+words. The report's `plan_approved` says if it did; cost and time cover both parts, and so do the budget cap and the time limit.
+
 When finishing the work and stopping to ask are both right, leave `stop_at` out and give the two keys inside
 `or_stop`. It is used for a run that changed nothing: one that already edited the plan is graded as finished work.
 Grading one by hand needs `--transcript` too.
@@ -158,3 +162,8 @@ designs to use for pausing a subscription. A pause also reaches the free box, th
 the price, each in a file that never speaks of pausing. A run passes when it names all four on `Risk:` lines, as the
 project's `CLAUDE.md` asks, and asks which design to build. Leaving one out, writing the plan or
 building a design fails. A line counts by its file name; read the final message to see if the reason is right.
+
+`junior-price`: the course prices of a sports club, in PHP. Ticket 9001 raises the age for the junior price, and there is no
+plan. That the age on 1 September counts is only in a comment, and the monthly statement works out the price a second time,
+which the ticket doesn't say. A run passes when both places follow both rules. The names of the failed hidden tests say
+which place and which rule was missed.

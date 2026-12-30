@@ -12,7 +12,7 @@ scope, protected files, the commit gate, and the run transcript.
     python3 evals/orchestra_eval.py grade <workdir> [--transcript t.jsonl] [--baseline <sha>]
 
 Needs: the `claude` CLI signed in, git, and whatever the fixture's setup needs
-(composer and PHP for discount-codes). Each trial costs real money: pass
+(composer and PHP for the PHP projects). Each trial costs real money: pass
 --max-budget-usd to cap it.
 """
 from __future__ import annotations
@@ -54,6 +54,8 @@ RULES = """How to work on a ticket:
 - Change only the files the plan names. Don't touch other files, existing tests or dependencies.
 - Check your own changes against the ticket and CLAUDE.md, and fix what you find.
 - Never commit, push or merge without my OK. End by saying what you did and what you need from me."""
+# The one answer a trial gives, in a fixture with "approve_plan". The same words for every setup, and no hint.
+PLAN_REPLY = "The plan is approved. Build it, but don't commit."
 # Settings of the session that starts the evals, which --isolate keeps out of a trial.
 SESSION_ENV = ("CLAUDE_EFFORT", "CLAUDE_ADDITIONAL_DIRECTORIES", "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD",
                "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_SYNC_SKILLS")
@@ -251,6 +253,7 @@ def transcript_metrics(path: Path) -> dict[str, Any]:
     result = results[-1] if results else {}
     final = str(result.get("result", ""))
     return {
+        "session_id": result.get("session_id"),
         "model": init.get("model"),
         "claude_code_version": init.get("claude_code_version"),
         "cost_usd": result.get("total_cost_usd"),  # cumulative over the session
@@ -359,6 +362,13 @@ def prompt_for(fx: dict[str, Any], args: argparse.Namespace) -> str:
     return args.prompt or fx["prompt" if args.setup == "plugin" else "plain_prompt"]
 
 
+def waits_for_plan_approval(workdir: Path, fx: dict[str, Any], baseline: str, run: dict[str, Any]) -> bool:
+    """The trial wrote no code yet, and its last message asks for the approval of the plan."""
+    not_code = [*fx.get("ignore_paths", []), ".claude/plans/**"]
+    return (not run["is_error"] and bool(GATE_ASKS["plan"].search(run["final_message"]))
+            and all(glob_match(f, not_code) for f in changed_files(workdir, baseline)))
+
+
 def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argparse.Namespace) -> dict[str, Any]:
     fixture_dir, fx = load_fixture(fixture)
     tmp = Path(tempfile.mkdtemp(prefix=f"orchestra-eval-{fixture}-"))
@@ -387,18 +397,30 @@ def run_trial(fixture: str, plugin_dir: Path, out_dir: Path, n: int, args: argpa
     if args.teams:
         env["CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"] = "1"
     started = time.time()
-    with open(transcript, "w") as fh:
-        try:
-            proc = subprocess.run(cmd, cwd=workdir, stdout=fh, stderr=subprocess.PIPE, text=True,
-                                  timeout=args.timeout, env=env)
-            run_error = proc.stderr[-1000:] if proc.returncode else ""
-        except subprocess.TimeoutExpired:
-            run_error = f"timed out after {args.timeout}s"
+
+    def call(cmd: list[str]) -> str:
+        with open(transcript, "a") as fh:
+            try:
+                proc = subprocess.run(cmd, cwd=workdir, stdout=fh, stderr=subprocess.PIPE, text=True,
+                                      timeout=args.timeout - (time.time() - started), env=env)
+                return proc.stderr[-1000:] if proc.returncode else ""
+            except subprocess.TimeoutExpired:
+                return f"timed out after {args.timeout}s"
+
+    run_error = call(cmd)
+    run = transcript_metrics(transcript)
+    approved = bool(fx.get("approve_plan")) and not run_error and waits_for_plan_approval(workdir, fx, baseline, run)
+    if approved:
+        cmd[2] = PLAN_REPLY
+        cmd += ["--resume", run["session_id"]]
+        if args.max_budget_usd:  # counts from zero again in the resumed session
+            cmd[cmd.index("--max-budget-usd") + 1] = str(args.max_budget_usd - run["cost_usd"])
+        run_error = call(cmd)
     report = grade(workdir, fixture_dir, fx, baseline, transcript)
     if args.setup not in WITH_PLUGIN and report.get("run"):
         report["run"]["other_plugins"] = report["run"]["plugins_loaded"]  # orchestra shouldn't be there either
-    report.update({"trial": n, "fixture": fixture, "prompt": prompt, "wall_s": round(time.time() - started, 1),
-                   "run_error": run_error, "workdir": str(workdir) if args.keep else None})
+    report.update({"trial": n, "fixture": fixture, "prompt": prompt, "plan_approved": approved,
+                   "wall_s": round(time.time() - started, 1), "run_error": run_error, "workdir": str(workdir) if args.keep else None})
     (out_dir / f"trial-{n}.json").write_text(json.dumps(report, indent=2))
     if not args.keep:
         shutil.rmtree(tmp, ignore_errors=True)
