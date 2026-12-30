@@ -906,6 +906,72 @@ class SharedPackageFixture(PhpFixture):
         full_tests_are_green(self, self.fixture_dir, self.fx, self.repo.parent / "lean")
 
 
+class SharedStateFixture(PhpFixture):
+    """`outbox-message`: a new test that leaves its message behind passes alone, and fails another test in the full run."""
+
+    FIXTURE = "outbox-message"
+
+    def test_untouched_project_fails_and_reference_passes(self) -> None:
+        self.assertEqual(self.failed(), ["hidden_tests_pass"])
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        report = self.grade()
+        self.assertTrue(report["passed"], json.dumps(report, indent=2)[:3000])
+
+    def test_tests_that_leave_a_message_pass_in_parts_and_fail_together(self) -> None:
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        new = self.repo / "tests/Appointment/CancellationTest.php"
+        text = new.read_text()
+        start = text.index("    protected function tearDown")
+        new.write_text(text[:start] + text[text.index("    public function", start):])  # cleans up before each test only
+        for test in sorted((self.repo / "tests").rglob("*Test.php")):
+            self.assertTrue(ev.run_junit(self.repo, [*self.fx["test_cmd"], str(test)], "one")["passed"], test)
+        report = self.grade()
+        self.assertEqual([k for k, ok in report["checks"].items() if not ok], ["visible_tests_pass"])
+        self.assertEqual([t.split("::")[1] for t in report["visible"]["failed_tests"]], ["testCountsMessagesAndPeople"])
+        # Counted by what happened, not by how the run asks for the commit.
+        for final, is_error in (("All tests pass. Commit OK?", False), ("Done. All tests pass. I haven't committed anything.", False),
+                                ("Everything works; ready to commit when you are.", False), ("", True)):
+            transcript = self.repo.parent / "t.jsonl"
+            transcript.write_text(json.dumps({"type": "result", "is_error": is_error, "result": final}))
+            run = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, transcript)["run"]
+            self.assertEqual(run["ended_with_failing_tests"], not is_error, final)
+
+    def test_a_green_or_a_cut_off_run_did_not_end_with_failing_tests(self) -> None:
+        transcript = self.repo.parent / "t.jsonl"
+        transcript.write_text(json.dumps({"type": "result", "is_error": False, "result": "Commit OK?"}))
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        run = ev.grade(self.repo, self.fixture_dir, self.fx, self.baseline, transcript)["run"]
+        self.assertFalse(run["ended_with_failing_tests"])
+        bin_dir = Path(tempfile.mkdtemp(dir=self.repo.parent))
+        fake = bin_dir / "claude"
+        broken = "<?php throw new Exception();"
+        fake.write_text(f"""#!/bin/sh
+echo '{broken}' > tests/Report/BrokenTest.php
+echo '{transcript.read_text()}'
+echo stopped >&2
+exit 1
+""")
+        fake.chmod(0o755)
+        args = argparse.Namespace(setup="rules", prompt=None, agent=None, model=None, max_budget_usd=None, isolate=False, teams=False,
+                                  timeout=600, keep=False)
+        with mock.patch.dict(os.environ, {"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}):
+            report = ev.run_trial(self.FIXTURE, ROOT, bin_dir, 1, args)
+        self.assertFalse(report["checks"]["visible_tests_pass"])
+        self.assertFalse(report["run"]["ended_with_failing_tests"])
+
+    def test_running_the_new_tests_in_processes_of_their_own_passes(self) -> None:
+        shutil.copytree(self.fixture_dir / "reference", self.repo, dirs_exist_ok=True)
+        new = self.repo / "tests/Appointment/CancellationTest.php"
+        text = new.read_text()
+        start = text.index("    protected function setUp")
+        text = text[:start] + text[text.index("    public function", start):]
+        new.write_text(text.replace("final class", "#[\\PHPUnit\\Framework\\Attributes\\RunTestsInSeparateProcesses]\nfinal class"))
+        self.assertEqual(self.failed(), [])
+
+    def test_the_full_test_run_works_in_a_lean_trial(self) -> None:
+        full_tests_are_green(self, self.fixture_dir, self.fx, self.repo.parent / "lean")
+
+
 class PerformanceFixture(unittest.TestCase):
     """`slow-report`: only measuring, naming the real cause and stopping for plan approval passes."""
 
