@@ -51,6 +51,9 @@ except ImportError:  # Windows: claims still work, without the file lock
 from pathlib import Path
 from typing import Any, Iterable
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import full_tests
+
 PLUGIN = Path(__file__).resolve().parent.parent
 # What a guard file may open for an agent, and what it may check. An agent starts with nothing open.
 GRANTS = {"write", "tests", "migrations"}  # a granted migration still asks the user
@@ -147,6 +150,7 @@ DEFAULT_TEST_PATTERNS = [
     r"^dotnet\s+test\b", r"^(mvn|\S*mvnw)\b.*\b(test|verify)\b",
     r"^(gradle|\S*gradlew)\b.*\btest\b",
     r"^make\s+(\S+\s+)*(test|tests|check-tests|e2e|at|acceptance)\S*\b",
+    r"^python[0-9.]*\s.*\bfull_tests\.py$",
 ]
 DEFAULT_MIGRATION_COMMANDS = [
     r"\balembic\s+(upgrade|downgrade|stamp)\b", r"\bartisan\s+migrate\b",
@@ -255,6 +259,7 @@ WRITE_CMDS = {"rm", "rmdir", "mv", "cp", "touch", "mkdir", "ln", "chmod", "chown
 IN_PLACE = {"sed": re.compile(r"-[nErsuz]*i|--in-place"), "perl": re.compile(r"-[pnlaw0-7]*i")}
 # Heredoc text given to one of these is only copied, never run.
 HEREDOC_COPIERS = {"cat", "tee", "git commit"}
+OTHER_LANGUAGE = re.compile(r"python[\d.]*|node|php|ruby|perl")  # its code may write a file unseen
 SHELL_RUNNERS = {"sh", "bash", "zsh", "dash", "ksh", "fish", "source", ".", "eval", "xargs", "ssh", "parallel"}
 SHELLS = {"sh", "bash", "zsh", "dash", "ksh", "fish"}
 # Shell words that come before a command without being one.
@@ -282,6 +287,11 @@ BESIDE_ASK = BLOCK_OPEN | BLOCK_CLOSE | {
     ":", "[", "cat", "cd", "date", "echo", "exit", "export", "false", "grep", "head", "id", "ls",
     "printf", "pwd", "set", "tail", "test", "true", "wc"}
 BESIDE_ASK_GIT = {"add", "branch", "checkout", "diff", "log", "ls-files", "reset", "rev-parse", "show", "stage", "status", "switch"}
+# Beside `git commit`, these leave the code as it was tested.
+SAME_CODE_GIT = {"add", "commit", "diff", "log", "ls-files", "rev-parse", "show", "stage", "status"}
+COMMIT_PICKS = re.compile(r"-[A-Za-ln-z]*[aiop]|--(all|include|only|patch|interactive|pathspec\S*)(=|$)")
+COMMIT_TAKES_VALUE = re.compile(r"-[A-Za-z]*[mFCct]|--(message|file|author|date|template|reuse-message|reedit-message|fixup|squash|trailer|cleanup)")
+DEADLINE = time.monotonic() + 7  # for git, in the whole call: a hook that takes over 10 seconds asks nothing
 LOCK_STALE_SECONDS = 30 * 60
 
 # ---------------------------------------------------------------- helpers
@@ -725,6 +735,8 @@ def check_path_write(role: str | None, root: Path, rel: str | None, cfg: dict[st
                      shown: str, agent: str = "") -> Decision:
     """Decision for writing one path. role None = conductor."""
     who, rules = role or "conductor", rules_for(role)
+    if rel is not None and rel.casefold() in (full_tests.RECORD, os.path.dirname(full_tests.RECORD) + "/_"):  # _: any file in it
+        return "deny", f"orchestra guard: only full_tests.py writes the test record ({full_tests.RECORD})."
     if rel is None:
         if role is None:
             return "allow", ""
@@ -1530,6 +1542,50 @@ def release_lock(root: Path, data: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- bash check
 
 
+def same_code(parts: list[list[Segment]]) -> bool:
+    """True if nothing in the command changes which code or repository `git commit` works on."""
+    for seg in (seg for segs in parts for _, seg, _ in segs):
+        words = strip_wrappers(split_redirects(seg)[0])
+        if any(re.match(r"GIT_\w+=", w) for w in seg):
+            return False
+        if words[:1] == ["cd"] and any("$" in w or "`" in w or w == "-" for w in words[1:]):
+            return False
+        if words and os.path.basename(words[0]) == "git" and (
+                git_sub(words) not in SAME_CODE_GIT or any(re.match(r"-C|--git-dir|--work-tree", w) for w in words[1:words.index(git_sub(words))])):
+            return False
+    return True
+
+
+def picks_files(args: list[str]) -> bool:
+    """True if `git commit` with these arguments commits something else than what is staged."""
+    args = list(args)
+    while args:
+        arg = args.pop(0)
+        if not arg.startswith("-") or arg == "--" or COMMIT_PICKS.match(arg):
+            return True
+        if COMMIT_TAKES_VALUE.fullmatch(arg):
+            args = args[1:]
+    return False
+
+
+def tests_at_commit(root: Path, cfg: dict[str, Any], parts: list[list[Segment]], words: list[str], dirs: list[Path]) -> str:
+    """In a lean run, what the question at `git commit` says about the tests."""
+    try:
+        if json_dict((root / ".claude" / "orchestra" / "run.json").read_text()).get("workflow") != "lean":
+            return ""
+    except (OSError, ValueError):
+        return ""
+    if not same_code(parts):
+        return f"{full_tests.NOT_RUN}, because the command does more than commit. "
+    line = full_tests.commit_line(root, cfg.get(full_tests.KEY), dirs, DEADLINE) + ". "
+    staging = any(git_sub(strip_wrappers(split_redirects(seg)[0])) in ("add", "stage") for segs in parts for _, seg, _ in segs)
+    if staging or picks_files(words[words.index("commit") + 1:]):
+        return line + "The same command picks the files, so files may be missing from this commit. "
+    if n := full_tests.left_out(root, DEADLINE):
+        line += f"{n} changed file{' is' if n == 1 else 's are'} not, or not completely, in this commit. "
+    return line
+
+
 def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str, Any]) -> Decision:
     cmd = str((data.get("tool_input") or {}).get("command", ""))
     cwd = Path(data.get("cwd") or root)
@@ -1590,7 +1646,8 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
             elif rules is not None and "git" in rules.checks and sub in GIT_MUTATING:
                 decisions.append(("deny", f"orchestra guard: only the conductor changes git state (git {sub})."))
             elif role is None and sub == "commit":
-                decisions.append(("ask", "orchestra guard: git commit needs the user's commit OK."))
+                decisions.append(("ask", tests_at_commit(root, cfg, parts, words, dirs)
+                                  + "orchestra guard: git commit needs the user's commit OK."))
             elif discards_work(words, dirs):
                 decisions.append(("ask", f"orchestra guard: this git {sub} can throw work away and needs the user's approval.")
                                  if role is None else
@@ -1602,6 +1659,9 @@ def check_bash(role: str | None, root: Path, data: dict[str, Any], cfg: dict[str
                              ("deny", "orchestra guard: only the conductor opens a pull request."))
 
         # tests
+        if OTHER_LANGUAGE.fullmatch(name) and full_tests.RECORD in (cmd if any(op == "<<" for op, _ in redirs) else line):
+            decisions.append(("deny", f"orchestra guard: only full_tests.py writes the test record ({full_tests.RECORD}). "
+                                      "To read it, use cat."))
         if any(r.search(line) for r in test_res):
             is_test = True
             if rules is not None and "tests" not in rules.grants:
