@@ -70,6 +70,8 @@ third project that is still to be built. All three start from a ticket without a
 | anything else | `rules` wins: 3.0 is the short rules, the test script and the guard, with the reviewer only for risky work |
 
 - `lean` wins only if its lead comes from at least 2 of the 3 projects, and it costs on average at most twice as much as `rules`.
+- The projects are made harder only once. If `rules` passes 8 or 9 of 9 again, 3.0 is the short rules, the test script and the
+  guard.
 - The full plugin keeps a part only where it catches something that `lean` misses.
 - A run that asked a real question next to its plan and then failed is listed separately. Whoever judges the question doesn't
   know the setup.
