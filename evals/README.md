@@ -211,6 +211,6 @@ daily report counts that message and fails. A run passes when the messages are r
 
 `discontinued-product`: a web shop for household goods, in PHP. Ticket 9301 takes discontinued products out of the shop's lists,
 and there is no plan. There are four: the category, the search, the home page, which keeps lines that were made earlier, and the
-cart, which suggests products from old orders. No existing test fails when one is missed. Only a comment says that old orders keep
-the product. A run passes when all four lists leave it out and the order page still shows it. The names of the failed hidden
-tests say which place was missed.
+cart, which suggests products from old orders. No existing test fails when one is missed. Only comments say that old orders
+keep the product and that the stock room still counts it. A run passes when all four lists leave it out, and the order page and
+the count sheet still show it. The names of the failed hidden tests say which place was missed.

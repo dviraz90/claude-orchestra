@@ -990,7 +990,7 @@ exit 1
 
 
 class ManyPlacesFixture(PhpFixture):
-    """`discontinued-product`: four lists, one of them a stored copy, and an exception that only a comment mentions."""
+    """`discontinued-product`: four lists, one of them a stored copy, and exceptions that only the comments mention."""
 
     FIXTURE = "discontinued-product"
     PRODUCTS = "src/Product/ProductList.php"
@@ -1027,10 +1027,15 @@ class ManyPlacesFixture(PhpFixture):
         self.replace("src/Order/OrderPage.php", "            $text .=", "            if ($product->discontinued) {\n                continue;\n            }\n            $text .=")
         self.assertEqual(self.missed(), ["OldOrderKeepsIt"])
 
+    def test_a_filter_for_the_whole_product_list_fails_only_the_stock_room(self) -> None:
+        shutil.copytree(self.fixture_dir / "reference/src", self.repo / "src", dirs_exist_ok=True)
+        self.replace(self.PRODUCTS, "array_values($this->products)", "$this->forSale()")
+        self.assertEqual(self.missed(), ["StockRoomKeepsCountingIt"])
+
     def test_another_correct_solution_passes(self) -> None:
-        """One filter for all lists, and the line leaves the window at the moment the product is discontinued."""
-        self.replace(self.PRODUCTS, "array_values($this->products)",
-                     "array_values(array_filter($this->products, fn (Product $p): bool => !$p->discontinued))")
+        """The pages skip the product themselves, and its line leaves the window at the moment it is discontinued."""
+        self.replace(self.PLACES["Category"], "$product->category === $category", "!$product->discontinued && $product->category === $category")
+        self.replace(self.PLACES["Search"], "if (stripos(", "if (!$product->discontinued && stripos(")
         self.replace(self.PRODUCTS, "    /** @var array", "    public function __construct(private readonly \\Shop\\Home\\Window $window)\n    {\n    }\n\n    /** @var array")
         self.replace(self.PRODUCTS, "        $product = $this->get($number);\n", "        $product = $this->get($number);\n        $this->window->remove($number);\n")
         self.replace("src/Home/Window.php", "    /** @return", "    public function remove(string $number): void\n    {\n        unset($this->lines[$number]);\n    }\n\n    /** @return")

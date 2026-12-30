@@ -15,6 +15,7 @@ use Shop\Order\OrderPage;
 use Shop\Product\Product;
 use Shop\Product\ProductList;
 use Shop\Search\SearchPage;
+use Shop\Stock\CountSheet;
 
 final class DiscontinuedTest extends TestCase
 {
@@ -60,6 +61,11 @@ final class DiscontinuedTest extends TestCase
             "Order 41\nCopper kettle, 4900 cents\nSteel kettle, 3900 cents\nTea towel, 600 cents\n",
             $this->app->get(OrderPage::class)->print(41),
         );
+    }
+
+    public function testStockRoomKeepsCountingIt(): void
+    {
+        self::assertStringContainsString('Copper kettle', $this->app->get(CountSheet::class)->print());
     }
 
     private function checkGone(string $page): void
