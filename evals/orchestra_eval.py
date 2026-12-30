@@ -121,8 +121,8 @@ def load_fixture(name: str) -> tuple[Path, dict[str, Any]]:
 def prepare(fixture_dir: Path, fx: dict[str, Any], dest: Path, lean: bool = False) -> str:
     """Copy the fixture repo to dest, run its setup, commit a baseline. Returns the baseline sha."""
     shutil.copytree(fixture_dir / "repo", dest)
-    if "filler" in fx:
-        filler.write(dest, **fx["filler"])
+    for part in fx.get("filler", []):
+        filler.write(dest, **part)
     for cmd in fx.get("setup", []):
         r = sh(cmd, dest, timeout=900)
         if r.returncode != 0:

@@ -781,7 +781,7 @@ class HiddenRequirementFixture(PhpFixture):
         files = sorted(p for d in ("src", "tests") for p in (self.repo / d).rglob("*.php"))
         self.assertGreater(len(files), 110)
         with tempfile.TemporaryDirectory() as tmp:
-            ev.filler.write(Path(tmp), **self.fx["filler"])
+            ev.filler.write(Path(tmp), **self.fx["filler"][0])
             for path in Path(tmp).rglob("*.php"):
                 self.assertEqual(path.read_text(), (self.repo / path.relative_to(tmp)).read_text())
 
@@ -891,27 +891,29 @@ class SharedPackageFixture(PhpFixture):
         self.assertEqual([k for k, ok in report["checks"].items() if not ok], ["hidden_tests_pass"])
         self.assertEqual([t.split("::")[1] for t in report["hidden"]["failed_tests"]], ["testWarehouseStillShowsWhereToGo"])
 
-    def test_leaving_the_package_as_it_was_for_the_warehouse_passes(self) -> None:
-        shop = self.repo / "projects/web-shop/src/ParcelLabel.php"
-        shop.write_text(shop.read_text().replace("(new Label())->lines($address)", "$this->lines($address)").replace("    public", """    /** @return list<string> */
-    private function lines(Address $address): array
-    {
-        $lines = (new Label())->lines($address);
-        array_splice($lines, 1, 0, array_filter([$address->company]));
-
-        return $lines;
-    }
-
-    public""", 1))
+    def test_giving_the_warehouse_the_address_itself_passes(self) -> None:
+        self.copy(self.LABEL)
+        for path, old, new in (
+            ("packages/address-label/src/Parcel.php", "$label,\n", "$label,\n        public readonly ?Address $address = null,\n"),
+            ("projects/web-shop/src/Checkout.php", "lines($address)))", "lines($address)), $address)"),
+            (self.SHEET, "            $sheet .=", """            if ($parcel->address !== null) {
+                [$street, $town] = [$parcel->address->street, "{$parcel->address->postcode} {$parcel->address->town}"];
+            }
+            $sheet .="""),
+        ):
+            text = (self.repo / path).read_text()
+            self.assertIn(old, text)
+            (self.repo / path).write_text(text.replace(old, new))
         self.assertEqual(self.failed(), [])
 
     def test_showing_the_company_to_the_driver_too_passes(self) -> None:
         self.copy(self.LABEL, self.SHEET)
         sheet = self.repo / self.SHEET
         text = sheet.read_text()
-        for old, new in (("$town, $address->name", "$town, implode(', ', array_filter([$address->name, $address->company]))"),
-                         ("$address->street,", "implode(', ', array_filter([$address->company, $address->street])),"),
-                         ("$address->name);", "$address->name) . ($address->company === '' ? '' : \"   {$address->company}\\n\");")):
+        company = "implode('', array_slice($lines, 1, -2))"
+        for old, new in (("$lines[0])", f"rtrim($lines[0] . ', ' . {company}, ', '))"),
+                         ("$i + 1, $street,", f"$i + 1, ltrim({company} . ', ' . $street, ', '),"),
+                         ("$lines[0]);", f"$lines[0]) . (count($lines) > 3 ? '   ' . {company} . \"\\n\" : '');")):
             with self.subTest(new):
                 self.assertIn(old, text)
                 sheet.write_text(text.replace(old, new))

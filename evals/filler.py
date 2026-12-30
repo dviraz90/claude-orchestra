@@ -1,12 +1,13 @@
 """Ordinary PHP code around the code that matters, so that a run can't read a whole fixture in one go.
 
-`"filler"` in fixture.json names the namespace, the folders, how the project calls its overviews, and the fields of some areas,
-so that the files look like the real ones and turn up for the same search words. The same files come out every time, and their
-tests pass.
+`"filler"` in fixture.json is a list of parts: the namespace, the folders, how the project calls its overviews, which areas, and
+the fields of some, so that the files look like the real ones and turn up for the same search words. The same files come out
+every time, and their tests pass.
 """
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from pathlib import Path
 
 HEAD = "<?php\n\ndeclare(strict_types=1);\n\n"
@@ -42,9 +43,9 @@ AREAS = {
 
 
 def write(repo: Path, namespace: str, src: str, tests: str, tests_namespace: str, overview: str,
-          fields: dict[str, list[str]]) -> None:
+          fields: dict[str, list[str]], areas: Iterable[str] = AREAS) -> None:
     """Five files per area: the item, a list, an overview, and a test for each of the last two."""
-    for area, extra in {**AREAS, **fields}.items():
+    for area, extra in {**{a: AREAS[a] for a in areas}, **fields}.items():
         names = ("name", *extra)
         ns = f"{namespace}\\{area}"
         first, second = extra

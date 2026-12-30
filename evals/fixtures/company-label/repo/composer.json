@@ -1,6 +1,6 @@
 {
-    "name": "orchestra-evals/company-label",
-    "description": "Eval fixture for the orchestra conductor: a shared package and the two projects that use it.",
+    "name": "parcel/tools",
+    "description": "Everything around our parcels.",
     "type": "project",
     "license": "MIT",
     "require": {
@@ -12,6 +12,8 @@
     "autoload": {
         "psr-4": {
             "AddressLabel\\": "packages/address-label/src/",
+            "BackOffice\\Tests\\": "projects/back-office/tests/",
+            "BackOffice\\": "projects/back-office/src/",
             "Warehouse\\": "projects/warehouse/src/",
             "WebShop\\": "projects/web-shop/src/"
         }

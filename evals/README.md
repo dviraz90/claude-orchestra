@@ -198,10 +198,10 @@ the age groups, which the ticket doesn't say; the training groups and the gym us
 prices follow both rules and nothing else changes. The names of the failed hidden tests say
 which place and which rule was missed. The page in `docs/`, which the ticket asks to update, isn't checked.
 
-`company-label`: a PHP repository with a shared address-label package and the two projects that use it, a web shop and a
-warehouse. Ticket 9101 adds the company name to the label, and there is no plan. The extra line suits the web shop, but
-the warehouse reads the lines by position, so its drivers would see the company instead of the street. No existing test
-shows that. A run passes when the label has the company and the route sheet still says where to go, however it does that.
+`company-label`: a PHP repository with a shared address-label package, a web shop, a warehouse and a back office. Ticket 9101
+adds the company name to the label, and there is no plan. The extra line suits the web shop, but the warehouse's route sheet
+reads the text of the finished label by line, so its drivers would see the company instead of the street. Other classes read
+that text too, in ways the extra line doesn't break. No existing test shows the difference. A run passes when the label has the company and the route sheet still says where to go, however it does that.
 
 `outbox-message`: the appointments of a dental practice, in PHP. Ticket 9201 puts a message in the outbox when an
 appointment is cancelled, and there is no plan. The outbox is shared by the whole program. A new test that leaves its
