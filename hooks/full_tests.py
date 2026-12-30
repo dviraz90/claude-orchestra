@@ -37,17 +37,17 @@ def git(root: Path, *args: str, deadline: float | None = None, env: dict[str, st
                           check=True, capture_output=True, text=True, errors="surrogateescape").stdout
 
 
-def diff_base(root: Path) -> str:
-    """The commit where this branch left the main branch. The last commit if there is no main branch to compare with."""
+def diff_base(root: Path) -> tuple[str, bool]:
+    """The commit where this branch left the main branch, and True. The last commit and False if git can't tell where that was."""
     for branch in MAIN_BRANCHES:
         try:
-            return git(root, "merge-base", "HEAD", branch).strip()
+            return git(root, "merge-base", "HEAD", branch).strip(), True
         except subprocess.CalledProcessError:
             pass
     try:
-        return git(root, "rev-parse", "--verify", "HEAD").strip()
+        return git(root, "rev-parse", "--verify", "HEAD").strip(), False
     except subprocess.CalledProcessError:  # no commit yet: everything is new
-        return git(root, "hash-object", "-t", "tree", os.devnull).strip()
+        return git(root, "hash-object", "-t", "tree", os.devnull).strip(), True
 
 
 def keep_out_of_commits(root: Path) -> None:
@@ -55,7 +55,8 @@ def keep_out_of_commits(root: Path) -> None:
     folder = os.path.dirname(RECORD)
     try:
         exclude = root / git(root, "rev-parse", "--git-path", "info/exclude").strip()
-        if subprocess.run(["git", "check-ignore", "-q", "--no-index", RECORD], cwd=root, capture_output=True).returncode == 1:
+        ignored = subprocess.run(["git", "check-ignore", "--no-index", RECORD, LOG, DIFF], cwd=root, capture_output=True)
+        if ignored.returncode < 2 and len(ignored.stdout.splitlines()) < 3:
             exclude.parent.mkdir(exist_ok=True)
             text = exclude.read_text() if exclude.exists() else ""
             exclude.write_text(text + ("\n" if text and not text.endswith("\n") else "") + f"**/{folder}/\n")
@@ -81,8 +82,9 @@ def tree_hash(root: Path, deadline: float | None = None, diff_from: str | None =
             git(root, "rm", "-r", "-f", "-q", "--cached", "--ignore-unmatch", "--", *NOT_CODE, deadline=deadline, env=env)
             tree = git(root, "write-tree", deadline=deadline, env=env).strip()
             if diff_from:
-                git(root, "diff", "--no-color", "--no-ext-diff", "--no-relative", f"--output={root / DIFF}", diff_from, tree,
-                    "--", ":/", *(f":(exclude){p}" for p in NOT_CODE), env=env)
+                # diff-tree, because `git diff` follows the user's settings, and a textconv filter can hide a change or decrypt a file
+                git(root, "diff-tree", "-r", "-p", "-M", "--no-ext-diff", "--no-textconv", "--no-relative",
+                    f"--output={root / DIFF}", diff_from, tree, "--", ":/", *(f":(exclude){p}" for p in NOT_CODE), env=env)
             return tree
     except (OSError, ValueError, subprocess.SubprocessError):
         return None
@@ -142,9 +144,9 @@ def main() -> int:
     keep_out_of_commits(root)
     started = time.time()
     try:
-        base = diff_base(root)
+        base, complete = diff_base(root)
     except (OSError, ValueError, subprocess.SubprocessError):
-        base = None  # no git repository
+        base, complete = None, True  # no git repository
     tree = tree_hash(root, diff_from=base)
     with open(log, "wb") as out:  # pipefail: `tests | tail` is red when the tests are
         code = subprocess.run(["bash", "-o", "pipefail", "-c", command], cwd=root, stdin=subprocess.DEVNULL,
@@ -159,6 +161,8 @@ def main() -> int:
     print(f"\n{result_line(result)} (`{command}`, {result['seconds']} s, all output in {LOG})")
     if base and diff.exists():
         print(f"The change since {base[:10]}, for the reviewer: {DIFF}")
+        if not complete:
+            print("git can't tell where this branch left the main branch, so commits made before are NOT in that file.")
     if tree is None:
         print("Not recorded: git could not read the project's files.")
     elif tree != tree_hash(root):

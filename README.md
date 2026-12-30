@@ -235,7 +235,8 @@ It also says how many changed files are not in the commit. It never stops you fr
 
 The script also writes the change it tested to `.claude/orchestra/review.diff`, for the reviewer: everything since the branch left the main
 branch, new files included. On the main branch that is everything since `origin`'s last known state, or since the last commit if there is no
-`origin`. It has git ignore `.claude/orchestra/`, through `.git/info/exclude`.
+`origin`. If git can't tell where the branch left the main branch (a shallow clone, or a main branch with another name than `main` or `master`),
+it holds only what isn't committed yet, and the script says so. It has git ignore `.claude/orchestra/`, through `.git/info/exclude`.
 
 The hash covers tracked and new files. It leaves out files that git ignores, such as `.env` or installed packages, changes inside
 submodules, `.claude/orchestra/` and `.claude/plans/`. The guard can't catch a script file that writes the record itself, a record written while no run is open, or
