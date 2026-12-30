@@ -36,6 +36,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F28 | DevOps agent | F20 | M | 2.5.0 | todo |
 | F29 | Meeting: agents think alone, then challenge each other once | F15 | M | — | dropped: today's agents pass its test project |
 | F30 | Lean version: the full test run is a script, and the commit question shows its result | — | M | 3.0.0-rc.1 | done |
+| F31 | Lean version: the `/orchestra:lean` flow, beside the conductor | F30 | M | 3.0.0-rc.3 | done, trials to run |
 
 ## Release order
 

@@ -51,6 +51,58 @@ class Manifests(unittest.TestCase):
         self.assertIn("Agent", hooks["PreToolUse"][0]["matcher"].split("|"))
 
 
+class LeanSkill(unittest.TestCase):
+    def setUp(self) -> None:
+        self.skill = (ROOT / "skills" / "lean" / "SKILL.md").read_text()
+        self.review = (ROOT / "skills" / "lean" / "review.md").read_text()
+
+    def test_it_stays_short(self) -> None:
+        self.assertLessEqual(len(self.skill.split()), 1200)
+
+    def test_the_files_and_agents_it_names_exist(self) -> None:
+        paths = re.findall(r"\$\{CLAUDE_PLUGIN_ROOT\}/([\w/.-]+\w)", self.skill)
+        self.assertEqual(set(paths), {"hooks/full_tests.py", "skills/lean/review.md"})
+        for path in paths:
+            self.assertTrue((ROOT / path).is_file(), path)
+        agents = set(re.findall(r"orchestra:([\w-]+)", self.skill)) - {"lean"}
+        self.assertEqual(agents, {"reviewer", "scout", "debugger"})
+        self.assertLessEqual(agents, guard.ROLES)
+
+    def test_its_run_shows_the_test_result_at_the_commit(self) -> None:
+        self.assertIn('{"workflow":"lean"', self.skill)  # what the guard looks for
+        self.assertIn(guard.full_tests.KEY, self.skill)
+
+    def test_only_risky_changes_have_their_plan_reviewed(self) -> None:
+        full = " ".join(self.skill.split("- **Risky**")[1].split("- **Short**")[0].split())
+        self.assertIn("the reviewer also checks the plan", full)
+        self.assertIn("Risky: have it reviewed", self.skill.split("## 2. Plan")[1].split("\n## 3.")[0])
+        for risk in ("data or schema", "permissions", "money", "personal data", "public interface of a shared package"):
+            self.assertIn(risk, full)
+
+    def test_the_user_approves_the_plan_before_the_work(self) -> None:
+        self.assertIn("**stop until the user approves the plan**", " ".join(self.skill.split("## 3. Build")[0].split()))
+
+    def test_every_path_checks_its_own_diff(self) -> None:
+        self.assertIn("check your diff against the ticket", self.skill.split("## 3. Build")[1].split("\n## ")[0])
+        self.assertIn("check it as in step 3", self.skill.split("- **Short**")[1].split("- **Normal**")[0])
+
+    def test_the_commit_screen(self) -> None:
+        screen = self.skill.split("## 6. Commit screen")[1].split("```")[1]
+        self.assertEqual(re.findall(r"(?m)^([A-Z][\w ]+):", screen), ["Tests", "Read yourself", "Checked", "Not checked", "Impact"])
+
+    def test_the_reviewer_makes_its_own_list_first(self) -> None:
+        steps = re.findall(r"(?m)^## \d\. (.+)$", self.review)
+        self.assertEqual(steps, ["The requirements", "The idea of the solution", "The code"])
+        self.assertLess(self.review.index("Before you open the plan or the diff"), self.review.index("*Findings*"))
+        self.assertIn("covered (file:line or test) | not covered | not checked", self.review)
+        brief, after = self.skill.split("## 5. Review")[1].split("## 6.")[0].split("A requirement without a line")
+        self.assertIn("nothing about your solution", brief)
+        self.assertIn("`not covered` or a blocker: fix it", after)
+        self.assertIn("`not covered` is a blocker", self.review)
+        self.assertLess(brief.index("text of the ticket"), brief.index("review.md"))
+        self.assertLess(brief.index("review.md"), brief.index("path of the plan"))
+
+
 class ConductorSkill(unittest.TestCase):
     def test_workflows_point_at_existing_sections(self) -> None:
         skill = (ROOT / "skills" / "conductor" / "SKILL.md").read_text()

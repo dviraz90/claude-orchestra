@@ -8,7 +8,7 @@
       "name": "orchestra",
       "source": "./",
       "description": "Conductor operation schema: conductor skill, 12 specialist agents and the guard hook.",
-      "version": "3.0.0-rc.2"
+      "version": "3.0.0-rc.3"
     }
   ],
   "description": "Conductor operation schema for Claude Code"
