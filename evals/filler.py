@@ -28,6 +28,8 @@ FIELDS = {
     "label": ("string", ("'Red tag'", "'Blue tag'"), "label {$item->label}"),
     "street": ("string", ("'Mill Lane 3'", "'Harbour Road 8'"), "{$item->street}"),
     "town": ("string", ("'4022 Millbrook'", "'4021 Portside'"), "{$item->town}"),
+    "product": ("string", ("'Blue mug'", "'Oak tray'"), "about {$item->product}"),
+    "category": ("string", ("'Kitchen'", "'Garden'"), "{$item->category}"),
 }
 # One folder each, with the fields after `name`.
 AREAS = {

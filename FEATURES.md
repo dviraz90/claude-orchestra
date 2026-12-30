@@ -44,6 +44,7 @@ What is left to build, one feature per PR. Finished work is in the git history.
 | F36 | Lean version: the guard also stops a merge through `gh api` | F31 | S | 3.0.0-rc.4 | done |
 | F37 | Lean version: a larger `junior-price`, with ordinary code from `filler.py` around it; the README lists the guard's limits for merges | F35, F36 | M | no bump | done, trials to run |
 | F38 | Lean version: a larger `company-label`, where the label reaches the warehouse as text | F37 | S | no bump | done, trials to run |
+| F39 | Lean version: test project `discontinued-product`, with four lists, one of them a stored copy, and two exceptions in the comments; it counts instead of `outbox-message` | F37 | S | no bump | done, trials to run |
 
 ## Release order
 
