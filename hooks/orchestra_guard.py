@@ -14,6 +14,7 @@ import os
 import re
 import sys
 import time
+from bisect import bisect_left
 from pathlib import Path
 from typing import Any
 
@@ -24,39 +25,90 @@ DEADLINE = time.monotonic() + 7  # for git, in the whole call: a hook that takes
 
 # ---------------------------------------------------------------- reading a command
 
-HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*['\"\\]?(?P<end>[\w.-]+)['\"]?(?P<rest>[^\n]*)\n(?:.*?\n)??[ \t]*(?P=end)[ \t]*(?=\n|$)", re.S)
-QUOTED = re.compile(r"\\.|'[^']*'|\"(?:[^\"\\]|\\.)*\"|(?<![^\s;&|(])#[^\n]*", re.S)  # also an escaped character, and a comment
-SUBSTITUTION = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+HEREDOC = re.compile(r"(?<!<)<<-?[ \t]*(['\"\\]?)([\w.-]+)['\"]?")
 SEPARATOR = re.compile(r"&&|(?<!>)\|\|?|;|\n|\(|\)|(?<![<>&])&(?![>&])")
-REDIRECT = re.compile(r"(?:&|(?<!\S)\d)?>[>|]?")
+REDIRECT = re.compile(r"(?:&|(?<!\S)\d)?>(?:[>|]|&(?![\d-]))?")
 BEFORE_COMMAND = {"if", "then", "elif", "else", "while", "until", "do", "{", "!", "time", "nohup", "command", "exec", "env", "sudo", "timeout"}
 
 
-def commands(text: str) -> list[tuple[list[str], list[str]]]:
-    """Each command in the text, as its words and the files it redirects to. Heredocs and quoted text are no commands."""
-    while (shorter := HEREDOC.sub(r" \g<rest>\n", text)) != text:
-        text = shorter
+def without_heredocs(text: str) -> tuple[str, list[str]]:
+    """The text without its heredocs, and the heredocs in which the shell still runs $( )."""
+    lines, kept, run, at = text.split("\n"), [], [], 0
+    ends: dict[str, list[int]] = {}
+    for i, line in enumerate(lines):
+        ends.setdefault(line.strip(" \t"), []).append(i)
+    while at < len(lines):
+        line, at = lines[at], at + 1
+        for quote, end in HEREDOC.findall(line):
+            if ends.get(end) and (last := bisect_left(ends[end], at)) < len(ends[end]):
+                if not quote:
+                    run.append("\n".join(lines[at:ends[end][last]]))
+                at = ends[end][last] + 1
+        kept.append(HEREDOC.sub(" ", line))
+    return "\n".join(kept), run
+
+
+def closing(text: str, at: int, end: str) -> int:
+    """Where the quote or the $( ) that starts before `at` ends. -1 if it doesn't."""
+    while 0 <= at < len(text):
+        char = text[at]
+        if char == end:
+            return at
+        if char == "\\":
+            at += 2
+        elif end not in "\"'`" and char in "\"'`(" or end == '"' and (char == "`" or text.startswith("$(", at)):
+            at += text.startswith("$(", at)
+            at = closing_of(text, at)
+            at += at >= 0
+        else:
+            at += 1
+    return -1
+
+
+def closing_of(text: str, at: int) -> int:
+    """Where what opens at `at` ends: a quote, a backtick or a parenthesis."""
+    if text[at] == "'" and text[at - 1:at] != "$":
+        return text.find("'", at + 1)  # no escapes in it
+    return closing(text, at + 1, ")" if text[at] == "(" else text[at])
+
+
+def commands(text: str, in_quotes: bool = False) -> list[tuple[list[str], list[str]]]:
+    """Each command in the text, as its words and the files it redirects to. Heredocs, quoted text and comments are no commands,
+    but what the shell runs in them with $( ) or backticks is. With `in_quotes`, only that."""
+    text, run = (text, []) if in_quotes else without_heredocs(text)
+    found = [command for body in run for command in commands(body, True)]
     quoted: list[str] = []
-    found: list[tuple[list[str], list[str]]] = []
-
-    def keep(match: re.Match[str]) -> str:
-        if match[0] == "\\\n" or match[0][0] == "#":
-            return " "
-        quoted.append(match[0][1:] if match[0][0] == "\\" else match[0][1:-1])
-        if match[0][0] == '"':  # the shell runs $( ) in it
-            for inner in SUBSTITUTION.findall(match[0]):
-                found.extend(commands("".join(inner)))
-        return f"\0{len(quoted) - 1}\0"
-
-    parts, text = [], QUOTED.sub(keep, text)
-    while inner := SUBSTITUTION.search(text):
-        parts += SEPARATOR.split(inner[1] or inner[2] or "")
-        text = text[:inner.start()] + "$SUBSTITUTION" + text[inner.end():]
-    for part in SEPARATOR.split(text) + parts:
+    out, at = [], 0
+    while at < len(text):
+        char, start = text[at], at
+        at += 1
+        if char == "\\":
+            quoted.append(text[at:at + 1])
+            out.append(" " if text[at:at + 1] == "\n" else f"\0{len(quoted) - 1}\0")
+            at += 1
+        elif char == "#" and not in_quotes and text[start - 1:start] in " \t\n;&|(":
+            at = newline if (newline := text.find("\n", at)) >= 0 else len(text)
+        elif char == "`" or text.startswith("$(", start):
+            opens = start + (char == "$")
+            if (end := closing_of(text, opens)) >= 0:
+                found += commands(text[opens + 1:end].replace("\\`", "`"))
+                out.append("$SUBSTITUTION")
+                at = end + 1
+            else:
+                out.append(char)
+        elif char in "\"'" and not in_quotes and (end := closing_of(text, start)) >= 0:
+            quoted.append(text[at:end])
+            if char == '"':
+                found += commands(text[at:end], True)
+            out.append(f"\0{len(quoted) - 1}\0")
+            at = end + 1
+        else:
+            out.append(char)
+    for part in [] if in_quotes else SEPARATOR.split("".join(out)):
         words, files = REDIRECT.sub(r" \g<0> ", part).split(), []
-        while at := next((i + 1 for i, w in enumerate(words) if REDIRECT.fullmatch(w)), 0):
-            files += words[at:at + 1]
-            del words[at - 1:at + 1]
+        while to := next((i + 1 for i, w in enumerate(words) if REDIRECT.fullmatch(w)), 0):
+            files += words[to:to + 1]
+            del words[to - 1:to + 1]
         if words or files:
             found.append(([unquote(w, quoted) for w in words], [unquote(f, quoted) for f in files]))
     return found
@@ -78,7 +130,7 @@ def git_command(words: list[str]) -> tuple[str, list[str], bool]:
     at = 1
     while at < len(words) and words[at].startswith("-"):
         at += 2 if words[at] in ("-C", "-c", "--git-dir", "--work-tree", "--namespace") else 1
-    return "".join(words[at:at + 1]), words[at + 1:], any(re.match(r"-C|--git-dir|--work-tree", w) for w in words[1:at])
+    return "".join(words[at:at + 1]), words[at + 1:], any(re.match(r"-C|--git-dir|--work-tree|core\.worktree", w, re.I) for w in words[1:at])
 
 
 MERGE_ENDPOINT = re.compile(r"(https://[^/]+/)?/?(repos/[^/=\s]+/[^/=\s]+|(repos/)?[^/=\s$]*\$[^=\s]*)/(pulls/[^/]+/merge|merges)/?(\?.*)?")
@@ -112,7 +164,7 @@ def needs_ok(words: list[str]) -> str | None:
 
 # ---------------------------------------------------------------- the tests, at `git commit`
 
-READS = {"echo", "printf", "cat", "head", "tail", "grep", "rg", "ls", "wc", "sort", "pwd", "date", "true", ":", "test", "[", "fi", "done", "}"}
+READS = {"echo", "printf", "cat", "head", "tail", "grep", "ls", "wc", "pwd", "date", "true", ":", "test", "[", "fi", "done", "}"}
 READS_GIT = {"add", "branch", "commit", "diff", "log", "ls-files", "push", "rev-parse", "show", "stage", "status"}
 NO_FILE = re.compile(r"&\d?|/dev/(null|stdout|stderr|tty)")
 COMMIT_PICKS = re.compile(r"-[^-mFCct]*[aiop]|--(all|include|only|patch|interactive|pathspec\S*)(=|$)")
@@ -168,7 +220,7 @@ def tests_at_commit(root: Path, found: list[tuple[list[str], list[str]]], folder
 # In bypassPermissions mode Claude Code drops a hook's question when the same command writes to one of these:
 # "Protected paths" on https://code.claude.com/docs/en/permission-modes
 PROTECTED = re.compile(r"""(?<![^\s/"'`=:({,<>])(
-    \.(git|config/git|vscode|idea|husky|cargo|devcontainer|yarn|mvn|claude)
+    \.(git|config/git|vscode|idea|husky|cargo|devcontainer|yarn|mvn|claude(?!/worktrees/))
   | \.(gitconfig|gitmodules|bashrc|bash_profile|bash_login|bash_aliases|bash_logout|zshrc|zprofile|zshenv|zlogin|zlogout|profile|envrc)
   | \.(npmrc|yarnrc|yarnrc\.yml|pnp\.cjs|pnp\.loader\.mjs|pnpmfile\.cjs|bazelrc|bazelversion|bazeliskrc|pre-commit-config\.yaml)
   | \.(devcontainer\.json|ripgreprc|mcp\.json|claude\.json) | \.?bunfig\.toml | \.?lefthook\.ya?ml
@@ -184,7 +236,7 @@ def check_bash(root: Path, text: str, cwd: Path, main_session: bool) -> Decision
     found, folders, asks, beside = commands(text), [cwd], [], []
     for raw, files in found:
         words = bare(raw)
-        if any(is_file(folders[-1] / f, root, full_tests.RECORD) for f in files):
+        if any(is_file(folder / f, root, full_tests.RECORD) for folder in folders for f in files):
             return "deny", f"orchestra guard: only full_tests.py writes the test record ({full_tests.RECORD})."
         if words[:1] == ["cd"] and len(words) == 2:
             folders.append(folders[-1] / words[1])

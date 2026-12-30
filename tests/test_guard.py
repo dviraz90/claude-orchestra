@@ -6,6 +6,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -72,6 +73,20 @@ class PushCommitMerge(GuardCase):
                    'echo "$(git push)"', 'X="$(git push)"', "echo $(ls; git push)",
                    "if git diff --quiet; then echo none; else git commit -am x; fi")
 
+    def test_quotes_and_substitutions_in_each_other(self) -> None:
+        self.check("ask", "deny", 'out="$(git push origin "$B" 2>&1)"', 'out="$(git commit -m "x")"; echo "$out"',
+                   'echo "$(git push origin "$(git branch --show-current)")"', 'echo "$(git push origin $(git branch))"', "echo $(ls $(git push))",
+                   'echo "a $(echo "b $(git push)")"', 'echo "`git push`"', "echo `echo \\`git push\\``", 'echo "$(echo \')\'; git push)"',
+                   "echo $'it\\'s'; git push; echo $'it\\'s'", "cat <<E\nIt's $(git push)\nE", 'echo "$((1+$(git push)))"', 'echo "x) $(git push)"')
+        self.check("allow", "allow", "echo '$(git push)'", 'echo "\\$(git push)"', 'echo "$(echo "git push")"', "cat <<'E'\n$(git push)\nE",
+                   'echo "$(echo \'git push\')"', "echo $'a\\'; git push'", 'echo "$(ls) git push"', "cat <<E\ngit push $(ls)\nE")
+
+    def test_a_very_long_command(self) -> None:
+        for text in ("$(a) " * 25000, "`a` " * 25000, "<<" + "a" * 100000, "a << b\n" * 15000, '"$(ls)" \'x\';' * 9000, "$(" * 60000, "x\"" * 50001):
+            start = time.monotonic()
+            self.assertEqual(self.answer("Bash", command=text[:120000] + "\ngit push")[0], "ask", text[:9])
+            self.assertLess(time.monotonic() - start, 5, text[:9])
+
     def test_a_message_from_a_heredoc(self) -> None:
         self.check("ask", "deny", "git commit -F - <<'E'\nAdd x -> y; rm the old one\n\nIt's done\nE", "cat <<'E' | git commit -F -\nAdd x\nE",
                    'git commit -m "$(cat <<\'EOF\'\nDon\'t `git push` -> now (it\'s "x")\nEOF\n)"', "cat > a.txt <<'E'\nx\nE\ngit push",
@@ -122,7 +137,10 @@ class PushCommitMerge(GuardCase):
     def test_known_ways_around_it(self) -> None:
         """The README lists these. A test, so that the list stays true."""
         self.check("allow", "allow", "bash -c 'git push'", "eval 'git push'", "bash <<'E'\ngit push\nE", "echo push | xargs git", "nice git push",
-                   "gh pr -R a/b merge 5", "G=git; $G push", "git -c alias.p=push p", "bash release.sh", "sudo -u x git push")
+                   "gh pr -R a/b merge 5", "G=git; $G push", "git -c alias.p=push p", "bash release.sh", "sudo -u x git push",
+                   "git revert HEAD", "git cherry-pick x", "git am x.patch", "git rebase --continue", "timeout -k 5 60 git push", "env -u X git push",
+                   "time -p git push", "setsid git push", "git submodule foreach git push", "trap 'git push' EXIT", "function f { git push; }",
+                   "gh api -X PUT $URL", "gh api -X PUT repositories/1/pulls/5/merge", "gh api /graphql -f query='mutation { mergePullRequest }'")
 
 
 class ProtectedPaths(GuardCase):
@@ -150,7 +168,7 @@ class ProtectedPaths(GuardCase):
     def test_other_files_only_ask(self) -> None:
         self.check("ask", "deny", "git add a.py && git commit -m x && echo done > notes.txt", "rm notes.txt; git commit -m x", "python3 build.py; git push",
                    "git add .gitignore .github && git commit -m x", "git commit -F .claude/orchestra/m.txt", "git commit -m 'change .npmrc'",
-                   "git commit -m x -- .npmrc", "git add my.claude.txt && git commit -m x")
+                   "git commit -m x -- .npmrc", f"cd {self.root}/.claude/worktrees/w && git commit -m x", "git add my.claude.txt && git commit -m x")
 
 
 class Files(GuardCase):
@@ -167,7 +185,8 @@ class Files(GuardCase):
     def test_a_redirect_into_the_record(self) -> None:
         self.check("deny", "deny", f"echo x > {self.RECORD}", f"echo x >> '{self.RECORD}'", f"echo x >{self.RECORD}", f"echo x >| {self.RECORD}",
                    "cd .claude && echo x > orchestra/tests.json", f"cat > {self.RECORD} <<'E'\n{{}}\nE", f"python3 x.py &> {self.RECORD}",
-                   f"echo x > {self.root}/{self.RECORD}", f"echo x > .claude/../{self.RECORD}")
+                   f"echo x > {self.root}/{self.RECORD}", f"echo x >& {self.RECORD}", f"(cd src); echo x > {self.RECORD}",
+                   f'echo "$(echo "x" > {self.RECORD})"', f"echo x > .claude/../{self.RECORD}")
         self.check("allow", "allow", f"cat {self.RECORD}", f"jq . < {self.RECORD}", "echo x > src/tests.json", f"echo '> {self.RECORD}'")
 
 

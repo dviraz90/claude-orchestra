@@ -273,7 +273,9 @@ class FullTests(unittest.TestCase):
         self.run_tests()
         for command in ("git switch other && git commit -am x", "git checkout other && git commit --amend -m x",
                         "git reset -q HEAD~1 && git commit -m x", "git switch -c new other && git commit -m x",
-                        "git checkout -b new other && git commit -m x", "git switch -C new && git commit -m x"):
+                        "git checkout -b new other && git commit -m x", "git switch -C new && git commit -m x",
+                        "sort -o app.py app.py && git commit -m x", 'echo "$(sed -i "s/x/y/" app.py)" && git commit -m x',
+                        "cat <<E; git commit -m x\n$(rm app.py)\nE", "git -c core.worktree=/tmp commit -m x", "rg --pre ./x y; git commit -m x"):
             self.assertTrue(self.question(command).startswith(NOT_RUN), command)
         for command in ("git switch -c new && git commit -m x", "git checkout -b new && git add -A && git commit -m x",
                         "git branch --show-current && git commit -m x", "git status && git commit -m x", "cd . && git commit -m x", "git commit -m \"$(cat <<'E'\nx\nE\n)\""):

@@ -62,18 +62,21 @@ Everything else is free: `git pull`, a local `git merge`, `git reset --hard`, in
 
 **Protected paths** are the ones Claude Code [lists](https://code.claude.com/docs/en/permission-modes). In `bypassPermissions` mode it drops the
 guard's question when the same command writes to one of them, so the guard denies that. It looks only at the names, so harmless commands are
-denied too: `git add .npmrc && git commit -m x`. Run those one by one.
+denied too: `git add .npmrc && git commit -m x`, or running the test script from `~/.claude/plugins/` and committing in one command. Run those one by one.
 
 With `claude -p` nobody can answer the question, so the command doesn't run. Don't put the file in a project that should commit or push unattended.
 
 ### Known ways around it
 
-- **A shell in a shell:** `bash -c 'git push'`, `eval 'git push'`, a heredoc for `bash`, `ssh host git push`.
-- **Another program runs it:** a script, `make release`, `xargs git push`, `nice git push`, `sudo -u x git push`, `find -exec`, `docker compose exec app git push`,
-  Python or Node code.
-- **The command is hidden:** an alias, a function in your shell, `G=git; $G push`.
-- **Other ways to push or merge:** `gh pr -R a/b merge`, the GitHub API through `curl`, turning on auto-merge or `mergeBranch` through `gh api`, GraphQL read from a file, `git send-pack`,
-  an MCP server for GitHub.
+- **Another git command makes the commit:** `git revert`, `git cherry-pick`, `git am`, `git merge`, `git pull`, `git rebase --continue`.
+- **A shell in a shell:** `bash -c 'git push'`, `eval 'git push'`, a heredoc for `bash`, `ssh host git push`, `trap 'git push' EXIT`, `function f { git push; }`.
+- **Another program runs it:** a script, `make release`, `xargs git push`, `nice git push`, `setsid`, `stdbuf`, `find -exec`,
+  `git submodule foreach git push`, `git subtree push`, `docker compose exec app git push`, Python or Node code. Also `sudo`, `env`, `timeout`, `time` and
+  `command` with options of their own: `sudo -u x git push`, `env -u X git push`, `timeout -k 5 60 git push`, `time -p git push`.
+- **The command is hidden:** an alias, `G=git; $G push`.
+- **Other ways to push or merge:** `gh pr -R a/b merge`; the GitHub API through `curl`; an MCP server for GitHub; `git send-pack`; and `gh api` with the whole
+  address in a variable, with `repositories/<id>/…` or a GitHub Enterprise address, with GraphQL as `/graphql` or read from a file, or to turn on auto-merge or
+  `mergeBranch`.
 - **The test record:** `cp`, `mv`, `tee`, `rm` or a script can write it.
 - **The settings file:** a command can change or remove it, and then the guard is off.
 - **The lost question in `bypassPermissions`:** a protected path in a variable that was set earlier, in a script, or new on Claude Code's list.
