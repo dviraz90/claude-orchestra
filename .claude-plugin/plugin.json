@@ -1,6 +1,6 @@
 {
   "name": "orchestra",
-  "version": "3.0.0-rc.6",
+  "version": "3.0.0-rc.7",
   "description": "Asks you before a commit, a push or the merge of a pull request, and says at the commit whether the full tests ran on exactly this code. With a reviewer for risky changes, and a command that opens the pull request.",
   "author": { "name": "dviraz90" },
   "license": "MIT",

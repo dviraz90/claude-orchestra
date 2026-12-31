@@ -59,6 +59,78 @@ class WhenItIsOn(GuardCase):
             self.assertIn("could not check", reason)
 
 
+class FromAFolderAbove(GuardCase):
+    """The session started above the project, or in another project: the guard looks at the folder that a call works in."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.above = self.root
+        self.root = self.above / "app"
+        (self.above / ".claude").rename(self.above / "old")
+        (self.root / "src").mkdir(parents=True)
+        (self.above / "old").rename(self.root / ".claude")
+        (self.above / "other").mkdir()
+
+    def answer(self, tool: str, agent: str | None = None, folder: str = "..", **tool_input: str) -> tuple[str, str]:
+        data = {"cwd": os.path.normpath(self.root / folder), "tool_name": tool, "tool_input": tool_input, **({"agent_id": "a"} if agent else {})}
+        out = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(data), capture_output=True, text=True, check=True,
+                             env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.above), "HOME": str(self.above)})
+        given = json.loads(out.stdout)["hookSpecificOutput"] if out.stdout.strip() else {}
+        return given.get("permissionDecision", "allow"), given.get("permissionDecisionReason", "")
+
+    def test_after_moving_into_the_project(self) -> None:
+        for folder in (".", "src"):
+            self.assertEqual(self.answer("Bash", folder=folder, command="git push")[0], "ask")
+            self.assertEqual(self.answer("Bash", "Explore", folder, command="git push")[0], "deny")
+
+    def test_a_command_that_goes_there_itself(self) -> None:
+        (self.above / "x" / "x").mkdir(parents=True)
+        (self.above / "x" / "x" / ".claude").symlink_to(self.root / ".claude")
+        self.check("ask", "deny", "cd x && cd x && git push", "cd app && git push", "cd app/src && git commit -m x", f"cd {self.root}; gh pr merge 5", "(cd app && git push)", "cd ~/app && git push",
+                   "cd other && cd ../app && git push", "git -C app push", "git -C app/src commit -m x", 'cd "app" && git add . && git commit -m x')
+
+    def test_a_cd_in_parentheses_ends_there(self) -> None:
+        self.check("ask", "deny", "(cd other && git status); cd app && git push", "(cd other && ls)\n(cd app && git push)", "(cd other); git -C app push",
+                   "(cd other && ls); (cd nowhere); cd app/src && git push", "cd .. && (cd %s/other && ls) && (cd %s/app && git push)" % (2 * (self.above.name,)),
+                   f"cd {'n' * 300}; cd app && git push")
+
+    def test_other_folders_stay_free(self) -> None:
+        self.check("allow", "allow", "git push", "cd other && git push", "git -C other push", "cd app && git status", "cd nowhere && git push",
+                   "cd 'a\0b' && git push", "echo cd app && git push")
+
+    def test_a_very_long_command(self) -> None:
+        for text in ("cd a; " * 20000, "cd .; " * 20000, "cd " + "a/" * 50000, "$(" * 60000, "git -C a status; " * 7000):
+            start = time.monotonic()
+            self.assertEqual(self.answer("Bash", command=text)[0], "allow", text[:9])
+            self.assertLess(time.monotonic() - start, 5, text[:9])
+        self.assertEqual(self.answer("Bash", command="cd nowhere; " * 10000 + "cd app && git push")[0], "ask")
+
+    def test_known_ways_around_it(self) -> None:
+        """The README lists these."""
+        self.check("allow", "allow", "cd $APP && git push", "cd -- app && git push", "cd -P app && git push", "pushd app && git push", "git --git-dir app/.git push")
+
+    def test_the_two_files(self) -> None:
+        for name, want in (("orchestra.json", "ask"), ("orchestra/tests.json", "deny"), ("settings.json", "allow")):
+            self.assertEqual(self.answer("Write", file_path=str(self.root / ".claude" / name))[0], want, name)
+        self.assertEqual(self.answer("Bash", command="cd app && echo x > .claude/orchestra/tests.json")[0], "deny")
+
+    def test_what_the_tests_said(self) -> None:
+        def run(*command: str) -> None:
+            subprocess.run(command, cwd=self.root, check=True, capture_output=True, env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.above)})
+        for command in (["init", "-q"], ["config", "user.email", "a@example.com"], ["config", "user.name", "a"], ["add", "."]):
+            run("git", *command)
+        run(sys.executable, str(GUARD.with_name("full_tests.py")))
+        for command in ("cd app && git commit -m x", "cd app && git add . && git commit -m x"):
+            self.assertIn("Tests: green on exactly this code", self.answer("Bash", command=command)[1])
+        subprocess.run(["git", "init", "-q", str(self.above / "other")], check=True)
+        self.assertIn("not run on this code", self.answer("Bash", folder="../other", command="(cd ../app); git commit -m x")[1])
+        subprocess.run(["git", "init", "-q", str(self.above / "src")], check=True)  # there is an app/src too
+        self.assertIn("not run on this code", self.answer("Bash", command="(cd app && git status); cd src && git commit -m x")[1])
+        (self.above / "link").symlink_to(self.above / "src" / "deep")
+        (self.above / "src" / "deep").mkdir()
+        self.assertIn("not run on this code", self.answer("Bash", folder="../link", command="(cd ../../app); git commit -m x")[1])
+
+
 class PushCommitMerge(GuardCase):
     def test_plain_forms(self) -> None:
         self.check("ask", "deny", "git push", "git push origin x", "git push --force", "git commit -m x", "git commit --amend --no-edit",

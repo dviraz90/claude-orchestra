@@ -32,7 +32,7 @@ To try 3.0, see below.
 Download it once. The [releases page](https://github.com/dviraz90/claude-orchestra/releases) has the newest version:
 
 ```bash
-git clone --branch v3.0.0-rc.6 https://github.com/dviraz90/claude-orchestra ~/orchestra-rc
+git clone --branch v3.0.0-rc.7 https://github.com/dviraz90/claude-orchestra ~/orchestra-rc
 ```
 
 Then open Claude Code in your project, which needs [the settings file](#use):
@@ -45,11 +45,11 @@ claude --plugin-dir ~/orchestra-rc
   An installed 2.1.0 is listed too, but this session doesn't use it.
 - **Is it on in this project?** Ask Claude "What are orchestra's rules in this project?" It should name a plan, your approval and the tests.
 - **Every time:** without `--plugin-dir` you get the installed version, if you have one. That is also the way back.
-- **A newer prerelease**, for example rc.7: run these, then start Claude Code again.
+- **A newer prerelease**, for example rc.8: run these, then start Claude Code again.
 
 ```bash
-git -C ~/orchestra-rc fetch origin tag v3.0.0-rc.7
-git -C ~/orchestra-rc checkout v3.0.0-rc.7
+git -C ~/orchestra-rc fetch origin tag v3.0.0-rc.8
+git -C ~/orchestra-rc checkout v3.0.0-rc.8
 ```
 
 ## Use
@@ -88,6 +88,8 @@ The guard notices the usual ways to push, merge or commit without you. It reads 
 attempt: see [the known ways around it](#known-ways-around-it). For a hard limit, use a protected branch on GitHub or a sandbox.
 
 It is on in every session of a project with `.claude/orchestra.json`, in that folder and the ones below it, also when that file has broken JSON.
+If the session started in another folder, for example one above the project, the guard looks at the folder that a command or a file change works in:
+the session's folder at that moment, and each `cd` or `git -C` in the command. The rules don't load then, so start Claude Code inside the project.
 
 | What | Main session | Any other agent |
 |---|---|---|
@@ -117,6 +119,8 @@ With `claude -p` nobody can answer the question, so the command doesn't run.
   `command` with options of their own: `sudo -u x git push`, `env -u X git push`, `timeout -k 5 60 git push`, `time -p git push`;
   and git with some options of its own: `git --config-env a.b=X push`, `git --attr-source HEAD push`.
 - **The command is hidden:** an alias, `G=git; $G push`.
+- **The folder is hidden**, when the session started outside the project: `cd $APP && git push`, `cd -- app`, `cd -P app`, `pushd app`,
+  `git --git-dir app/.git push`.
 - **Other ways to push or merge:** `gh pr -R a/b merge`, `glab mr -R a/b merge`; `glab mr create` with `--fill` or `--push`, which pushes, or with `--auto-merge`; `glab api`; the GitHub API through `curl`; an MCP server for GitHub; `git send-pack`; and `gh api` with the whole
   address in a variable, with `repositories/<id>/…` or a GitHub Enterprise address, with GraphQL as `/graphql` or read from a file, or to turn on auto-merge or
   `mergeBranch`.

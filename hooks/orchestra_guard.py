@@ -208,6 +208,11 @@ def tests_at_commit(root: Path, found: list[tuple[list[str], list[str]]], folder
         return "Tests: no full test command set. "
     if not all(leaves_code_alone(words, files) for words, files in found):
         return f"{full_tests.NOT_RUN}, because the command does more than commit. "
+    here = folders[0].resolve()
+    if not any((f / ".git").exists() for f in [here, *here.parents]):
+        # The session is outside a repository, so the commit is made where the command goes. After `(cd a)` the next `cd` starts here again.
+        moves = [words for words in (bare(raw) for raw, _ in found) if words[:1] == ["cd"] and len(words) == 2]
+        folders = [*folders[1:], *(folder for words in moves if (folder := folders[0] / words[1]).is_dir())]
     line = full_tests.commit_line(root, command, folders, DEADLINE) + ". "
     for git, args, _ in (git_command(bare(words)) for words, _ in found if "git" in words):
         if git in ("add", "stage") or git == "commit" and picks_files(args):
@@ -257,6 +262,34 @@ def check_bash(root: Path, text: str, cwd: Path, main_session: bool) -> Decision
     return "ask", f"{tests}orchestra guard: {what} needs the user's OK."
 
 
+def find_project(data: dict[str, Any]) -> Path | None:
+    """The project of the session, or else of a folder that this call works in: a session can start in a folder above the project."""
+    if root := full_tests.project(data.get("cwd")):
+        return root
+    given, here = data.get("tool_input") or {}, Path(data.get("cwd") or os.getcwd())
+    if data.get("tool_name") != "Bash":
+        return full_tests.project(str((here / str(given.get("file_path") or given.get("notebook_path") or "")).parent))
+    visited, tried = [here], set()  # a `cd` in ( ) ends there, so any folder visited before can be the current one
+    for words in (bare(raw) for raw, _ in commands(str(given.get("command", "")))):
+        if words[:1] == ["cd"] and len(words) == 2:
+            to = words[1]
+        elif words and os.path.basename(words[0]) == "git" and "-C" in words[:-1]:
+            to = words[words.index("-C") + 1]
+        else:
+            continue
+        bases = [f for f in visited if (f, to) not in tried]
+        tried |= {(f, to) for f in bases}
+        for folder in (f / os.path.expanduser(to) for f in bases):
+            try:
+                if (folder := folder.resolve()) not in visited and folder.is_dir():
+                    if root := full_tests.project(str(folder)):
+                        return root
+                    visited.append(folder)
+            except (OSError, ValueError):
+                pass  # no such folder
+    return None
+
+
 def pre_tool_use(root: Path, data: dict[str, Any]) -> Decision:
     given, cwd = data.get("tool_input") or {}, Path(data.get("cwd") or root)
     if data.get("tool_name") == "Bash":  # Claude Code sends a command of the Monitor tool as Bash too
@@ -272,7 +305,10 @@ def pre_tool_use(root: Path, data: dict[str, Any]) -> Decision:
 
 def main() -> int:
     data = json.loads(sys.stdin.read() or "{}")
-    root = full_tests.project(data.get("cwd"))
+    try:
+        root = find_project(data)
+    except (OSError, ValueError, RecursionError):
+        root = None  # not a folder or a command that exists
     if root is None:
         return 0
     try:
