@@ -16,6 +16,10 @@ Coming from 2.1? See [Upgrade from 2.1](#upgrade-from-21).
   see [Permission rules to copy](#permission-rules-to-copy).
 - It has no team of agents and no start command. Open `claude` as usual.
 
+**3.0 has no start command.** Open `claude` as usual: the file [`.claude/orchestra.json`](#use) in the project turns it on. Remove what started the
+conductor: `claude --agent orchestra:conductor`, and a shortcut for it, now fail with "not found". Claude Code ignores
+`"agent": "orchestra:conductor"` in a settings file, but remove that too.
+
 ## Install (once per machine, then it works in every project)
 
 ```bash
@@ -70,7 +74,8 @@ With `claude -p` nobody can answer the question, so the command doesn't run.
 ### Known ways around it
 
 - **Another git command makes the commit:** `git revert`, `git cherry-pick`, `git am`, `git merge`, `git pull`, `git rebase --continue`.
-- **A shell in a shell:** `bash -c 'git push'`, `eval 'git push'`, a heredoc for `bash`, `ssh host git push`, `trap 'git push' EXIT`, `function f { git push; }`.
+- **A shell in a shell:** `bash -c 'git push'`, `eval 'git push'`, a heredoc for `bash`, `ssh host git push`, `trap 'git push' EXIT`, `function f { git push; }`,
+  `coproc git push`, `builtin command git push`.
 - **Another program runs it:** a script, `make release`, `xargs git push`, `nice git push`, `setsid`, `stdbuf`, `find -exec`,
   `git submodule foreach git push`, `git subtree push`, `docker compose exec app git push`, Python or Node code. Also `sudo`, `env`, `timeout`, `time` and
   `command` with options of their own: `sudo -u x git push`, `env -u X git push`, `timeout -k 5 60 git push`, `time -p git push`.
@@ -97,10 +102,19 @@ The question at `git commit` starts with what the record says:
 
 It also says how many changed files are not in the commit. It never stops you from committing red code.
 
-The script also writes the change it tested to `.claude/orchestra/review.diff`, for the reviewer: everything since the branch left the main
-branch, new files included. On the main branch that is everything since `origin`'s last known state, or since the last commit if there is no
-`origin`. If git can't tell where the branch left the main branch (a shallow clone, or a main branch with another name than `main` or `master`),
-it holds only what isn't committed yet, and the script says so. It has git ignore `.claude/orchestra/`, through `.git/info/exclude`.
+The script also writes the change it tested to `.claude/orchestra/review.diff`, for the reviewer: everything since this branch left the nearest
+other branch on `origin`, new files included. So for a ticket branch made from a release branch, it holds only that ticket, whatever the branches
+are called. On `main` or `master`, and without other branches on `origin`, it starts at the main branch as last fetched, or at the last commit.
+If git can't tell where the branch started, for example in a shallow clone, it holds only what isn't committed yet, and the script says so.
+
+To tell the branch it was made from apart from a branch that somebody built on it, or a test branch it was merged into, the script looks up the first
+commit you made on it in this clone (`git reflog`). It prints the commit it starts after, because the start can still be wrong:
+- **Too early**, so the diff holds more than your change: on the release branch itself, without a branch checked out, after the ticket is merged into the
+  release, and after you merged a third branch into the ticket.
+- **Too late**, so commits are missing: when another branch on `origin`, such as `staging`, has commits of the ticket that git's log in this
+  clone doesn't show as made on this branch: made in another clone, before you created the branch, or more than 90 days ago.
+
+It has git ignore `.claude/orchestra/`, through `.git/info/exclude`.
 
 The hash covers tracked and new files. It leaves out files that git ignores, such as `.env` or installed packages, changes inside
 submodules, `.claude/orchestra/` and `.claude/plans/`.

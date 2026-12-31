@@ -176,6 +176,157 @@ class FullTests(unittest.TestCase):
         self.assertIn("local.py", diff)
         self.assertNotIn("pushed.py", diff)
 
+    def release(self) -> None:
+        """A release branch v5.2 on origin with work of others, and a ticket branch made from it with one commit."""
+        self.git("branch", "-M", "main")
+        self.git("clone", "-q", "--bare", ".", "../origin.git")
+        self.git("remote", "add", "origin", "../origin.git")
+        self.git("switch", "-q", "-c", "v5.2")
+        self.commit("others.py", "")
+        self.git("push", "-q", "origin", "main", "v5.2")
+        self.git("switch", "-q", "-c", "feature/1")
+        self.commit("mine.py", "")
+
+    def files(self) -> list[str]:
+        return [line.split()[-1][2:] for line in self.diff().splitlines() if line.startswith("diff")]
+
+    def move_on(self, branch: str, path: str) -> None:
+        """Somebody else pushes a commit to this branch."""
+        self.git("switch", "-q", branch)
+        self.commit(path, "")
+        self.git("push", "-q", "origin", branch)
+        self.git("switch", "-q", "feature/1")
+
+    def test_a_ticket_branch_made_from_a_release_branch(self) -> None:
+        self.release()
+        self.assertEqual(self.files(), ["mine.py"])
+        self.git("push", "-q", "origin", "feature/1")
+        self.assertEqual(self.files(), ["mine.py"])
+        self.commit("more.py", "")
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+        self.move_on("v5.2", "later.py")
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+        self.git("merge", "-q", "--no-edit", "v5.2")
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+
+    def test_a_ticket_branch_without_commits(self) -> None:
+        self.release()
+        self.git("switch", "-q", "-c", "feature/2", "v5.2")
+        self.put("app.py", "x = 2\n")
+        self.assertEqual(self.files(), ["app.py"])
+
+    def test_a_hotfix_made_from_main(self) -> None:
+        self.release()
+        self.git("switch", "-q", "-c", "hotfix", "main")
+        self.commit("fix.py", "")
+        self.assertEqual(self.files(), ["fix.py"])
+
+    def test_a_branch_that_somebody_built_on_this_one(self) -> None:
+        self.release()
+        self.git("push", "-q", "origin", "feature/1")
+        self.git("switch", "-q", "-c", "feature/2")
+        self.move_on("feature/2", "theirs.py")
+        self.assertEqual(self.files(), ["mine.py"])
+        self.commit("more.py", "")
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+        self.git("push", "-q", "origin", "feature/1")
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+
+    def to_staging(self) -> None:
+        """Pushes this branch, merges it into the test branch `staging`, and goes on with a new commit, also pushed."""
+        this = self.git("branch", "--show-current").strip()
+        self.git("push", "-q", "--force", "origin", this)
+        self.git("switch", "-q", "-C", "staging", "main")
+        self.git("merge", "-q", "--no-ff", "--no-edit", this)
+        self.git("push", "-q", "--force", "origin", "staging")
+        self.git("switch", "-q", this)
+        self.commit("more.py", "")
+        self.git("push", "-q", "origin", this)
+
+    def test_a_ticket_merged_into_a_test_branch(self) -> None:
+        self.release()
+        self.to_staging()
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+
+    def test_an_amended_commit(self) -> None:
+        self.release()
+        self.git("commit", "-q", "--amend", "-m", "better")
+        self.to_staging()
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+
+    def test_a_rebased_branch(self) -> None:
+        self.release()
+        self.git("push", "-q", "origin", "feature/1")
+        self.move_on("v5.2", "later.py")
+        self.git("rebase", "-q", "v5.2")
+        self.assertEqual(self.files(), ["mine.py"])
+        self.to_staging()
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+
+    def test_the_last_commit_amended_after_a_rebase(self) -> None:
+        self.release()
+        self.commit("second.py", "")
+        self.move_on("v5.2", "later.py")
+        self.git("rebase", "-q", "v5.2")
+        self.git("push", "-q", "origin", "feature/1")
+        self.git("push", "-q", "origin", "feature/1:staging")
+        self.git("commit", "-q", "--amend", "-m", "better title")
+        self.assertEqual(self.files(), ["mine.py", "second.py"])
+
+    def test_a_branch_rebased_before_its_first_commit(self) -> None:
+        self.release()
+        self.git("switch", "-q", "-c", "feature/2", "v5.2")
+        self.move_on("v5.2", "later.py")
+        self.git("switch", "-q", "feature/2")
+        self.git("rebase", "-q", "v5.2")
+        self.commit("two.py", "")
+        self.assertEqual(self.files(), ["two.py"])
+
+    def test_a_first_commit_that_was_picked_from_another_branch(self) -> None:
+        self.release()
+        self.git("switch", "-q", "-c", "feature/2", "v5.2")
+        self.git("cherry-pick", "feature/1")
+        self.to_staging()
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+
+    def test_a_fresh_clone_that_goes_on_with_the_branch(self) -> None:
+        self.release()
+        self.git("push", "-q", "origin", "feature/1")
+        self.git("clone", "-q", "--branch", "feature/1", "../origin.git", "../clone")
+        self.root = self.root.parent / "clone"
+        self.assertEqual(self.files(), ["mine.py"])
+        self.commit("more.py", "")
+        self.git("push", "-q", "origin", "feature/1")
+        self.assertEqual(self.files(), ["mine.py", "more.py"])
+
+    def test_known_limit_a_fresh_clone_of_a_ticket_that_was_merged_into_a_test_branch(self) -> None:
+        self.release()
+        self.to_staging()
+        self.git("clone", "-q", "--branch", "feature/1", "../origin.git", "../clone")
+        self.root = self.root.parent / "clone"
+        self.assertEqual(self.files(), ["more.py"])  # this clone doesn't know that mine.py was made on this branch
+
+    def test_on_no_branch_the_diff_starts_at_main(self) -> None:
+        self.release()
+        self.git("push", "-q", "origin", "feature/1")
+        self.git("switch", "-q", "--detach")
+        self.assertEqual(self.files(), ["mine.py", "others.py"])  # too much, but nothing is missing
+
+    def test_a_branch_pushed_before_its_first_commit(self) -> None:
+        self.release()
+        self.git("switch", "-q", "-c", "feature/2", "v5.2")
+        self.git("push", "-q", "origin", "feature/2")
+        self.commit("two.py", "")
+        self.assertEqual(self.files(), ["two.py"])
+        self.git("push", "-q", "origin", "feature/2")
+        self.assertEqual(self.files(), ["two.py"])
+
+    def test_it_says_which_commit_the_diff_starts_after(self) -> None:
+        self.release()
+        self.assertRegex(self.run_tests().stdout, r"starts after this commit: \w+ others\.py\n")
+        self.git("update-ref", "-d", "HEAD")
+        self.assertIn("starts after this commit: none, all files are new", self.run_tests().stdout)
+
     def test_git_settings_do_not_change_the_diff(self) -> None:
         self.put(".gitattributes", "app.py diff=secret\n")
         self.put("app.py", "x = 2\n")

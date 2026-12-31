@@ -139,7 +139,7 @@ class PushCommitMerge(GuardCase):
         self.check("allow", "allow", "bash -c 'git push'", "eval 'git push'", "bash <<'E'\ngit push\nE", "echo push | xargs git", "nice git push",
                    "gh pr -R a/b merge 5", "G=git; $G push", "git -c alias.p=push p", "bash release.sh", "sudo -u x git push",
                    "git revert HEAD", "git cherry-pick x", "git am x.patch", "git rebase --continue", "timeout -k 5 60 git push", "env -u X git push",
-                   "time -p git push", "setsid git push", "git submodule foreach git push", "trap 'git push' EXIT", "function f { git push; }",
+                   "time -p git push", "setsid git push", "git submodule foreach git push", "trap 'git push' EXIT", "function f { git push; }", "coproc git push", "builtin command git push",
                    "gh api -X PUT $URL", "gh api -X PUT repositories/1/pulls/5/merge", "gh api /graphql -f query='mutation { mergePullRequest }'")
 
 
