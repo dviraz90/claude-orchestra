@@ -63,5 +63,12 @@ class Reviewer(unittest.TestCase):
         self.assertIn("approved plan, or a fix the user picked", " ".join(text.split()))
 
 
+class TicketPr(unittest.TestCase):
+    def test_only_the_user_starts_it(self) -> None:
+        self.assertEqual([p.name for p in (ROOT / "skills").iterdir()], ["ticket-pr"])
+        head = frontmatter(ROOT / "skills" / "ticket-pr" / "SKILL.md")
+        self.assertEqual((head["name"], head["disable-model-invocation"]), ("ticket-pr", "true"))
+
+
 if __name__ == "__main__":
     unittest.main()

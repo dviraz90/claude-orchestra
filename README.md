@@ -8,6 +8,7 @@ Coming from 2.1? See [Upgrade from 2.1](#upgrade-from-21).
 - **A test script** runs all your tests and records the result, and the question at `git commit` shows it, so you don't only have the agent's word.
 - **A few rules** at the start of each session: plan first, wait for your approval, test before a commit.
 - **A reviewer** that can only read, for risky changes.
+- **A command**, [`/orchestra:ticket-pr`](#open-a-pull-request), that opens the pull or merge request.
 
 **What it doesn't do:**
 - It doesn't make Claude Code's results better, as far as we could measure: see [Does it help?](#does-it-help)
@@ -42,6 +43,19 @@ The rules are text: Claude can forget one, and nothing enforces the plan or the 
 
 A committed file turns it on for every colleague who has the plugin. Don't put it in a project that should commit or push unattended.
 
+## Open a pull request
+
+| You type | What happens |
+|---|---|
+| `/orchestra:ticket-pr` | Opens a pull request (`gh`) or a merge request (`glab`) for this branch, or updates the open one |
+| `/orchestra:ticket-pr release/5` | The same, with the target branch you name |
+
+Before that it checks the target, secrets and conflicts, solves the conflicts with you, runs the full tests, shows you the text and waits for your OK.
+It never merges. Without `gh` or `glab` you get the link and the text to paste.
+
+Only you can start it; Claude can't. Its steps are text: Claude can skip one, and nothing enforces them except the guard, which asks at the commit
+and the push. The guard doesn't ask before the request itself is opened: for that there is a [permission rule](#permission-rules-to-copy).
+
 ## The guard
 
 The guard notices the usual ways to push, merge or commit without you. It reads the command text, so it catches mistakes, not a determined
@@ -53,7 +67,7 @@ It is on in every session of a project with `.claude/orchestra.json`, in that fo
 |---|---|---|
 | `git commit` | asks you, and says [what the tests said](#full-test-run) | denied |
 | `git push`, but not `--dry-run` | asks you | denied |
-| Merging a pull request: `gh pr merge`, or `gh api` with `/pulls/N/merge`, `/merges` or GraphQL `mergePullRequest` | asks you | denied |
+| Merging a pull request: `gh pr merge`, or `gh api` with `/pulls/N/merge`, `/merges` or GraphQL `mergePullRequest`; on GitLab `glab mr merge` or `accept` | asks you | denied |
 | One of these in a command that also names a protected path, such as `.claude/`, `.git/` or `.npmrc` | denied: "run it in a call of its own" | denied |
 | Writing the test record, `.claude/orchestra/tests.json`, with a file tool or `>` | denied | denied |
 | Changing `.claude/orchestra.json` with a file tool | asks you | asks you |
@@ -76,7 +90,7 @@ With `claude -p` nobody can answer the question, so the command doesn't run.
   `git submodule foreach git push`, `git subtree push`, `docker compose exec app git push`, Python or Node code. Also `sudo`, `env`, `timeout`, `time` and
   `command` with options of their own: `sudo -u x git push`, `env -u X git push`, `timeout -k 5 60 git push`, `time -p git push`.
 - **The command is hidden:** an alias, `G=git; $G push`.
-- **Other ways to push or merge:** `gh pr -R a/b merge`; the GitHub API through `curl`; an MCP server for GitHub; `git send-pack`; and `gh api` with the whole
+- **Other ways to push or merge:** `gh pr -R a/b merge`, `glab mr -R a/b merge`; `glab mr create` with `--fill` or `--push`, which pushes, or with `--auto-merge`; `glab api`; the GitHub API through `curl`; an MCP server for GitHub; `git send-pack`; and `gh api` with the whole
   address in a variable, with `repositories/<id>/…` or a GitHub Enterprise address, with GraphQL as `/graphql` or read from a file, or to turn on auto-merge or
   `mergeBranch`.
 - **The test record:** `cp`, `mv`, `tee`, `rm` or a script can write it.
@@ -132,7 +146,7 @@ For what the guard leaves alone, put rules like these in `.claude/settings.json`
     "deny": ["Edit(**/vendor/**)"],
     "ask": ["Bash(npm install *)", "Bash(composer require *)", "Bash(composer update *)", "Edit(/composer.json)",
             "Edit(/database/migrations/**)", "Bash(php artisan migrate *)", "Bash(git reset --hard *)", "Bash(git clean *)",
-            "Bash(terraform apply *)", "Bash(gh pr create *)"]
+            "Bash(terraform apply *)", "Bash(gh pr create *)", "Bash(glab mr create *)"]
   }
 }
 ```
@@ -191,6 +205,7 @@ there `*` stands for any text. 2.1 also had lists of its own for all of these, a
 | Path | What |
 |---|---|
 | `agents/reviewer.md` | The reviewer. It can only read |
+| `skills/ticket-pr/SKILL.md` | The steps of `/orchestra:ticket-pr` |
 | `hooks/orchestra_guard.py` | The guard: a hook that runs before each command and each file change |
 | `hooks/session_start.py` | Gives a session the rules |
 | `hooks/full_tests.py` | Runs the full tests, records the result and writes the diff for the reviewer |

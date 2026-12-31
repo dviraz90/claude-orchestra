@@ -159,6 +159,8 @@ def needs_ok(words: list[str]) -> str | None:
         command, args, _ = git_command(words)
         if command == "commit" or command == "push" and not {"-n", "--dry-run"} & set(args):
             return f"git {command}"
+    if name == "glab" and words[1:2] == ["mr"] and words[2:3] in (["merge"], ["accept"]):  # two names for one command
+        return "merging a merge request"
     return "merging a pull request" if name == "gh" and merges(words) else None
 
 

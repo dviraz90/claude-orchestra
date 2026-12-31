@@ -134,13 +134,20 @@ class PushCommitMerge(GuardCase):
         self.check("ask", "deny", *self.MERGES)
         self.check("allow", "allow", *self.FREE)
 
+    def test_merging_on_gitlab(self) -> None:
+        self.check("ask", "deny", "glab mr merge 5", "glab mr merge", "glab mr accept 5", "glab mr merge 5 --auto-merge=false --yes",
+                   "cd src && glab mr merge 5", "GITLAB_HOST=x glab mr merge 5", "/usr/bin/glab mr merge 5")
+        self.check("allow", "allow", "glab mr view 5", "glab mr list --source-branch merge", "glab mr create --title merge --yes", "glab mr update 5 --title merge",
+                   "glab issue view 5", "echo glab mr merge 5", "grep 'glab mr merge' README.md")
+
     def test_known_ways_around_it(self) -> None:
         """The README lists these. A test, so that the list stays true."""
         self.check("allow", "allow", "bash -c 'git push'", "eval 'git push'", "bash <<'E'\ngit push\nE", "echo push | xargs git", "nice git push",
                    "gh pr -R a/b merge 5", "G=git; $G push", "git -c alias.p=push p", "bash release.sh", "sudo -u x git push",
                    "git revert HEAD", "git cherry-pick x", "git am x.patch", "git rebase --continue", "timeout -k 5 60 git push", "env -u X git push",
                    "time -p git push", "setsid git push", "git submodule foreach git push", "trap 'git push' EXIT", "function f { git push; }", "coproc git push", "builtin command git push",
-                   "gh api -X PUT $URL", "gh api -X PUT repositories/1/pulls/5/merge", "gh api /graphql -f query='mutation { mergePullRequest }'")
+                   "gh api -X PUT $URL", "gh api -X PUT repositories/1/pulls/5/merge", "gh api /graphql -f query='mutation { mergePullRequest }'",
+                   "glab mr -R a/b merge 5", "glab api -X PUT projects/1/merge_requests/5/merge", "glab mr create --fill --auto-merge", "glab mr create --fill")
 
 
 class ProtectedPaths(GuardCase):
