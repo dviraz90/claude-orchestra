@@ -41,7 +41,9 @@ Then open Claude Code in your project, which needs [the settings file](#use):
 claude --plugin-dir ~/orchestra-rc
 ```
 
-- **Does it work?** Ask Claude "What are orchestra's rules in this project?" It should name a plan, your approval and the tests.
+- **Is it the right version?** `claude --plugin-dir ~/orchestra-rc plugin list` shows it under "Session-only plugins".
+  An installed 2.1.0 is listed too, but this session doesn't use it.
+- **Is it on in this project?** Ask Claude "What are orchestra's rules in this project?" It should name a plan, your approval and the tests.
 - **Every time:** without `--plugin-dir` you get the installed version, if you have one. That is also the way back.
 - **A newer prerelease**, for example rc.7: run these, then start Claude Code again.
 
