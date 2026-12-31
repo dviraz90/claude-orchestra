@@ -174,9 +174,9 @@ def left_out(root: Path, deadline: float) -> int:
 
 
 def project(folder: str | None = None) -> Path | None:
-    """The project's folder: this one or the nearest above it that has the settings file."""
-    start = Path(os.environ.get("CLAUDE_PROJECT_DIR") or folder or os.getcwd()).resolve()
-    return next((p for p in [start, *start.parents] if (p / CONFIG).is_file()), None)
+    """The project's folder: the nearest one with the settings file, from where the session started up, or else from this folder up."""
+    starts = [Path(f).resolve() for f in (os.environ.get("CLAUDE_PROJECT_DIR"), folder or os.getcwd()) if f]
+    return next((p for start in starts for p in [start, *start.parents] if (p / CONFIG).is_file()), None)
 
 
 def main() -> int:
