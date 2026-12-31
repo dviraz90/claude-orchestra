@@ -11,6 +11,7 @@ from pathlib import Path
 import full_tests
 
 RULES = """orchestra is on in this project.
+- Before you start a ticket, run `git fetch origin` and say if the branch it came from has moved on. Don't merge or rebase without asking.
 - Before you change code for a ticket, write a short plan in .claude/plans/ and wait for the user's approval.
 - Before a commit, run all tests: python3 "{script}". Run it again after the last change.
 - That also writes {diff}, the change it tested. If it touches data or a schema, permissions, money,

@@ -56,6 +56,12 @@ class SessionStart(unittest.TestCase):
             (self.root / ".claude/orchestra.json").write_text(text)
             self.assertNotIn("do nothing", self.start())
 
+    def test_a_ticket_starts_with_a_fetch(self) -> None:
+        (self.root / ".claude/orchestra.json").write_text("{}")
+        rules = self.start()
+        self.assertLess(rules.index("git fetch origin"), rules.index("write a short plan"))
+        self.assertIn("Don't merge or rebase without asking", rules)
+
     def test_the_rules_stay_short(self) -> None:
         (self.root / ".claude/orchestra.json").write_text("{}")
         self.assertLessEqual(len(self.start().split()), 170)
