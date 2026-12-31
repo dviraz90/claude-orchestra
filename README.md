@@ -114,12 +114,13 @@ With `claude -p` nobody can answer the question, so the command doesn't run.
   `coproc git push`, `builtin command git push`.
 - **Another program runs it:** a script, `make release`, `xargs git push`, `nice git push`, `setsid`, `stdbuf`, `find -exec`,
   `git submodule foreach git push`, `git subtree push`, `docker compose exec app git push`, Python or Node code. Also `sudo`, `env`, `timeout`, `time` and
-  `command` with options of their own: `sudo -u x git push`, `env -u X git push`, `timeout -k 5 60 git push`, `time -p git push`.
+  `command` with options of their own: `sudo -u x git push`, `env -u X git push`, `timeout -k 5 60 git push`, `time -p git push`;
+  and git with some options of its own: `git --config-env a.b=X push`, `git --attr-source HEAD push`.
 - **The command is hidden:** an alias, `G=git; $G push`.
 - **Other ways to push or merge:** `gh pr -R a/b merge`, `glab mr -R a/b merge`; `glab mr create` with `--fill` or `--push`, which pushes, or with `--auto-merge`; `glab api`; the GitHub API through `curl`; an MCP server for GitHub; `git send-pack`; and `gh api` with the whole
   address in a variable, with `repositories/<id>/…` or a GitHub Enterprise address, with GraphQL as `/graphql` or read from a file, or to turn on auto-merge or
   `mergeBranch`.
-- **The test record:** `cp`, `mv`, `tee`, `rm` or a script can write it.
+- **The test record:** `cp`, `mv`, `tee`, `rm` or a script can write it, and so can `>` with a path through `$PWD` or `~`.
 - **The settings file:** a command can change or remove it, and then the guard is off.
 - **The lost question in `bypassPermissions`:** a protected path in a variable that was set earlier, in a script, or new on Claude Code's list.
 
@@ -137,6 +138,12 @@ The question at `git commit` starts with what the record says:
 - `Tests: no full test command set`
 
 It also says how many changed files are not in the commit. It never stops you from committing red code.
+
+Two cases in which that line is wrong:
+- **A git pre-commit hook that changes files**, such as a formatter: it runs after the question, so the commit can hold other code than was tested.
+  Format before the test run.
+- **A git worktree**, when the session started in the main folder: the line says "not run", also right after a green run, and counts the changed files
+  of the main folder. Start Claude Code in the worktree itself.
 
 The script also writes the change it tested to `.claude/orchestra/review.diff`, for the reviewer: everything since this branch left the nearest
 other branch on `origin`, new files included. So for a ticket branch made from a release branch, it holds only that ticket, whatever the branches
