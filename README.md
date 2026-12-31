@@ -25,7 +25,30 @@ claude plugin install orchestra@orchestra --scope user
 ```
 
 This installs 2.1.0, which has [its own README](https://github.com/dviraz90/claude-orchestra/blob/v2.1.0/README.md).
-To try 3.0: `claude --plugin-dir <path to a checkout of main>`.
+To try 3.0, see below.
+
+### Try a prerelease
+
+Download it once. The [releases page](https://github.com/dviraz90/claude-orchestra/releases) has the newest version:
+
+```bash
+git clone --branch v3.0.0-rc.6 https://github.com/dviraz90/claude-orchestra ~/orchestra-rc
+```
+
+Then open Claude Code in your project, which needs [the settings file](#use):
+
+```bash
+claude --plugin-dir ~/orchestra-rc
+```
+
+- **Does it work?** Ask Claude "What are orchestra's rules in this project?" It should name a plan, your approval and the tests.
+- **Every time:** without `--plugin-dir` you get the installed version, if you have one. That is also the way back.
+- **A newer prerelease**, for example rc.7: run these, then start Claude Code again.
+
+```bash
+git -C ~/orchestra-rc fetch origin tag v3.0.0-rc.7
+git -C ~/orchestra-rc checkout v3.0.0-rc.7
+```
 
 ## Use
 
