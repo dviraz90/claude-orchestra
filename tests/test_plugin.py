@@ -32,6 +32,7 @@ class Manifests(unittest.TestCase):
                              "bump the version in plugin.json and marketplace.json together")
         else:  # main holds the next major version, and the marketplace offers a release
             self.assertEqual(entry["source"]["ref"], "v" + entry["version"])
+            self.assertIn("-", plugin["version"], "a final version: point the marketplace entry at main again")
 
     def test_hooks_point_at_the_guard(self) -> None:
         hooks = json.loads((ROOT / "hooks" / "hooks.json").read_text())["hooks"]
