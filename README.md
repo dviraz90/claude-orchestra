@@ -16,10 +16,6 @@ Coming from 2.1? See [Upgrade from 2.1](#upgrade-from-21).
   see [Permission rules to copy](#permission-rules-to-copy).
 - It has no team of agents and no start command. Open `claude` as usual.
 
-**3.0 has no start command.** Open `claude` as usual: the file [`.claude/orchestra.json`](#use) in the project turns it on. Remove what started the
-conductor: `claude --agent orchestra:conductor`, and a shortcut for it, now fail with "not found". Claude Code ignores
-`"agent": "orchestra:conductor"` in a settings file, but remove that too.
-
 ## Install (once per machine, then it works in every project)
 
 ```bash
