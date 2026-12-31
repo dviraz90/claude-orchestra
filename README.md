@@ -52,6 +52,28 @@ git -C ~/orchestra-rc fetch origin tag v3.0.0-rc.8
 git -C ~/orchestra-rc checkout v3.0.0-rc.8
 ```
 
+### Let Claude set it up
+
+Open Claude Code in your project and type:
+
+> Set up orchestra in this project, follow https://github.com/dviraz90/claude-orchestra
+
+The steps for Claude:
+1. **Check** that `git`, `python3` (3.10 or newer) and `claude` run. If one doesn't, stop and say so.
+2. **Get the newest 3.0 prerelease** into `~/orchestra-rc`, with the commands in [Try a prerelease](#try-a-prerelease).
+   `git ls-remote --tags --sort=-v:refname https://github.com/dviraz90/claude-orchestra 'v3*'` lists the versions, newest first. If the folder exists, move it to that version;
+   if it is something else or has changes, stop and ask. Don't use `claude plugin install`: it gives 2.1.0.
+3. **Find the command that runs all tests** of the project. Show it, say where you found it, and wait for the user's OK. Don't guess: if you can't find it, ask.
+4. **Write it** to `.claude/orchestra.json`, as in [Use](#use). If that file exists, show it before you change it.
+5. **Ask: only for this user, or for the team?** Only this user: add the file's path from the top of the repository, such as `/.claude/orchestra.json`,
+   to the file that `git rev-parse --git-path info/exclude` prints, on a line of its own, and leave `.gitignore` alone.
+   Check that `git status` doesn't show the file and `git ls-files .claude/orchestra.json` prints nothing; if not, say so and ask.
+   Say that a new git worktree then needs its own copy of the file. The team: leave the file for the user to commit, and say so if git ignores it.
+6. **Offer an alias**, and add it to the user's shell startup file only after a yes: `alias claude-orc='claude --plugin-dir ~/orchestra-rc'`
+7. **Check:** `claude --plugin-dir ~/orchestra-rc plugin list` shows the new version under "Session-only plugins".
+8. **Finish:** commit and push nothing, change no other files, and list what you changed. Then tell the user to close this session, open a new terminal,
+   start `claude-orc` or `claude --plugin-dir ~/orchestra-rc` in the project folder, and ask "What are orchestra's rules in this project?"
+
 ## Use
 
 Commit a file `.claude/orchestra.json` in your project, with the command that runs all its tests:
