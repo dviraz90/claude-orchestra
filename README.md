@@ -35,9 +35,10 @@ Commit a file `.claude/orchestra.json` in your project, with the command that ru
 { "full_test_command": "vendor/bin/phpunit" }
 ```
 
-From then on every session in that project gets a few rules, also after a resume and a compaction: write a plan and wait for your
-approval, [run all tests with a script](#full-test-run) before a commit, have `orchestra:reviewer` check the change when it touches data,
-permissions, money, personal data or a shared package, and never commit, push or merge without your OK. Without the file nothing changes.
+From then on every session in that project gets a few rules, also after a resume and a compaction: fetch before a ticket and say if the
+branch it came from has moved on, write a plan and wait for your approval, [run all tests with a script](#full-test-run) before a commit,
+have `orchestra:reviewer` check the change when it touches data, permissions, money, personal data or a shared package, and never commit,
+push or merge without your OK. Without the file nothing changes.
 
 The rules are text: Claude can forget one, and nothing enforces the plan or the reviewer.
 
