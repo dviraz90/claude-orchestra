@@ -118,7 +118,8 @@ With `claude -p` nobody can answer the question, so the command doesn't run.
   `git submodule foreach git push`, `git subtree push`, `docker compose exec app git push`, Python or Node code. Also `sudo`, `env`, `timeout`, `time` and
   `command` with options of their own: `sudo -u x git push`, `env -u X git push`, `timeout -k 5 60 git push`, `time -p git push`.
 - **The command is hidden:** an alias, `G=git; $G push`.
-- **The folder is hidden**, when the session started outside the project: `cd $APP && git push`, `pushd app`, `git --git-dir app/.git push`.
+- **The folder is hidden**, when the session started outside the project: `cd $APP && git push`, `cd -- app`, `cd -P app`, `pushd app`,
+  `git --git-dir app/.git push`.
 - **Other ways to push or merge:** `gh pr -R a/b merge`, `glab mr -R a/b merge`; `glab mr create` with `--fill` or `--push`, which pushes, or with `--auto-merge`; `glab api`; the GitHub API through `curl`; an MCP server for GitHub; `git send-pack`; and `gh api` with the whole
   address in a variable, with `repositories/<id>/…` or a GitHub Enterprise address, with GraphQL as `/graphql` or read from a file, or to turn on auto-merge or
   `mergeBranch`.

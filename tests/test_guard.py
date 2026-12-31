@@ -87,6 +87,10 @@ class FromAFolderAbove(GuardCase):
         self.check("ask", "deny", "cd app && git push", "cd app/src && git commit -m x", f"cd {self.root}; gh pr merge 5", "(cd app && git push)", "cd ~/app && git push",
                    "cd other && cd ../app && git push", "git -C app push", "git -C app/src commit -m x", 'cd "app" && git add . && git commit -m x')
 
+    def test_a_cd_in_parentheses_ends_there(self) -> None:
+        self.check("ask", "deny", "(cd other && git status); cd app && git push", "(cd other && ls)\n(cd app && git push)", "(cd other); git -C app push",
+                   "(cd other && ls); (cd nowhere); cd app/src && git push")
+
     def test_other_folders_stay_free(self) -> None:
         self.check("allow", "allow", "git push", "cd other && git push", "git -C other push", "cd app && git status", "cd nowhere && git push",
                    "cd 'a\0b' && git push", "echo cd app && git push")
@@ -100,7 +104,7 @@ class FromAFolderAbove(GuardCase):
 
     def test_known_ways_around_it(self) -> None:
         """The README lists these."""
-        self.check("allow", "allow", "cd $APP && git push", "pushd app && git push", "git --git-dir app/.git push")
+        self.check("allow", "allow", "cd $APP && git push", "cd -- app && git push", "cd -P app && git push", "pushd app && git push", "git --git-dir app/.git push")
 
     def test_the_two_files(self) -> None:
         for name, want in (("orchestra.json", "ask"), ("orchestra/tests.json", "deny"), ("settings.json", "allow")):
@@ -117,6 +121,8 @@ class FromAFolderAbove(GuardCase):
             self.assertIn("Tests: green on exactly this code", self.answer("Bash", command=command)[1])
         subprocess.run(["git", "init", "-q", str(self.above / "other")], check=True)
         self.assertIn("not run on this code", self.answer("Bash", folder="../other", command="(cd ../app); git commit -m x")[1])
+        subprocess.run(["git", "init", "-q", str(self.above / "src")], check=True)  # there is an app/src too
+        self.assertIn("not run on this code", self.answer("Bash", command="(cd app && git status); cd src && git commit -m x")[1])
 
 
 class PushCommitMerge(GuardCase):

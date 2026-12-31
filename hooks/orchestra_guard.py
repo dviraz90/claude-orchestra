@@ -209,7 +209,9 @@ def tests_at_commit(root: Path, found: list[tuple[list[str], list[str]]], folder
     if not all(leaves_code_alone(words, files) for words, files in found):
         return f"{full_tests.NOT_RUN}, because the command does more than commit. "
     if not any((f / ".git").exists() for f in [folders[0], *folders[0].parents]):
-        folders = folders[1:]  # the session is outside a repository, so the commit is made where the command goes
+        # The session is outside a repository, so the commit is made where the command goes. After `(cd a)` the next `cd` starts here again.
+        moves = [words for words in (bare(raw) for raw, _ in found) if words[:1] == ["cd"] and len(words) == 2]
+        folders = [*folders[1:], *(folder for words in moves if (folder := folders[0] / words[1]).is_dir())]
     line = full_tests.commit_line(root, command, folders, DEADLINE) + ". "
     for git, args, _ in (git_command(bare(words)) for words, _ in found if "git" in words):
         if git in ("add", "stage") or git == "commit" and picks_files(args):
@@ -266,18 +268,19 @@ def find_project(data: dict[str, Any]) -> Path | None:
     given, here = data.get("tool_input") or {}, Path(data.get("cwd") or os.getcwd())
     if data.get("tool_name") != "Bash":
         return full_tests.project(str((here / str(given.get("file_path") or given.get("notebook_path") or "")).parent))
-    seen = {here}
+    start, seen = here, {here}
     for words in (bare(raw) for raw, _ in commands(str(given.get("command", "")))):
         name, moves = os.path.basename(words[0]) if words else "", len(words) == 2 and words[0] == "cd"
         if not moves and not (name == "git" and "-C" in words[:-1]):
             continue
-        folder = (here / os.path.expanduser(words[1 if moves else words.index("-C") + 1])).resolve()
-        if folder not in seen and folder.is_dir():
-            if root := full_tests.project(str(folder)):
-                return root
-            seen.add(folder)
-        if moves and folder in seen:
-            here = folder
+        to, before = os.path.expanduser(words[1 if moves else words.index("-C") + 1]), here
+        for folder in ((start / to).resolve(), (before / to).resolve()):  # a `cd` in ( ) ends there, so try both
+            if folder not in seen and folder.is_dir():
+                if root := full_tests.project(str(folder)):
+                    return root
+                seen.add(folder)
+            if moves and folder in seen:
+                here = folder
     return None
 
 
