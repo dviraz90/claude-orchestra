@@ -72,7 +72,7 @@ class FromAFolderAbove(GuardCase):
         (self.above / "other").mkdir()
 
     def answer(self, tool: str, agent: str | None = None, folder: str = "..", **tool_input: str) -> tuple[str, str]:
-        data = {"cwd": str((self.root / folder).resolve()), "tool_name": tool, "tool_input": tool_input, **({"agent_id": "a"} if agent else {})}
+        data = {"cwd": os.path.normpath(self.root / folder), "tool_name": tool, "tool_input": tool_input, **({"agent_id": "a"} if agent else {})}
         out = subprocess.run([sys.executable, str(GUARD)], input=json.dumps(data), capture_output=True, text=True, check=True,
                              env={**os.environ, "CLAUDE_PROJECT_DIR": str(self.above), "HOME": str(self.above)})
         given = json.loads(out.stdout)["hookSpecificOutput"] if out.stdout.strip() else {}
@@ -84,12 +84,15 @@ class FromAFolderAbove(GuardCase):
             self.assertEqual(self.answer("Bash", "Explore", folder, command="git push")[0], "deny")
 
     def test_a_command_that_goes_there_itself(self) -> None:
-        self.check("ask", "deny", "cd app && git push", "cd app/src && git commit -m x", f"cd {self.root}; gh pr merge 5", "(cd app && git push)", "cd ~/app && git push",
+        (self.above / "x" / "x").mkdir(parents=True)
+        (self.above / "x" / "x" / ".claude").symlink_to(self.root / ".claude")
+        self.check("ask", "deny", "cd x && cd x && git push", "cd app && git push", "cd app/src && git commit -m x", f"cd {self.root}; gh pr merge 5", "(cd app && git push)", "cd ~/app && git push",
                    "cd other && cd ../app && git push", "git -C app push", "git -C app/src commit -m x", 'cd "app" && git add . && git commit -m x')
 
     def test_a_cd_in_parentheses_ends_there(self) -> None:
         self.check("ask", "deny", "(cd other && git status); cd app && git push", "(cd other && ls)\n(cd app && git push)", "(cd other); git -C app push",
-                   "(cd other && ls); (cd nowhere); cd app/src && git push")
+                   "(cd other && ls); (cd nowhere); cd app/src && git push", "cd .. && (cd %s/other && ls) && (cd %s/app && git push)" % (2 * (self.above.name,)),
+                   f"cd {'n' * 300}; cd app && git push")
 
     def test_other_folders_stay_free(self) -> None:
         self.check("allow", "allow", "git push", "cd other && git push", "git -C other push", "cd app && git status", "cd nowhere && git push",
@@ -123,6 +126,9 @@ class FromAFolderAbove(GuardCase):
         self.assertIn("not run on this code", self.answer("Bash", folder="../other", command="(cd ../app); git commit -m x")[1])
         subprocess.run(["git", "init", "-q", str(self.above / "src")], check=True)  # there is an app/src too
         self.assertIn("not run on this code", self.answer("Bash", command="(cd app && git status); cd src && git commit -m x")[1])
+        (self.above / "link").symlink_to(self.above / "src" / "deep")
+        (self.above / "src" / "deep").mkdir()
+        self.assertIn("not run on this code", self.answer("Bash", folder="../link", command="(cd ../../app); git commit -m x")[1])
 
 
 class PushCommitMerge(GuardCase):
