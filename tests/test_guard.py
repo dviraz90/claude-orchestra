@@ -147,7 +147,8 @@ class PushCommitMerge(GuardCase):
                    "git revert HEAD", "git cherry-pick x", "git am x.patch", "git rebase --continue", "timeout -k 5 60 git push", "env -u X git push",
                    "time -p git push", "setsid git push", "git submodule foreach git push", "trap 'git push' EXIT", "function f { git push; }", "coproc git push", "builtin command git push",
                    "gh api -X PUT $URL", "gh api -X PUT repositories/1/pulls/5/merge", "gh api /graphql -f query='mutation { mergePullRequest }'",
-                   "glab mr -R a/b merge 5", "glab api -X PUT projects/1/merge_requests/5/merge", "glab mr create --fill --auto-merge", "glab mr create --fill")
+                   "glab mr -R a/b merge 5", "glab api -X PUT projects/1/merge_requests/5/merge", "glab mr create --fill --auto-merge", "glab mr create --fill",
+                   "git --config-env a.b=X push", "git --attr-source HEAD push", "echo x > $PWD/.claude/orchestra/tests.json")
 
 
 class ProtectedPaths(GuardCase):
