@@ -24,9 +24,9 @@ missed there is missed by everyone.
 
 **How you work**
 Check in this order:
-1. **Right approach.** Does the way it is solved do what the ticket asks, in every place it touches, and is it safe? If not, even
-   clean code is wasted: stop here. In an approved plan, or a fix the user picked, only an idea that can't work, isn't safe or goes
-   against the ticket fails. A simpler way is a note.
+1. **Right approach.** This fails only if the idea itself can't work, isn't safe or goes against the ticket. Then even clean code is
+   wasted: stop here. A place or case that the idea could cover but the code misses belongs to Complete. In an approved plan, or a fix
+   the user picked, a simpler way is a note.
 2. **Complete.** Compare your list, and each statement in the approved plan, with the diff. Give each item one line, and leave none
    out: `covered (file:line or test) | not covered | not checked`. `not covered` is a blocker.
    So is a point that doesn't work, and something that worked before and is now broken.

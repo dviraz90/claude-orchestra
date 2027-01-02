@@ -80,6 +80,14 @@ class Reviewer(unittest.TestCase):
         self.assertEqual([check for mark, check in checks if mark == "?"], ["Clear"])
         self.assertIn("never a pass", " ".join(self.part("How you work").split()))
 
+    def test_a_forgotten_place_is_not_a_wrong_approach(self) -> None:
+        text = " ".join(self.part("How you work").split())
+        approach, complete = text[text.index("**Right approach.**"):text.index("**Nothing extra.**")].split("**Complete.**")
+        self.assertIn("only if the idea itself can't work, isn't safe or goes against the ticket", approach)
+        self.assertIn("A place or case that the idea could cover but the code misses belongs to Complete", approach)
+        self.assertNotIn("every place", approach)
+        self.assertIn("`not covered` is a blocker", complete)
+
     def test_the_result_of_the_tests_comes_from_the_record(self) -> None:
         script = (ROOT / "hooks" / "full_tests.py").read_text()
         text = self.part("How you work")
