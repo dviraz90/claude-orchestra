@@ -43,6 +43,8 @@ class Manifests(unittest.TestCase):
 
 
 class Reviewer(unittest.TestCase):
+    CHECKS = ["Right approach", "Complete", "Nothing extra", "Proven", "Fits", "Clear"]
+
     def test_it_is_the_only_agent(self) -> None:
         self.assertEqual([p.name for p in (ROOT / "agents").iterdir()], ["reviewer.md"])
         self.assertEqual(frontmatter(ROOT / "agents" / "reviewer.md")["name"], "reviewer")
@@ -56,11 +58,38 @@ class Reviewer(unittest.TestCase):
         self.assertLess(text.index("Before you open the plan or the diff"), text.index("Only after that, read the plan"))
         self.assertIn("`covered (file:line or test) | not covered | not checked`. `not covered` is a blocker.", text)
 
-    def test_the_reviewer_checks_requirements_then_the_idea_then_the_code(self) -> None:
+    def test_the_reviewer_checks_the_approach_first_and_then_the_rest(self) -> None:
         text = (ROOT / "agents" / "reviewer.md").read_text().split("**How you work**")[1]
         self.assertEqual(re.findall(r"(?m)^ *(\d)\. \*\*([^*]+)\*\*", text),
-                         [("1", "Requirements."), ("2", "The idea of the solution."), ("3", "The code.")])
+                         [(str(i + 1), check + ".") for i, check in enumerate(self.CHECKS)])
         self.assertIn("approved plan, or a fix the user picked", " ".join(text.split()))
+
+    def part(self, title: str) -> str:
+        return (ROOT / "agents" / "reviewer.md").read_text().split(f"**{title}**")[1].split("\n**")[0]
+
+    def test_the_first_verdict_that_fits_counts(self) -> None:
+        text = self.part("The verdict")
+        self.assertEqual(re.findall(r"(?m)^\d\. (.+?)(?:,| →|:)", text),
+                         ["SEND BACK", "TOO BIG TO JUDGE", "SEND BACK", "CHECK FIRST", "READY"])
+        self.assertIn("In doubt: CHECK FIRST, never READY", text)
+
+    def test_the_screen_has_all_checks_and_only_the_user_answers_the_last(self) -> None:
+        screen = self.part("The screen").split("```")[1]
+        checks = re.findall(r"(?m)^ (.) (\w+(?: \w+)?)  ", screen)
+        self.assertEqual([check for _, check in checks], self.CHECKS)
+        self.assertEqual([check for mark, check in checks if mark == "?"], ["Clear"])
+        self.assertIn("never a pass", " ".join(self.part("How you work").split()))
+
+    def test_the_result_of_the_tests_comes_from_the_record(self) -> None:
+        script = (ROOT / "hooks" / "full_tests.py").read_text()
+        text = self.part("How you work")
+        self.assertIn(".claude/orchestra/tests.json", text)
+        for key in ("exit_code", "counts"):
+            self.assertIn(f"`{key}`", text)
+            self.assertIn(f'"{key}":', script)
+
+    def test_at_most_two_rounds_of_fixes(self) -> None:
+        self.assertIn("at most two rounds", frontmatter(ROOT / "agents" / "reviewer.md")["description"])
 
 
 class TicketPr(unittest.TestCase):

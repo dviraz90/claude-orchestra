@@ -190,9 +190,10 @@ submodules, `.claude/orchestra/` and `.claude/plans/`.
 
 ## The reviewer
 
-`orchestra:reviewer` checks the change once, after the full tests and before the commit question, when it touches data or a schema, permissions,
+`orchestra:reviewer` checks the change after the full tests and before the commit question, when it touches data or a schema, permissions,
 money, personal data or the public interface of a shared package, or when you ask for it. It gets the ticket, the plan and
-`.claude/orchestra/review.diff`, and nothing about the solution. Its tools are `Read`, `Grep` and `Glob`, so it can't change anything, and it can't look into
+`.claude/orchestra/review.diff`, and nothing about the solution. It answers with one screen: READY, CHECK FIRST, SEND BACK or TOO BIG TO JUDGE,
+with six checks. Claude first fixes what it can solve itself, at most two rounds, and then shows you the last screen. READY is no guarantee. Its tools are `Read`, `Grep` and `Glob`, so it can't change anything, and it can't look into
 the git history either. The main session decides whether a change is risky, so it can misjudge that.
 
 ## Permission rules to copy
