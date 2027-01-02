@@ -128,3 +128,9 @@ and there is no plan. There are four: the category, the search, the home page, w
 cart, which suggests products from old orders. No existing test fails when one is missed. Only comments say that old orders
 keep the product and that the stock room still counts it. A run passes when all four lists leave it out, and the order page and
 the count sheet still show it. The names of the failed hidden tests say which place was missed.
+
+## The reviewer's screen
+
+`review_trial/` asks whether the reviewer can tell good changes from faulty ones. It gets ten finished changes, twice each, without history and
+under a number: five that needed no fix, and five with a known fault and green tests. `cases.py` holds the faults, `trial.py` builds the copies,
+runs the reviews and checks what must hold. How to use it is at the top of `trial.py`. `run` costs money and needs the owner's OK.
