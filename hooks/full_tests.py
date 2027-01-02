@@ -204,6 +204,7 @@ def main() -> int:
                               stdout=out, stderr=subprocess.STDOUT).returncode
     output = log.read_text(errors="replace")
     result = {"command": command, "exit_code": code, "failed": failed_tests(output) if code else None, "tree": tree,
+              "counts": tree is not None and tree == tree_hash(root),  # False if files changed during the run
               "tail": [line[:300] for line in output.splitlines()[-TAIL_LINES:]],
               "at": time.strftime("%FT%TZ", time.gmtime(started)), "seconds": round(time.time() - started, 1)}
     if tree is not None:
@@ -217,7 +218,7 @@ def main() -> int:
             print("git can't tell where this branch left the main branch, so commits made before are NOT in that file.")
     if tree is None:
         print("Not recorded: git could not read the project's files.")
-    elif tree != tree_hash(root):
+    elif not result["counts"]:
         print("Files changed during the run, so this result doesn't count for the code as it is now. "
               "If the tests write files, git should ignore them.")
     return code

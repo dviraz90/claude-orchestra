@@ -69,6 +69,14 @@ class FullTests(unittest.TestCase):
         self.assertEqual((record["command"], record["exit_code"], record["tail"]), ("echo one; echo '5 passed'", 0, ["one", "5 passed"]))
         self.assertTrue(record["tree"] and record["at"])
 
+    def test_the_record_says_if_its_result_counts(self) -> None:
+        for command, counts in (("true", True), ("false", True), ("date +%N >> made.txt", False), ("date +%N >> cache/ignored", True)):
+            self.put("cache/ignored", "")
+            self.command(command)
+            out = self.run_tests().stdout
+            self.assertIs(json.loads((self.root / RECORD).read_text())["counts"], counts, command)
+            self.assertEqual("this result doesn't count" in out, not counts, command)
+
     def test_only_the_end_of_a_long_output_is_shown(self) -> None:
         self.command("seq 1 500")
         self.assertNotIn("\n400\n", self.run_tests().stdout)
